@@ -4,7 +4,7 @@ import cover from './cover.webp?url';
 const roles = ['Trooper', 'Heavy', 'Specialist'];
 const sides = ['Rebel', 'Imperial'];
 
-/** Both sides keep a readable palette in all three classes, with the player's own face under the helmet. */
+/** The Locker option keeps the player's own face under the helmet. */
 export function suit(team: number, role: number): Uniform {
   const heavy = role === 1;
   const scout = role === 2;
@@ -22,17 +22,13 @@ export function suit(team: number, role: number): Uniform {
 
 export const wardrobe = sides.flatMap((side, team) => roles.map((role, i) => ({ name: side + ' ' + role, uniform: suit(team, i) })));
 
-/**
- * Blockfront II: the Rebels against the Empire, troopers and heroes, fighting over the command
- * posts of a desert spaceport. Blasters that overheat, sabers that deflect them, and the Force.
- */
 export default defineMeta({
   id: 'blockfront',
   title: 'Blockfront II',
   wardrobe,
-  tagline: 'Rebels against the Empire: blasters, sabers and the Force, for the command posts of a desert spaceport.',
+  tagline: 'Capture outposts, chase the moving relay or lead a squad of heroes across the desert, glacier and jungle.',
   tags: ['Third-person shooter', 'PvP', 'Sci-fi'],
-  accent: '#ffe81f',
+  accent: '#ffd267',
   cover,
   controls: [
     ['LMB', 'fire · saber'],
@@ -42,9 +38,12 @@ export default defineMeta({
     ['C', 'crouch · slide'],
     ['1 2', 'weapons'],
     ['G', 'thermal detonator'],
-    ['Q E F', 'hero powers'],
-    ['H', 'class · hero · where to spawn'],
-    ['V', 'first person · third'],
+    ['Q', 'class ability · first hero power'],
+    ['E F', 'other hero powers'],
+    ['H', 'loadout · hero · spawn point'],
+    ['X', 'call for backup at your position'],
+    ['V', 'switch camera'],
+    ['M', 'private match settings · next public match'],
     ['N', 'vote to skip this mode and map'],
     ['Tab', 'scores'],
   ],
@@ -53,14 +52,15 @@ export default defineMeta({
   // skip (LB alone switches weapons).
   gamepad: {
     RB: ['KeyG', 'detonator'],
-    Left: ['KeyQ', 'power 1'],
+    Left: ['KeyQ', 'ability · power 1'],
     Up: ['KeyE', 'power 2'],
     Right: ['KeyF', 'power 3'],
     Down: ['KeyH', 'spawn menu'],
+    R3: ['KeyX', 'call for backup'],
     Y: ['KeyN', 'vote to skip'],
   },
-  // Touch: the first hero power at hand (the others in the drawer).
-  touch: { LB: ['KeyQ', 'power 1'], Left: null },
+  // The client labels the ability and powers for the current role.
+  touch: { LB: ['KeyQ', 'ability'], Left: null, R3: null },
   // Awarded by the server (`player.achieve`, server.ts).
   achievements: {
     dont_get_cocky: { title: "Don't Get Cocky", description: 'Get your first kill' },

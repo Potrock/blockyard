@@ -94,6 +94,8 @@ function conquest() {
 
   // A command post taken (everyone else held still at their side's base).
   for (const p of g.bots.all) {
+    // A dead bot otherwise respawns and runs back to contest the post mid-check.
+    if (!p.alive) p.revive();
     const base = match.posts.find((q) => q.spec.locked && q.owner === match.fighters.get(p.id)?.team)!.spec.spawns[0];
     p.teleport({ x: base.x, y: base.y + 0.05, z: base.z });
     p.freeze(true, { weapons: true });

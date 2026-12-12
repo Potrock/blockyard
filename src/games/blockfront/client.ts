@@ -9,6 +9,8 @@ import { defineLooks } from './client/looks';
 import { defineSounds } from './client/sounds';
 import { heroKits } from './heroes/client';
 import { intro } from './client/intro';
+import { menus } from './client/menus';
+import { field } from './client/field';
 import { vitals } from './client/vitals';
 import { weather } from './client/weather';
 import { shared } from './shared';
@@ -32,7 +34,7 @@ const fp = new firstPerson.FirstPersonKit();
 if (import.meta.env.DEV) (globalThis as { __fp?: unknown }).__fp = fp;
 
 export default defineClient(shared, {
-  kits: [items.throwables(), items.guns(), ...sounds.standard(), fp, ...heroKits({ firstPerson: fp }) /* the figures (heroes' sabers and powers too), the heroes' effects and HUD: heroes/client */, blasterHud(), hud.throwables(), hits(), vitals(), bolts(), effects.throwables(), detonatorBlast(), ambience(), weather(), intro()],
+  kits: [items.throwables(), items.guns(), ...sounds.standard(), fp, ...heroKits({ firstPerson: fp }) /* the figures (heroes' sabers and powers too), the heroes' effects and HUD: heroes/client */, blasterHud(), hud.throwables(), hits(), vitals(), bolts(), effects.throwables(), detonatorBlast(), ambience(), weather(), intro(), menus(), field()],
   setup(client) {
     defineLooks(client);
     defineSounds(client);

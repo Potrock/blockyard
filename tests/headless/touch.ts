@@ -1,6 +1,6 @@
 import { games } from '../../src/games/server';
 import { gameKeys, DEFAULT_KEYS } from '../../src/platform/player/keys';
-import { shortLabel, touchButtons, touchHints, type TouchState } from '../../src/platform/player/touch';
+import { shortLabel, touchButtons, touchCaption, touchHints, type TouchState } from '../../src/platform/player/touch';
 import { check } from './_harness';
 
 /** What the touch controls hold, as `TouchControls.read` gives it. */
@@ -41,6 +41,12 @@ export default async function touch() {
   check(!cob.some((b) => b.action === 'Digit3'), "the katana's a hotbar slot (its touch layout takes R3 off)");
   const golf = of('golf');
   check(golf.find((b) => b.slot === 'fire')?.label === 'swing' && golf.some((b) => b.action === 'KeyE' && b.slot === 'action') && !golf.some((b) => b.slot === 'crouch'), `golf: swing, the cart at hand, no crouch: ${golf.map((b) => `${b.slot}:${b.label}`)}`);
+  const swing = golf.find((b) => b.action === 'LMB')!;
+  const scores = golf.find((b) => b.action === 'Tab')!;
+  check(touchCaption(swing, { LMB: null }) === null, 'hide an idle action while driving');
+  check(touchCaption(swing, { LMB: '  Swing  ' })?.label === 'Swing' && swing.looks, 'custom caption preserves aim');
+  check(touchCaption(swing, {})?.label === swing.label && !touchCaption(swing, {})?.custom, 'restore icon and label');
+  check(touchCaption(scores, { LMB: null })?.label === scores.title, 'restore drawer title');
   const starfighter = touchButtons(games.find((g) => g.id === 'starfighter')!, false, DEFAULT_KEYS, false);
   check(!starfighter.some((b) => b.slot === 'jump' || b.action === 'next') && starfighter.some((b) => b.label === 'roll left'), `starfighter: rolls, no jump, nothing to switch: ${starfighter.map((b) => b.label)}`);
 

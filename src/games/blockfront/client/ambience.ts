@@ -8,14 +8,16 @@ const SIDES = [
 ];
 
 /**
- * The air on each screen, while a match is on: the desert wind over the spaceport (a loop,
- * gusting and dying down; Frostline has its own: `weather.ts`), and on either map a fight
+ * The air on each screen: desert wind or a rustling canopy (Frostline has its own wind
+ * in weather.ts), a call through the trees on Verdant, and on each map a fight
  * somewhere off across the flats: bursts of real blaster fire from one side,
  * the other answering, far enough off to be muffled and mostly their echo; now and then a blast.
  * The voices are `client/sounds.ts`'s. (The starfighters overhead are the server's: `skies.ts`.)
  */
 export function ambience(): ClientKit {
   let wind: ClientLoop | null = null;
+  let loop = '';
+  let call = 2;
   /** The gust: how strong it is now, and what it's heading for (0..1), until when. */
   let gust = 0.3;
   let aim = 0.3;
@@ -29,6 +31,7 @@ export function ambience(): ClientKit {
   const quiet = () => {
     wind?.stop();
     wind = null;
+    loop = '';
     shots = [];
   };
 
@@ -44,11 +47,17 @@ export function ambience(): ClientKit {
         return { x: me.x + Math.cos(a) * d, y: me.y + up, z: me.z + Math.sin(a) * d };
       };
 
-      // The wind (the desert's: over the spaceport), easing toward a new strength every few seconds, now a lull, now a gust.
-      if (climateAt(client.camera.position) !== 'sand') {
+      const climate = climateAt(client.camera.position);
+      const nextLoop = climate === 'sand' ? 'amb_wind' : climate === 'forest' ? 'bf_canopy' : '';
+      if (loop !== nextLoop) {
         wind?.stop();
-        wind = null;
-      } else wind ??= client.audio.loop('amb_wind', { volume: 0 });
+        loop = nextLoop;
+        wind = loop ? client.audio.loop(loop, { volume: 0 }) : null;
+      }
+      if (climate === 'forest' && t >= call) {
+        call = t + rand(8, 18);
+        client.audio.play('bf_call', { at: around(rand(9, 18), 10), volume: .42, pitch: rand(.81, 1.15) });
+      }
       if (t >= turn) {
         turn = t + rand(1.5, 4.5);
         aim = Math.random() < 0.25 ? rand(0.7, 1) : rand(0.1, 0.5);

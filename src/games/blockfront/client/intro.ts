@@ -1,20 +1,16 @@
 import type { ClientKit, Client } from '@platform/client';
-import { INTRO_MSG, INTRO_TIME, type IntroMessage } from '../framing';
+import { INTRO_END, INTRO_MSG, INTRO_TIME, type IntroMessage } from '../framing';
 
 type V3 = [number, number, number];
 
 /** The fly-over's field of view (degrees): a little narrower than play's, for the long views. */
 const FOV = 60;
-/** Keys that end a joiner's fly-over early (moving on). */
-const SKIP_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-
 /**
  * The opening fly-over on this screen (the server's `cinema.ts` sends it, `INTRO_MSG`): the camera
  * taken (`client.camera.take`) and flown along the map's keyframes past the command posts, a
  * title card over it (the map, the mode, a line, the side), then down to a point behind and above
  * the player, where it's given back and eases into their own view (`release`). At a match's start
- * it's letterboxed, the HUD hidden, the player held still by the server meanwhile; a joiner's is
- * shorter and ends early if they move. (Its stylesheet also clears the rest of the HUD from under
+ * it's letterboxed, the HUD hidden, the player held still on the server. (Its stylesheet also clears the rest of the HUD from under
  * the end screen, the server's `end` widget: widgets' styles are kept to themselves.)
  */
 export function intro(): ClientKit {
@@ -22,12 +18,7 @@ export function intro(): ClientKit {
   let el: HTMLElement;
   let msg: IntroMessage | null = null;
   let t = 0;
-
-  const stop = (client: Client, ease: number) => {
-    msg = null;
-    client.camera.release(ease);
-    el.classList.remove('on', 'full', 'card');
-  };
+  let reducedMotion = false;
 
   return {
     name: 'blockfront.intro',
@@ -38,12 +29,13 @@ export function intro(): ClientKit {
       el.innerHTML = `
         <div class="bar top"></div><div class="bar bottom"></div>
         <div class="card"><div class="mode"></div><div class="title"></div><div class="rule"></div><div class="line"></div><div class="side"></div></div>
-        <div class="skip">MOVE TO SKIP</div>`;
+`;
       client.hud.layer('bf.intro', 'panels').append(el);
       client.on(INTRO_MSG, (data) => {
         const m = data as IntroMessage;
         if (!m?.keys?.length) return;
-        msg = m;
+        msg = m.time > 0 ? m : null;
+        reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
         t = 0;
         const q = (s: string) => el.querySelector(s) as HTMLElement;
         q('.mode').textContent = m.mode;
@@ -52,25 +44,32 @@ export function intro(): ClientKit {
         q('.side').textContent = m.side;
         q('.side').style.color = m.color;
         el.classList.add('on');
-        el.classList.toggle('full', m.full);
+        el.classList.toggle('full', !!msg);
         el.classList.remove('card');
+      });
+      client.on(INTRO_END, () => {
+        // A slow frame or a suspended tab can still be halfway through its camera move.
+        if (msg) client.camera.release(0);
+        msg = null;
+        el.classList.remove('on', 'full', 'card');
       });
     },
     frame(client, dt) {
       if (!msg) return;
       t += dt;
-      // A joiner's: they move, it's over.
-      if (!msg.full && t > 0.4 && SKIP_KEYS.some((k) => client.input.isDown(k))) {
-        stop(client, 0.6);
-        return;
-      }
       const T = msg.time;
       el.classList.toggle('card', t > 0.45 && t < T - 0.5);
-      const pose = poseAt(msg, Math.min(1, t / T), client);
+      const pose = poseAt(msg, reducedMotion ? 0.42 : Math.min(1, t / T), client);
       client.camera.take({ position: pose.at, target: pose.look, fov: FOV });
-      if (t >= T) stop(client, INTRO_TIME.ease);
+      if (t >= T) {
+        // Let the camera ease back and the bars slide out. Input is still locked until INTRO_END.
+        client.camera.release(reducedMotion ? 0 : INTRO_TIME.ease);
+        msg = null;
+        el.classList.remove('full', 'card');
+      }
     },
     dispose() {
+      el.remove();
       unstyle?.();
     },
   };
@@ -129,30 +128,32 @@ const CSS = `
 .bf-cine { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 500ms ease; }
 .bf-cine.on { opacity: 1; }
 /* The match's start: the HUD out of the way while it plays. */
-body:has(.bf-cine.on.full) :is(.hud, .gamehud) > :not([data-layer="bf.intro"], .water-tint) { opacity: 0 !important; transition: opacity 400ms ease; }
+body:has(.bf-cine.on) :is(.hud, .gamehud) > :not([data-layer="bf.intro"], .water-tint) { opacity: 0 !important; transition: opacity 400ms ease; }
+body:has(.bf-cine.on) .touch { display: none !important; }
 /* The end screen (framing.ts) has the screen to itself: the rest of the HUD out of the way under it (the scoreboard still on Tab). */
 body:has(.gw-end) :is(.hud, .gamehud) > :not(.gw-layer, .scoreboard, .water-tint),
 body:has(.gw-end) .gw-layer > .gw-slot:not(:has(.gw-end)) { opacity: 0 !important; transition: opacity 400ms ease; }
+body.touch-mode .gw-slot:has(.gw-end) { zoom: 1; }
+body:has(.gw-end) .touch, body:has(.gw-end) .touch-rotate { display: none !important; }
 .bf-cine .bar { position: absolute; left: 0; right: 0; height: 0; background: #000; transition: height 700ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .bf-cine .bar.top { top: 0; }
 .bf-cine .bar.bottom { bottom: 0; }
 .bf-cine.full .bar { height: 9vh; }
 .bf-cine .card {
   position: absolute; left: 50%; top: 15%; transform: translate(-50%, 10px); display: flex; flex-direction: column; align-items: center;
-  padding: 18px 80px 20px; background: radial-gradient(ellipse at center, rgba(4, 6, 9, 0.55), rgba(4, 6, 9, 0) 70%);
+  width: min(92vw, 1040px); padding: 18px 0 20px; background: radial-gradient(ellipse at center, #020c1dda, transparent 75%);
   opacity: 0; transition: opacity 600ms ease, transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1); text-align: center; white-space: nowrap;
 }
 .bf-cine.card .card { opacity: 1; transform: translate(-50%, 0); }
-.bf-cine .mode { font: 600 13px/1 var(--pixel, 'Orbitron', sans-serif); letter-spacing: 0.34em; margin-right: -0.34em; color: var(--bf-y, var(--hud-accent, #ffe81f)); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5); }
+.bf-cine .mode { font: 600 clamp(12px, 1.85vh, 22px)/1 var(--pixel); letter-spacing: .25em; color: #ffd267; text-shadow: 0 1px 6px #04152c; }
 .bf-cine .title {
-  margin-top: 10px; font: 500 54px/1 var(--pixel, 'Orbitron', sans-serif); letter-spacing: 0.3em; margin-right: -0.3em; color: var(--bf-fg, #f3f5f7);
+  margin-top: 10px; font: 600 clamp(22px, 6.5vw, 64px)/1 var(--pixel); letter-spacing: .1em; color: var(--bf-fg, #f3f5f7);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5), 0 0 30px rgba(0, 0, 0, 0.45);
 }
 .bf-cine .rule { margin-top: 16px; width: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--bf-line2, rgba(255, 255, 255, 0.24)) 20%, var(--bf-line2, rgba(255, 255, 255, 0.24)) 80%, transparent); transition: width 900ms cubic-bezier(0.2, 0.8, 0.2, 1) 200ms; }
-.bf-cine.card .rule { width: 560px; }
-.bf-cine .line { margin-top: 14px; font: 500 15px/1.3 var(--sans, 'Titillium Web', sans-serif); letter-spacing: 0.02em; color: var(--bf-fg2, rgba(243, 245, 247, 0.8)); text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); }
+.bf-cine.card .rule { width: min(82%, 560px); }
+.bf-cine .line { margin-top: 14px; font: 500 15px/1.3 var(--sans, 'Titillium Web', sans-serif); letter-spacing: 0.02em; color: #ecf6ff; white-space: normal; max-width: min(90%, 640px); text-wrap: balance; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); }
 .bf-cine .side { margin-top: 12px; font: 600 11px/1 var(--pixel, 'Orbitron', sans-serif); letter-spacing: 0.3em; margin-right: -0.3em; text-transform: uppercase; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); }
-.bf-cine .skip { position: absolute; right: 28px; bottom: 26px; font: 600 10px/1 var(--pixel, 'Orbitron', sans-serif); letter-spacing: 0.3em; color: var(--bf-fg3, rgba(243, 245, 247, 0.42)); }
-.bf-cine.full .skip { display: none; }
-@media (max-width: 900px) { .bf-cine .title { font-size: 32px; } .bf-cine.card .rule { width: 320px; } }
+@media (max-height: 520px) { .bf-cine .title { font-size: 8vh; } .bf-cine .line { font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) { .bf-cine, .bf-cine * { transition: none !important; } }
 `;

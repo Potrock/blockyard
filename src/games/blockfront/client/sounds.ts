@@ -239,6 +239,19 @@ export function defineSounds(client: Client) {
   });
 
   // ---- UI ----
+  a.define('ui_backup', (s) => {
+    for (const [i, n] of [7, 14].entries()) s.tone({ wave: 'triangle', from: note(n), duration: 0.22, delay: i * 0.11, volume: 0.13 });
+  });
+  a.define('bf_trooper', (s) => {
+    for (const [i, n] of [-2, 5, 10].entries()) s.tone({ wave: 'sine', from: note(n), duration: .32, delay: i * .055, volume: .1 });
+  });
+  a.define('bf_heavy', (s) => {
+    s.noise({ duration: .22, filter: 'lowpass', from: 1800, to: 200, volume: .13 });
+    s.tone({ wave: 'triangle', from: 180, to: 62, duration: .44, volume: .23 });
+  });
+  a.define('bf_specialist', (s) => {
+    for (const [i, n] of [10, 22].entries()) s.tone({ wave: 'sine', from: note(n), duration: .43, delay: i * .13, volume: .09 });
+  });
   a.define('post_gained', (s) => {
     brass(s, note(-2), 0, 0.3, 0.8, 2600);
     brass(s, note(3), 0.13, 0.85, 0.85, 2800);
@@ -307,6 +320,18 @@ export function defineSounds(client: Client) {
   });
 
   // ---- Ambience ----
+  a.defineLoop('bf_canopy', (l) => {
+    l.noise({ freq: 320, filter: 'lowpass', q: .65, volume: .36 });
+    l.noise({ freq: 2300, filter: 'bandpass', q: .8, volume: .12 });
+  });
+  a.define('bf_call', (s) => {
+    // Two short whistles and a trill from somewhere in the canopy.
+    for (const [delay, hz] of [[0, 1260], [.21, 1560], [.56, 1340]]) {
+      const f = hz * s.pitch;
+      s.tone({ wave: 'sine', from: f, glide: [[.05, f * 1.35], [.16, f * .93]], duration: .21,
+        attack: .018, volume: .12, delay, vibrato: { rate: 26, depth: delay > .5 ? 80 : 18 } });
+    }
+  });
   a.defineLoop('amb_wind', (l) => {
     // A low rush, a sweeping band over it, a thin whistle; the gusts are the loop's pitch and loudness.
     l.noise({ freq: 160, filter: 'lowpass', q: 0.7, volume: 0.55 });

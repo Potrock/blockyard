@@ -134,12 +134,14 @@
 .bf-heat {
   position: absolute;
   right: 26px;
-  bottom: 24px;
-  width: 250px;
-  padding: 10px 0 0 40px;
+  bottom: 19px;
+  width: 256px;
+  box-sizing: border-box;
+  padding: 10px 14px 11px 34px;
+  border-right: 3px solid var(--hc);
   --heat: 0;
   --hc: #f3f5f7;
-  background: none;
+  background: linear-gradient(-90deg, #061525ed, #061525c7 80%, transparent);
   z-index: 0;
   filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.6)) drop-shadow(0 1px 4px rgba(0, 0, 0, 0.35));
   color: #f3f5f7;
@@ -147,11 +149,10 @@
   font-family: var(--sans);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
 }
-/* (No panel behind it: a tight dark halo round each mark, its filter, keeps it readable over snow and sky.) */
+
 .bf-heat-name {
-  font: 600 13px/1.1 var(--pixel);
-  letter-spacing: 0.24em;
-  margin-right: -0.24em;
+  font: 600 17px/1.1 var(--pixel);
+  letter-spacing: .075em;
   text-transform: uppercase;
   color: #f3f5f7;
 }
@@ -162,14 +163,14 @@
   margin-top: 8px;
 }
 .bf-heat-label {
-  font: 600 9px var(--pixel);
-  letter-spacing: 0.3em;
+  font: 600 12px var(--pixel);
+  letter-spacing: .12em;
   color: rgba(243, 245, 247, 0.75);
 }
 .bf-heat-track {
   position: relative;
   flex: 1;
-  height: 3px;
+  height: 5px;
   background: rgba(255, 255, 255, 0.16);
   overflow: visible;
 }
@@ -194,10 +195,11 @@
 }
 .bf-heat-pct {
   min-width: 34px;
-  font: 500 14px var(--pixel);
+  font: 600 16px var(--pixel);
   font-variant-numeric: tabular-nums;
   color: var(--hc);
 }
+.bf-heat-note:empty { display: none; }
 .bf-heat-note {
   height: 14px;
   margin-top: 6px;
@@ -351,11 +353,51 @@
   display: block;
 }
 
-/* ---------- On a touch screen: the heat drawn to fit, by the buttons rather than under them ---------- */
-body.touch-mode .bf-heat {
-  zoom: var(--hud-zoom, 1);
+@media (max-width: 940px), (max-height: 550px) {
+  .bf-heat { bottom: 12px; right: 15px; width: 177px; padding: 8px 8px 9px 16px; }
+  .bf-heat-name { font-size: 14px; letter-spacing: .035em; }
+  .bf-heat-row { margin-top: 4px; }
+  .bf-heat-pct { font-size: 13px; }
+  .bf-heat-ticks { display: none; }
 }
+@media (max-width: 670px) {
+  .bf-heat { width: 116px; }
+  .bf-heat-name { font-size: 12px; }
+  .bf-heat-label { display: none; }
+}
+/* ---------- On a touch screen: the heat drawn to fit, by the buttons rather than under them ---------- */
 body.touch-playing .bf-heat {
-  right: calc((env(safe-area-inset-right, 0px) + 172px * var(--touch-zoom, 1)) / var(--hud-zoom, 1));
-  bottom: calc((env(safe-area-inset-bottom, 0px) + 10px * var(--touch-zoom, 1)) / var(--hud-zoom, 1));
+  display: flex; flex-direction: column; padding-left: 16px;
+  right: calc(env(safe-area-inset-right, 0px) + 172px * var(--touch-zoom, 1));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  width: min(19vw, 195px);
+}
+/* Keep the panel and the throwable counter still when the heat warning appears. */
+body.touch-playing .bf-heat-name { font-size: clamp(12px, 1.55vw, 15px); letter-spacing: .035em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.touch-playing .bf-heat:has(.bf-heat-note:not(:empty)) .bf-heat-name { display: none; }
+body.touch-playing .bf-heat-note { order: -1; margin: 0; letter-spacing: .12em; }
+@media (max-width: 740px) {
+  body.touch-playing .bf-heat { padding: 5px 4px 6px 9px; width: min(16vw, 110px); }
+  body.touch-playing .bf-heat-name { font-size: 11px; }
+  body.touch-playing .bf-heat-label { display: none; }
+  body.touch-playing .bf-heat-note { letter-spacing: .06em; }
+}
+/* A ranged hero's health and powers share the centre. Use the free health-bar corner. */
+body.bfh-on:not(.touch-mode) .bf-heat { max-width: calc(24vw - 22px); }
+body.bfh-on.touch-playing .bf-heat {
+  left: calc(env(safe-area-inset-left, 0px) + 12px); right: auto; width: min(18vw, 190px);
+  border-right: 0; border-left: 3px solid var(--hc); text-align: left;
+  background: linear-gradient(90deg, #061525ed, #061525c7 90%, transparent);
+  padding: 8px 13px 9px 9px;
+}
+body.bfh-on.touch-playing .bf-heat-pct { text-align: right; }
+@media (max-width: 960px), (max-height: 550px) {
+  body.bfh-on.touch-playing .bf-heat { padding: 6px 9px 6px 5px; }
+  body.bfh-on.touch-playing .bf-heat-name { display: none; }
+  body.bfh-on.touch-playing .bf-heat-label { display: block; font-size: 11px; }
+  body.bfh-on.touch-playing .bf-heat-row { margin: 0; gap: 4px; }
+  body.bfh-on.touch-playing .bf-heat-pct { min-width: 26px; }
+}
+@media (max-width: 520px) {
+  body.bfh-on .bf-heat { bottom: 138px; width: 116px; max-width: none; }
 }

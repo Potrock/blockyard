@@ -19,12 +19,15 @@ export interface PowerInfo {
   /** The key that uses it. */
   key: 'KeyQ' | 'KeyE' | 'KeyF';
   name: string;
+  /** Short label for the touch controls and small screens. */
+  short: string;
   /** Seconds before it can be used again (from when it's used; a held one, from when it's let go). */
   cooldown: number;
   /** Seconds it lasts, for one that lasts (a stance, an aura; the longest a held one is held). */
   lasts?: number;
-  /** Held down to use (Force Lightning). */
+  /** Held down to use. A second held action can occupy a spare touch button. */
   hold?: boolean;
+  alternateHold?: 'KeyG';
   /** One line for the HUD and the spawn menu. */
   blurb: string;
 }
@@ -56,9 +59,9 @@ export const HEROES: Record<HeroId, HeroInfo> = {
     weapon: 'saber_luke',
     cost: 1200,
     powers: [
-      { id: 'push', key: 'KeyQ', name: 'Force Push', cooldown: 8, blurb: 'Throws back everyone in front of him' },
-      { id: 'rush', key: 'KeyE', name: 'Saber Rush', cooldown: 9, blurb: 'Dashes ahead, cutting through all in the way' },
-      { id: 'leap', key: 'KeyF', name: 'Force Leap', cooldown: 11, blurb: 'A great leap, landing with a shockwave' },
+      { id: 'push', key: 'KeyQ', name: 'Force Push', short: 'Push', cooldown: 8, blurb: 'Push enemies in front of you away.' },
+      { id: 'rush', key: 'KeyE', name: 'Saber Rush', short: 'Rush', cooldown: 9, blurb: 'Dash through enemies in your path.' },
+      { id: 'leap', key: 'KeyF', name: 'Force Leap', short: 'Leap', cooldown: 11, blurb: 'Leap forward and land with a shockwave.' },
     ],
   },
   ben: {
@@ -71,9 +74,9 @@ export const HEROES: Record<HeroId, HeroInfo> = {
     weapon: 'saber_ben',
     cost: 1200,
     powers: [
-      { id: 'push', key: 'KeyQ', name: 'Force Push', cooldown: 8, blurb: 'Throws back everyone in front of him' },
-      { id: 'pull', key: 'KeyE', name: 'Force Pull', cooldown: 11, blurb: 'Drags an enemy to his blade, stunned' },
-      { id: 'soresu', key: 'KeyF', name: 'Soresu Stance', cooldown: 18, lasts: 5, blurb: 'Deflects everything, from every side, for a while' },
+      { id: 'push', key: 'KeyQ', name: 'Force Push', short: 'Push', cooldown: 8, blurb: 'Push enemies in front of you away.' },
+      { id: 'pull', key: 'KeyE', name: 'Force Pull', short: 'Pull', cooldown: 11, blurb: 'Pull a rival to you and stun them.' },
+      { id: 'soresu', key: 'KeyF', name: 'Soresu Stance', short: 'Stance', cooldown: 18, lasts: 5, blurb: 'Deflect attacks from every direction.' },
     ],
   },
   chewie: {
@@ -86,9 +89,9 @@ export const HEROES: Record<HeroId, HeroInfo> = {
     weapon: 'hero_bowcaster',
     cost: 1200,
     powers: [
-      { id: 'scatter', key: 'KeyQ', name: 'Scatter Shot', cooldown: 9, blurb: 'Five quarrels at once, in a fan' },
-      { id: 'charge', key: 'KeyE', name: 'Wookiee Charge', cooldown: 10, blurb: 'A bull rush that flattens everyone in the way' },
-      { id: 'roar', key: 'KeyF', name: 'Enraged', cooldown: 18, lasts: 6, blurb: 'A roar that staggers all near; tougher, and mending fast' },
+      { id: 'scatter', key: 'KeyQ', name: 'Scatter Shot', short: 'Scatter', cooldown: 9, blurb: 'Fire five bolts in a wide arc.' },
+      { id: 'charge', key: 'KeyE', name: 'Wookiee Charge', short: 'Charge', cooldown: 10, blurb: 'Charge ahead and knock rivals down.' },
+      { id: 'roar', key: 'KeyF', name: 'Enraged', short: 'Enrage', cooldown: 18, lasts: 6, blurb: 'Stagger nearby enemies and regain health.' },
     ],
   },
   vader: {
@@ -101,9 +104,9 @@ export const HEROES: Record<HeroId, HeroInfo> = {
     weapon: 'saber_vader',
     cost: 1200,
     powers: [
-      { id: 'throw', key: 'KeyQ', name: 'Saber Throw', cooldown: 9, blurb: 'Hurls his saber out and back through the ranks' },
-      { id: 'choke', key: 'KeyE', name: 'Force Choke', cooldown: 13, lasts: 3, blurb: 'Lifts one enemy by the throat' },
-      { id: 'rage', key: 'KeyF', name: 'Focused Rage', cooldown: 20, lasts: 7, blurb: 'Faster, and every swing hits harder' },
+      { id: 'throw', key: 'KeyQ', name: 'Saber Throw', short: 'Throw', cooldown: 9, blurb: 'Send your saber out and back.' },
+      { id: 'choke', key: 'KeyE', name: 'Force Choke', short: 'Choke', cooldown: 13, lasts: 3, blurb: 'Lift a rival into the air and hold them.' },
+      { id: 'rage', key: 'KeyF', name: 'Focused Rage', short: 'Rage', cooldown: 20, lasts: 7, blurb: 'Move faster and hit harder.' },
     ],
   },
   emperor: {
@@ -116,9 +119,9 @@ export const HEROES: Record<HeroId, HeroInfo> = {
     weapon: 'saber_emperor',
     cost: 1200,
     powers: [
-      { id: 'lightning', key: 'KeyQ', name: 'Force Lightning', cooldown: 6, lasts: 3, hold: true, blurb: 'Lightning from both hands, for as long as he holds it' },
-      { id: 'chain', key: 'KeyE', name: 'Chain Lightning', cooldown: 10, blurb: 'A bolt that leaps from enemy to enemy' },
-      { id: 'aura', key: 'KeyF', name: 'Dark Aura', cooldown: 18, lasts: 6, blurb: 'Drains everyone close by, healing him' },
+      { id: 'lightning', key: 'KeyQ', name: 'Force Lightning', short: 'Zap', cooldown: 6, lasts: 3, hold: true, blurb: 'Hold to channel lightning.' },
+      { id: 'chain', key: 'KeyE', name: 'Chain Lightning', short: 'Chain', cooldown: 10, blurb: 'Arc lightning between enemies.' },
+      { id: 'aura', key: 'KeyF', name: 'Dark Aura', short: 'Aura', cooldown: 18, lasts: 6, blurb: 'Drain nearby enemies to heal yourself.' },
     ],
   },
   boba: {
@@ -131,9 +134,9 @@ export const HEROES: Record<HeroId, HeroInfo> = {
     weapon: 'hero_ee3',
     cost: 1200,
     powers: [
-      { id: 'rocket', key: 'KeyQ', name: 'Wrist Rocket', cooldown: 8, blurb: 'A rocket that seeks whoever is under the crosshair' },
-      { id: 'flame', key: 'KeyE', name: 'Flamethrower', cooldown: 8, lasts: 3, hold: true, blurb: 'A cone of fire, for as long as he holds it; the ground burns' },
-      { id: 'jetpack', key: 'KeyF', name: 'Jetpack', cooldown: 13, lasts: 4.5, blurb: 'Up and away: hover, strafe and shoot from the air (Space climbs)' },
+      { id: 'rocket', key: 'KeyQ', name: 'Wrist Rocket', short: 'Rocket', cooldown: 8, blurb: 'Track the rival under your crosshair.' },
+      { id: 'flame', key: 'KeyE', name: 'Flamethrower', short: 'Flame', alternateHold: 'KeyG', cooldown: 8, lasts: 3, hold: true, blurb: 'Hold to ignite the ground ahead.' },
+      { id: 'jetpack', key: 'KeyF', name: 'Jetpack', short: 'Jetpack', cooldown: 13, lasts: 4.5, blurb: 'Fly above the fight. Jump to climb.' },
     ],
   },
 };

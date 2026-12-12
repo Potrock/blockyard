@@ -1,7 +1,7 @@
 import type { Bot, GameContext, Player, Vec3 } from '@platform';
 import { shooterBots, throwables, type BotMind, type BotWeapon, type NavGrid, type ShooterBots } from '@platform/kits';
 import type { Conquest } from './conquest';
-import { fighterOf, hostile, type Post } from './match';
+import { fighterOf, hostile, match, type Post } from './match';
 import { DETONATOR } from './weapons';
 
 /**
@@ -85,6 +85,13 @@ export function makeBots(game: GameContext, nav: () => NavGrid | null, hotspots:
     goal: (bot, _mind: BotMind) => {
       const own = hooks.goal?.(bot);
       if (own) return own;
+      // The two volunteers approach opposite edges of the marker between encounters.
+      const f = fighterOf(bot);
+      const call = f && match.backup.get(f.team)?.marker;
+      if (call && call.responders.includes(bot.id)) {
+        const offset = bot.id === call.responders[0] ? 1.8 : -1.8;
+        return { ...call.at, x: call.at.x + offset };
+      }
       const post = pick(bot);
       if (!post) return null;
       const a = post.spec.at;
@@ -96,7 +103,7 @@ export function makeBots(game: GameContext, nav: () => NavGrid | null, hotspots:
     },
     fight: (bot, mind, distance) => hooks.fight(bot, mind, distance),
     throw: (bot, at) => {
-      if (bot.inventory.count('detonator') <= 0) return false;
+      if (bot.frozen || bot.inventory.count('detonator') <= 0) return false;
       const eye = bot.eye;
       const dx = at.x - eye.x;
       const dz = at.z - eye.z;
@@ -110,11 +117,47 @@ export function makeBots(game: GameContext, nav: () => NavGrid | null, hotspots:
       return throwables.of(game)?.throw(bot, 'detonator', { at, cook: 0.4 }) ?? false;
     },
   });
+  // A visible opponent normally makes bots strafe at their preferred range, even just
+  // outside a capture zone. Push the last few metres, leaving specialists to cover.
+  function contest(bot: Bot, objectives: [Post[], Post[]]) {
+    if (!bot.alive || bot.frozen || !bots.mind(bot)?.target) return;
+    const f = fighterOf(bot);
+    if (!f || f.hero || f.cls === 'specialist') return;
+    let post: Post | undefined;
+    let d = Infinity;
+    for (const p of objectives[f.team]) {
+      const next = Math.hypot(p.spec.at.x - bot.position.x, p.spec.at.z - bot.position.z);
+      if (next > p.spec.radius + 15 || next >= d) continue;
+      d = next;
+      post = p;
+    }
+    if (!post || d < post.spec.radius * 0.7) return;
+    const { at, radius } = post.spec;
+    const dx = at.x - bot.position.x;
+    const dz = at.z - bot.position.z;
+    // Aim for the near edge. The post itself can be solid.
+    const k = radius * 0.55 / d;
+    if (!game.world.lineOfSight(bot.eye, { x: at.x - dx * k, y: at.y + 1.4, z: at.z - dz * k })) return;
+    const yaw = bot.yaw;
+    const forward = (-Math.sin(yaw) * dx - Math.cos(yaw) * dz) / d;
+    const right = (Math.cos(yaw) * dx - Math.sin(yaw) * dz) / d;
+    const c = bot.controls;
+    c.hold('KeyW', forward > 0.38);
+    c.hold('KeyS', forward < -0.38);
+    c.hold('KeyD', right > 0.38);
+    c.hold('KeyA', right < -0.38);
+  }
+
   const drive = bots.update.bind(bots);
   return Object.assign(bots, {
     update(dt: number, frozen?: boolean) {
       drive(dt, frozen);
-      if (!frozen) hooks.after?.(bots);
+      if (frozen) return;
+      if (match.mode.posts) {
+        const objectives: [Post[], Post[]] = [conquest.objectives(0), conquest.objectives(1)];
+        for (const bot of game.bots.all) contest(bot, objectives);
+      }
+      hooks.after?.(bots);
     },
     forget(bot: { id: string }) {
       aims.delete(bot.id);

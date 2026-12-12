@@ -46,6 +46,9 @@ const SOUTH = 58;
 
 /** The docking bay: its middle, the pit's radius, the ring wall's. */
 const BAY = { x: 0.5, z: 0.5 };
+// The freighter blocks the approach from the cantina. Keep the post on the open
+// apron between the eastern and western gates so both squads can reach the ring.
+const BAY_POST = { x: 4, z: 5 };
 const PIT_R = 19.5;
 const LEDGE_R = 22.5;
 const WALL_R = 24.5;
@@ -569,7 +572,7 @@ function bay() {
   props.drums(bp, 9, PIT, -12, 3, 17);
   props.crates(bp, -13, PIT, -9, 2, 2, 1, 18);
   fill(1, PIT, 12, 4, PIT, 13, 'crate_metal');
-  props.commandPost(bp, 0, PIT, 9, 'pad_blue', 2);
+  props.commandPost(bp, BAY_POST.x, PIT, BAY_POST.z, 'pad_blue', 2);
   // Lamps round the ledge.
   for (let a = 0; a < 16; a++) {
     const t = (a / 16) * Math.PI * 2 + 0.2;
@@ -1250,7 +1253,7 @@ const POSTS: PostSpec[] = [
   {
     id: 'C',
     name: 'the docking bay',
-    at: { x: 0.5, y: PIT, z: 9.5 },
+    at: { x: BAY_POST.x + 0.5, y: PIT, z: BAY_POST.z + 0.5 },
     radius: 8,
     height: 6,
     owner: null,
@@ -1258,8 +1261,8 @@ const POSTS: PostSpec[] = [
     spawns: [
       ...[0, 90, 180, 270, 165, 345].map((a) => bayAt(ROAD_R - 3, a, FLOOR)),
       ...[60, 150, 240, 330].map((a) => bayAt(LEDGE_R - 1, a, FLOOR)),
-      s(-13, PIT, 13, 0, 9),
-      s(13, PIT, 13, 0, 9),
+      s(-13, PIT, 13, BAY_POST.x, BAY_POST.z),
+      s(13, PIT, 13, BAY_POST.x, BAY_POST.z),
     ],
   },
   {
@@ -1272,13 +1275,14 @@ const POSTS: PostSpec[] = [
     spawns: [
       s(34, FLOOR, -26, CANTINA.x, CANTINA.z),
       s(34, FLOOR, -17, CANTINA.x, CANTINA.z),
-      s(51, FLOOR, -26, CANTINA.x, CANTINA.z),
-      s(51, FLOOR, -17, CANTINA.x, CANTINA.z),
+      // Reach the bay's east gate as quickly as a squad from the market reaches the west.
+      s(27, FLOOR, -9, CANTINA.x, CANTINA.z),
+      s(30, FLOOR, -5, CANTINA.x, CANTINA.z),
       s(38, FLOOR, -30, CANTINA.x, CANTINA.z),
       s(47, FLOOR, -30, CANTINA.x, CANTINA.z),
       s(38, FLOOR, -13, CANTINA.x, CANTINA.z),
       s(47, FLOOR, -13, CANTINA.x, CANTINA.z),
-      s(58, FLOOR, -21, CANTINA.x, CANTINA.z),
+      s(22, FLOOR, -19, CANTINA.x, CANTINA.z),
     ],
   },
   {

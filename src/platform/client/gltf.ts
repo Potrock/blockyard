@@ -17,7 +17,7 @@ import { HELD_SCALE, HumanoidRig, rigFrames, wearAnchor, type RigFrames } from '
 const STRIDE = (Math.PI * 2) / 4.2;
 
 /** A model without an emissive map glows nowhere. */
-const BLACK = (() => {
+export const BLACK = (() => {
   const t = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
   t.needsUpdate = true;
   return t;
@@ -567,18 +567,23 @@ export class GltfLibrary {
     const cache = skinned ? this.skinShadows : this.shadows;
     let m = cache.get(map);
     if (!m) {
-      m = new THREE.RawShaderMaterial({
-        vertexShader: Shaders.entityShadow.vertex,
-        fragmentShader: Shaders.entityShadow.fragment,
-        glslVersion: THREE.GLSL3,
-        uniforms: { uAtlas: { value: map } },
-        side: THREE.DoubleSide,
-        colorWrite: false,
-        ...(skinned ? { defines: { SKINNED: 1 } } : {}),
-      });
+      m = this.makeShadow(map, skinned);
       cache.set(map, m);
     }
     return m;
+  }
+
+  /** An uncached material, for a mesh that owns and releases its texture. */
+  makeShadow(map: THREE.Texture, skinned = false): THREE.RawShaderMaterial {
+    return new THREE.RawShaderMaterial({
+      vertexShader: Shaders.entityShadow.vertex,
+      fragmentShader: Shaders.entityShadow.fragment,
+      glslVersion: THREE.GLSL3,
+      uniforms: { uAtlas: { value: map } },
+      side: THREE.DoubleSide,
+      colorWrite: false,
+      ...(skinned ? { defines: { SKINNED: 1 } } : {}),
+    });
   }
 
   /** A one-pixel texture of a colour (a material with no texture, only a colour). */

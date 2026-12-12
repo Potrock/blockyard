@@ -886,10 +886,12 @@ const POSTS: PostSpec[] = [
       s(-58, FLOOR, 12, -48, 4),
       s(-50, FLOOR, -8, -48, 4),
       s(-50, FLOOR, 17, -48, 4),
-      s(-64, FLOOR, -10, -48, 4),
-      s(-64, FLOOR, 18, -48, 4),
+      // Put part of the squad on the generator's east approach. The ridge opposite has
+      // a straight downhill run into the centre while the generator forces a long detour.
+      s(-33, FLOOR, 0, -48, 4),
+      s(-30, FLOOR, 12, -48, 4),
       s(-42, FLOOR, 16, -48, 4),
-      s(-66, FLOOR, 0, -48, 4),
+      s(-35, FLOOR, 15, -48, 4),
     ],
   },
   {

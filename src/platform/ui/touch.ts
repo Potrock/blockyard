@@ -1,5 +1,5 @@
 import type { PadAction } from '../api/types';
-import type { TouchButton, TouchState } from '../player/touch';
+import { touchCaption, type TouchButton, type TouchState } from '../player/touch';
 import { h } from './dom';
 
 /** The stick's reach from where the finger came down (CSS pixels, on a phone: a tablet's is bigger, `--touch-zoom`): pushed this far, it's all the way. */
@@ -102,7 +102,6 @@ export class TouchControls {
   setButtons(buttons: TouchButton[]) {
     this.release();
     const more = buttons.filter((b) => b.slot === 'more');
-    this.moreBtn.style.display = more.length ? '' : 'none';
     this.drawer.replaceChildren(
       ...more.map((b) => {
         const el = h('div.touch-btn.touch-pill', { title: b.title }, h('span.touch-label', {}, b.title));
@@ -121,6 +120,24 @@ export class TouchControls {
         return el;
       }),
     );
+    this.setLabels({});
+  }
+
+  /** Update in place so a held button still gets its release when the activity changes. */
+  setLabels(labels: Readonly<Record<string, string | null>>) {
+    let more = false;
+    for (const el of this.root.querySelectorAll<HTMLElement & { touchButton: TouchButton }>('.touch-btn')) {
+      const b = el.touchButton;
+      const caption = touchCaption(b, labels);
+      el.hidden = !caption;
+      if (!caption) continue;
+      if (b.slot === 'more') more = true;
+      el.title = caption.title;
+      el.classList.toggle('relabelled', caption.custom);
+      el.querySelector('.touch-label')!.textContent = caption.label;
+    }
+    this.moreBtn.style.display = more ? '' : 'none';
+    if (!more) this.root.classList.remove('drawer-open');
   }
 
   /** Shown (the touch controls have the game) or not: hidden, every finger lets go. */

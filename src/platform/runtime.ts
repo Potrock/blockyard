@@ -900,7 +900,7 @@ export class Runtime {
         figures: this.entityView.figures,
         // HUD and effects.
         hud: this.clientHud,
-        scene: new SceneService(this.renderer.entityScene, this.graphics, this.content.items),
+        scene: new SceneService(this.renderer.entityScene, this.graphics, this.content.items, this.life.signal),
         // Replays.
         replay: this.replays.service(),
         // The game's rooms.
@@ -954,6 +954,7 @@ export class Runtime {
         input: {
           isDown: (code) => input.isDown(code),
           button: (b) => input.button(b),
+          touchLabels: (labels) => this.touch.setLabels(labels),
           get device() {
             return input.device;
           },

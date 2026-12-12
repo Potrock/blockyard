@@ -4,6 +4,7 @@ import type { HeroId } from './heroes/defs';
 import { MAPS, type MapSpec, type PostSpec } from './map';
 import { MODES, type Mode } from './modes';
 import type { Team } from './teams';
+import type { Backup } from './telemetry';
 
 /**
  * The match being played, as the server's parts share it (`server.ts` runs it, `conquest.ts` the
@@ -14,8 +15,24 @@ import type { Team } from './teams';
 export interface Fighter {
   player: Player;
   team: Team;
-  /** The class they fight as (and spawn as next, unless they've picked a hero). */
+  /** Live equipment and the next deployment are independent. */
   cls: ClassId;
+  nextClass: ClassId;
+  /** Stable bot roster slot, so a replacement fills the hole a departing teammate left. */
+  botSlot: number;
+  ready: boolean;
+  /** First deployment. The fighter waits at base until the briefing closes. */
+  staging: boolean;
+  /** The last menu state sent. Refresh only on actual changes. */
+  menuKey: string;
+  lastDefeat: string;
+  powerReady: number;
+  backupReady: number;
+  powerUntil: number;
+  revealedUntil: number;
+  /** Recent damage by enemy id, cleared on death. */
+  contributors: Map<string, { at: number; damage: number }>;
+  assists: number;
   /** The hero they are now (null: a trooper). */
   hero: HeroId | null;
   /** The hero they've picked to spawn as next (paid for when they spawn). */
@@ -34,16 +51,22 @@ export interface Fighter {
   kills: number;
   deaths: number;
   captures: number;
+  /** Partial seconds spent keeping an enemy from scoring on an objective. */
+  contestTime: number;
   /** When they died (-1: alive). */
   diedAt: number;
-  spawnedAt: number;
   /** Their last shot: they show on the other side's radar for a moment. */
   firedAt: number;
+  /** Fractional cooling per equipped item, discarded with this loadout. */
+  coolant: Map<string, number>;
   menu: MenuHandle | null;
   /** What their radar shows now (only changes go out). */
   radar: string;
+  status: string;
   /** Seen from over their shoulder (the default), or through their eyes (V). */
   thirdPerson: boolean;
+  /** Class-specific armour or the player's Locker avatar in uniform. */
+  classArmor: boolean;
 }
 
 /** A command post as the match has it. */
@@ -68,6 +91,8 @@ export const match = {
   /** Reinforcements each side has left. */
   tickets: [0, 0] as [number, number],
   posts: [] as Post[],
+  relay: null as { live: Post; next: Post; left: number } | null,
+  backup: new Map<Team, { marker: Backup; until: number }>(),
 };
 
 export const fighterOf = (p: Player): Fighter | undefined => match.fighters.get(p.id);
@@ -76,12 +101,10 @@ export const teamOf = (p: Player): Team | null => match.fighters.get(p.id)?.team
 
 /** Whether `a` may hurt `b` (and bots go for them): the other side. */
 export function hostile(a: Player, b: Player): boolean {
-  if (a === b) return false;
+  if (a === b || fighterOf(b)?.staging) return false;
   const ta = teamOf(a);
   const tb = teamOf(b);
   return ta === null || tb === null || ta !== tb;
 }
 
 export const teamFighters = (t: Team): Fighter[] => [...match.fighters.values()].filter((f) => f.team === t);
-
-export const postById = (id: string): Post | undefined => match.posts.find((p) => p.spec.id === id);

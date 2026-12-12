@@ -1,9 +1,11 @@
 import type { GameContext, Player, Vec3 } from '@platform';
 import { match } from '../match';
 import { HERO_ABILITY, coolOf, type HeroMove } from './abilities';
-import { HEROES, type HeroId, type PowerId } from './defs';
+import { HEROES, type HeroId, type PowerId, type PowerInfo } from './defs';
 import { POWERS, QUARREL } from './tuning';
 import { MSG, p3, type Burn, type Power, type Rocket, type Zap } from './wire';
+
+const heldPower = (p: Player, power: PowerInfo) => p.input.isDown(power.key) || (!!power.alternateHold && p.input.isDown(power.alternateHold));
 
 /** What the powers need of the heroes' rules. */
 export interface PowerRules {
@@ -811,16 +813,16 @@ export function setupPowers(game: GameContext, rules: PowerRules): Powers {
         if (p.alive && !held.has(p.id) && match.phase === 'playing') {
           // The keys: pressed (a held one, down), for the powers that aren't movement abilities.
           HEROES[id].powers.forEach((info, slot) => {
-            if (info.hold ? p.input.isDown(info.key) && !(g && (g.lightning > now() || g.flame > now())) : p.input.pressed(info.key)) use(p, slot);
+            if (info.hold ? heldPower(p, info) && !(g && (g.lightning > now() || g.flame > now())) : p.input.pressed(info.key)) use(p, slot);
           });
         }
         if (!g) continue;
         if (g.lightning) {
-          if (!p.alive || held.has(p.id) || now() >= g.lightning || !p.input.isDown(HEROES[id].powers[0].key)) stopLightning(p, g);
+          if (!p.alive || held.has(p.id) || now() >= g.lightning || !heldPower(p, HEROES[id].powers[0])) stopLightning(p, g);
           else zapping(p, g, dt);
         }
         if (g.flame) {
-          if (!p.alive || held.has(p.id) || now() >= g.flame || !p.input.isDown(HEROES[id].powers[1].key)) stopFlame(p, g);
+          if (!p.alive || held.has(p.id) || now() >= g.flame || !heldPower(p, HEROES[id].powers[1])) stopFlame(p, g);
           else flaming(p, g, dt);
         }
         if (g.enraged > now()) {

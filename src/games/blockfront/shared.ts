@@ -5,7 +5,7 @@ import { THEME_CSS } from './hud';
 import { MAPS, WORLD } from './map';
 import meta from './meta';
 
-export const COLORS = { yellow: '#ffe81f', ink: '#0b0f14', paper: '#e9edf2', red: '#ff3b30', blue: '#4db8ff', green: '#5dff6a' };
+export const COLORS = { yellow: '#ffd267', ink: '#0b0f14', paper: '#e9edf2', red: '#ff3b30', blue: '#4db8ff', green: '#5dff6a' };
 
 /**
  * What the server and every screen agree on: the maps (built into one void world over a desert

@@ -372,6 +372,13 @@ export interface ClientInput {
   readonly assist: boolean;
   /** A controller's sticks are moving (tilted, or walking), or a finger's moving or looking: aim assist follows a target only then. */
   readonly sticksMoving: boolean;
+  /**
+   * Change the current touch buttons by bound action. A short label replaces the icon and
+   * caption, null hides a button, and omitted actions use the game's original layout.
+   * Call on a change of activity, e.g. `touchLabels({ jump: 'Brake', KeyE: 'Exit' })`.
+   * Bindings, finger tracking and other input devices are unchanged. Pass {} to reset.
+   */
+  touchLabels(labels: Readonly<Record<string, string | null>>): void;
   /** Rumble a controller in use: its strong and weak motors (0..1 each), for `ms`; if the player's vibration setting is on. */
   rumble(strong: number, weak: number, ms: number): void;
 }
@@ -454,6 +461,31 @@ export interface ClientRooms {
   copyLink(code?: string | null): Promise<{ link: string; copied: boolean }>;
 }
 
+/** A procedural surface, transferable from a worker. Triangles wind counterclockwise.
+ * Supply one normal and one UV per position. (0, 0) is the first pixel in the top row. */
+export interface MeshData {
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+  indices: Uint16Array | Uint32Array;
+  /** RGBA, in sRGB colour space, 4 bytes per pixel. */
+  pixels: Uint8Array;
+  /** Optional glow intensity, one linear byte per pixel. Uses the colour of that pixel. */
+  emissive?: Uint8Array;
+  /** Set false for distant decoration or inlays that share another surface's shadow. */
+  castShadow?: boolean;
+  width: number;
+  height: number;
+  /** Smooth the texture up close as well as in the distance. Defaults to crisp pixels. */
+  smooth?: boolean;
+}
+
+export interface SceneMesh {
+  readonly node: Node;
+  /** Remove it from its parent and free the buffers, material and texture. Safe to call twice. */
+  dispose(): void;
+}
+
 /** Things this screen puts in the world itself (never on the server, never on anyone else's screen). */
 export interface ClientScene {
   /** A group to put things in (`add` it to the world). */
@@ -461,6 +493,9 @@ export interface ClientScene {
   /** Into the world, lit and shadowed as figures are. */
   add(node: Node): void;
   remove(node: Node): void;
+  /** Build a lit mesh directly from generated data. The buffers are used as supplied.
+   * Add its node to show it. Dispose it when no longer needed, or on leaving the game. */
+  mesh(data: MeshData): SceneMesh;
   /**
    * An item's look as a mesh (not in the world yet): its model (glTF or boxes) or its sprite
    * pressed flat, `center` its middle in its own space. Null while its model's file is coming.

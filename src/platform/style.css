@@ -3419,6 +3419,8 @@ body.touch-playing .touch {
 .touch-btn:not(:has(svg)) .touch-label {
   font-size: 10px;
 }
+.touch-btn[hidden], .touch-btn.relabelled svg { display: none; }
+.touch-btn.relabelled .touch-label { font-size: clamp(11px, calc(var(--size) * .2), 15px); }
 /* The right thumb's buttons: jump in the corner, fire above it, aim and crouch beside them. */
 .touch-btn.jump {
   --size: 68px;

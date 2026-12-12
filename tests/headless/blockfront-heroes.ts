@@ -2,9 +2,10 @@ import type { Bot, GameContext, Player, Vec3 } from '../../src/platform/api/type
 import type { PlayerInput } from '../../src/platform/net/protocol';
 import { HERO_ABILITY, type HeroMove } from '../../src/games/blockfront/heroes/abilities';
 import { INTRO_HOLD } from '../../src/games/blockfront/cinema';
-import { HEROES, type HeroId } from '../../src/games/blockfront/heroes/defs';
+import { HEROES, usesSaber, type HeroId } from '../../src/games/blockfront/heroes/defs';
 import { match } from '../../src/games/blockfront/match';
 import type { Sabers } from '../../src/games/blockfront/heroes/saber';
+import { POWERS } from '../../src/games/blockfront/heroes/tuning';
 import type { Team } from '../../src/games/blockfront/teams';
 import { check, launch } from './_harness';
 
@@ -300,15 +301,21 @@ export default function blockfrontHeroes() {
   place(t2, 8, 8);
   place(t3, -8, 8);
   idle(0.3);
+  // Keep the target in the lane until contact. It must be unfrozen for the impulse, but
+  // a strafing bot can otherwise dodge the charge or walk the measured distance on its own.
+  const walkSpeed = shooter.speed;
+  shooter.speed = 0;
   shooter.freeze(false);
   const was2 = { ...shooter.position };
   tap({ pressed: ['KeyE'], yaw: 0, pitch: 0 });
   idle(0.85);
+  shooter.speed = walkSpeed;
   const flung = Math.hypot(shooter.position.x - was2.x, shooter.position.z - was2.z);
   const downed = shooter.frozen;
   console.log(`  charge: Chewblocca ran ${(6 - (me.position.z - AT.z)).toFixed(1)} blocks, the trooper thrown ${flung.toFixed(1)} and ${downed ? 'held down' : 'up again'}, at ${shooter.health.toFixed(0)}`);
   check(shooter.health < 100 && flung > 1.5, `the charge should hurt and throw the trooper (health ${shooter.health}, thrown ${flung.toFixed(2)})`);
   check(downed, 'a charged trooper should be held down a moment');
+  check(shooter.health === 100 - POWERS.charge.damage, 'A downed trooper cannot use Rally during the knockback');
   idle(1.2);
 
   // Enraged: the roar staggers those near; he takes half.
@@ -502,20 +509,28 @@ export default function blockfrontHeroes() {
   check(used.size >= 3 && [...used.values()].reduce((n, s) => n + s.size, 0) >= 6, 'hero bots should use their powers');
   check(swings > 5, 'hero bots should swing their sabers');
   // ---- A hurt hero bot falls back to the nearest post its side holds (and survives the trip here: protected).
-  const fb = [...match.fighters.values()].find((f) => f.player.bot && f.hero && f.player.alive);
-  check(fb, 'a hero bot should be alive to test falling back');
+  const fb = [...match.fighters.values()].find((f) => f.player.bot && usesSaber(f.hero) && f.player.alive);
+  check(fb, 'a saber hero should be alive to test falling back and guarding');
   const post = () =>
     match.posts
       .filter((p) => p.owner === fb.team)
       .map((p) => Math.hypot(p.spec.at.x - fb.player.position.x, p.spec.at.z - fb.player.position.z))
       .sort((a, b) => a - b)[0] ?? Infinity;
+  // The preceding battle can leave the bot inside a friendly post. Start outside
+  // its radius so reaching five blocks actually demonstrates a retreat.
+  if (post() < 10) {
+    const base = match.posts.find((p) => p.owner === fb.team && p.spec.locked)!.spec;
+    const start = base.spawns.find((p) => Math.hypot(p.x - base.at.x, p.z - base.at.z) >= 14);
+    check(start, 'the home base needs a distant spawn for the retreat test');
+    fb.player.teleport(start, start.yaw, 0);
+  }
   fb.player.health = fb.player.maxHealth * 0.18;
   fb.player.protect(30);
   const far = post();
   let nearest = far;
   h.run(12, { pilot: () => ({ yaw: me.yaw, pitch: me.pitch }), until: () => ((nearest = Math.min(nearest, post())), nearest < 5) });
   console.log(`  falling back: ${HEROES[fb.hero!].name} at ${Math.round((fb.player.health / fb.player.maxHealth) * 100)}%, ${far.toFixed(0)} blocks from its side's nearest post, then ${nearest.toFixed(0)}`);
-  check(far < 5 || nearest < far * 0.6, `a hurt hero bot should fall back toward its post (${far.toFixed(1)} -> ${nearest.toFixed(1)})`);
+  check(far >= 10 && nearest < far * 0.6, `a hurt hero bot should fall back toward its post (${far.toFixed(1)} -> ${nearest.toFixed(1)})`);
   // Shot while falling back: it turns to the shooter, guard up.
   const foe = g.players.find((p) => p.alive && match.fighters.get(p.id)?.team !== fb.team && p !== me);
   check(foe, 'someone to shoot the hero bot');

@@ -10,6 +10,7 @@ import { MAPS, type MapSpec } from '../map';
  *   that come every so often; and dust kicked up by running feet.
  * - **Frostline**: snow falling, driven sideways when it gusts, blown off the tops of the ridges
  *   and rocks; and everyone's breath, a little white puff every couple of seconds.
+ * - **Verdant Array**: slow, bright pollen among the trees.
  *
  * And on Frostline its own wind (`bf_frost_wind`): a thinner, colder rush than the desert's, a
  * whistle through the rocks over it, rising and falling with the same gusts that drive the snow.
@@ -20,7 +21,7 @@ import { MAPS, type MapSpec } from '../map';
  * never starts any just in front of the camera, so nothing comes between the crosshair and a target.
  */
 
-export type Climate = 'sand' | 'snow';
+export type Climate = 'sand' | 'snow' | 'forest';
 
 /** How each map's air behaves: its wind (where it blows toward, blocks a second, and in a gust), and its budget. */
 interface Air {
@@ -34,6 +35,7 @@ interface Air {
 }
 
 const AIRS: Record<string, Air> = {
+  verdant: { climate: 'forest', heading: -.82, wind: .6, gust: 2, rate: 50 },
   // Off the dunes to the west-south-west, down the main streets.
   spaceport: { climate: 'sand', heading: 0.35, wind: 3.5, gust: 9, rate: 700 },
   // Down off the mountains to the north-east.
@@ -65,6 +67,7 @@ const SANDS = ['#f2dfb8', '#ead3a5', '#f7e8c8', '#e3c796'].map(linear);
 const DUST = linear('#c9ab80');
 const SNOW = linear('#f4f8ff');
 const BREATH = linear('#eef3f8');
+const POLLEN = ['#f6d062', '#eefaaf', '#ffeea9'].map(linear);
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -212,6 +215,20 @@ export function weather(): ClientKit {
       const zoom = Math.max(1, client.camera.zoom);
       const thin = 1 / (zoom * zoom);
 
+      if (air.climate === 'forest') {
+        // Pollen drifts under the canopy. Leave the immediate foreground and sights clear.
+        owed += air.rate * (.35 + .65 * open) * thin * dt;
+        while (owed >= 1) {
+          owed--;
+          const p = around(cam, fwd, -1, 4);
+          if (!p || p.y < map.floorY) continue;
+          const velocity = { x: wind.x, y: rand(-.45, .6), z: wind.z };
+          if (!nears(cam, p, velocity, 2)) client.fx.particles(p, POLLEN[Math.floor(rand(0, 3))], {
+            count: 1, speed: .14, size: rand(.025, .055), gravity: .13, life: 2, spread: 0, up: 0, velocity,
+          });
+        }
+        return;
+      }
       if (air.climate === 'snow') snow(client, dt, cam, fwd, wind, air, thin, map);
       else sand(client, dt, cam, fwd, wind, air, thin);
       breathAndDust(client, air, wind, cam);

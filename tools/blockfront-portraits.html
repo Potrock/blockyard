@@ -1,0 +1,204 @@
+<!doctype html>
+<!-- Open in the dev server to render the deployment art from the game's rigs.
+     Click a portrait and save it in src/games/blockfront/art/, or read window.portraits after window.ready. -->
+<meta charset="utf-8" />
+<title>Blockfront II · Deployment portraits</title>
+<style>
+  body {
+    background: radial-gradient(ellipse at top, #44536a, #111621);
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+  }
+  img {
+    display: block;
+    width: 100%;
+  }
+</style>
+<body>
+  <script type="module">
+    import * as T from 'three';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+    import { HEROES } from '../src/games/blockfront/heroes/defs.ts';
+    import { TROOPERS, WEAPON_MODELS, HERO_MODELS } from '../src/games/blockfront/models/index.ts';
+
+    const canvas = document.createElement('canvas');
+    const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(800, 1000);
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.93;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFShadowMap;
+    const pmrem = new T.PMREMGenerator(renderer);
+    const env = pmrem.fromScene(new RoomEnvironment()).texture;
+    const load = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    const v = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
+    const pos = (node) => node.getWorldPosition(v());
+    const quat = (node) => node.getWorldQuaternion(new T.Quaternion());
+    const byName = (node, name) => node.getObjectByName(name);
+    function turnTo(bone, q) {
+      bone.quaternion.copy(quat(bone.parent).invert().multiply(q));
+    }
+    function arm(body, side, weapon, sword) {
+      const a = byName(body, 'upperArm' + side);
+      const b = byName(body, 'lowerArm' + side);
+      const c = byName(body, 'hand' + side);
+      const grip = byName(body, 'grip' + side);
+      const right = side === 'R';
+      const sign = right ? -1 : 1;
+      if (sword && !right) {
+        a.rotation.set(-0.33, 0.1, 0.3);
+        b.rotation.set(-0.54, -0.13, -0.16);
+        c.rotation.set(0.32, 0, 0);
+        return;
+      }
+      const q = quat(weapon);
+      if (sword) q.multiply(new T.Quaternion().setFromAxisAngle(v(1, 0, 0), Math.PI / 2));
+      const shoulder = pos(a);
+      const wrist = pos(byName(weapon, right ? 'grip' : 'grip2')).sub(grip.position.clone().applyQuaternion(q));
+      const dir = wrist.clone().sub(shoulder);
+      const len = Math.min(dir.length(), b.position.length() + c.position.length() - 0.001);
+      dir.normalize();
+      const pole = v(sign * 0.52, -1, -0.56);
+      pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+      const elbow = shoulder
+        .clone()
+        .addScaledVector(dir, len / 2)
+        .addScaledVector(pole, Math.sqrt(b.position.lengthSq() - (len * len) / 4));
+      const aim = (joint, to) => turnTo(joint, new T.Quaternion().setFromUnitVectors(v(0, -1, 0), to.clone().sub(pos(joint)).normalize()));
+      aim(a, elbow);
+      aim(b, wrist);
+      turnTo(c, q);
+    }
+
+    async function portrait(url, held, blade) {
+      const [body, weapon] = (await Promise.all([url, WEAPON_MODELS[held]].map((src) => load.loadAsync(src)))).map((asset) => asset.scene);
+      const sword = held.startsWith('saber_');
+      const big = held === 'hero_bowcaster' || held.endsWith('vader');
+      const group = new T.Group();
+      group.add(body, weapon);
+      const chest = byName(body, 'chest');
+      const y = pos(chest).y;
+      byName(body, 'upperLegR').rotation.set(-0.17, -0.2, -0.19);
+      byName(body, 'lowerLegR').rotation.x = 0.28;
+      byName(body, 'upperLegL').rotation.set(0.16, 0.25, 0.16);
+      chest.rotation.set(0.08, sword ? 0.095 : -0.09, -0.045);
+      byName(body, 'head').rotation.set(0.055, sword ? 0.44 : -0.11, 0.025);
+      const scale = held.includes('heavy') || held.includes('sniper') || big ? 0.54 : 0.62;
+      weapon.scale.setScalar(sword ? 0.68 : scale);
+      if (sword) {
+        weapon.position.set(-0.37, y - 0.15, 0.34);
+        weapon.rotation.set(-1.13, -0.24, 0.42, 'YXZ');
+      } else {
+        weapon.position.set(-0.22, y + 0.052, 0.32);
+        weapon.rotation.set(held.includes('sniper') ? -0.17 : held.includes('heavy') ? 0.21 : 0.09, 1.11, -0.04, 'YXZ');
+      }
+      arm(body, 'R', weapon, sword);
+      arm(body, 'L', weapon, sword);
+      group.rotation.y = sword ? -0.47 : 0.44;
+      const scene = new T.Scene();
+      scene.add(group);
+      scene.environment = env;
+      scene.environmentIntensity = 0.24;
+      group.traverse((n) => {
+        if (!n.isMesh) return;
+        n.frustumCulled = false;
+        n.castShadow = n.receiveShadow = true;
+        n.material.emissiveIntensity = 1.45;
+        if (held === 'saber_vader') n.material.roughness = 0.67;
+        // Narrow rim from the blue softbox, plus a warm bounce from camera right.
+        n.material.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <opaque_fragment>',
+            `
+        float edge = pow(1. - max(0.,dot(normal, normalize(vViewPosition))), 3.);
+        outgoingLight += edge * mix(vec3(.08,.42,.88),vec3(.69,.24,.06),smoothstep(-.9,.98,normal.x));
+        #include <opaque_fragment>`,
+          );
+        };
+      });
+      const center = v(sword ? -0.1 : 0.133, y + 0.025, 0);
+      const camera = new T.PerspectiveCamera(25, 0.8, 0.05, 12);
+      camera.position.copy(center).add(v(0, -0.14, big ? 5.36 : 5.12));
+      camera.lookAt(center);
+      scene.add(new T.HemisphereLight(0xe3f5ff, 0xffdba8, 0.75));
+      const light = (color, strength, x, y, z) => {
+        const key = new T.DirectionalLight(color, strength);
+        key.position.set(x, y, z);
+        key.target.position.copy(center);
+        scene.add(key, key.target);
+        return key;
+      };
+      const key = light(0xffe8cf, 2.72, 3, 5, 3);
+      key.castShadow = true;
+      Object.assign(key.shadow.camera, { left: -1.55, right: 1.55, bottom: -1.55, top: 1.55, near: 1, far: 10 });
+      key.shadow.bias = -0.0003;
+      key.shadow.normalBias = 0.005;
+      key.shadow.mapSize.set(2048, 2048);
+      light(0x7bc3ff, 0.91, -3, 3, 2);
+      light(0x82d7ff, 4, -2, 3, -3);
+      light(0xffb35e, 2, 3, 1, -4);
+      if (sword) {
+        const l = new T.PointLight(blade, 0.72, 1.3);
+        l.position.copy(pos(byName(weapon, 'muzzle'))).lerp(pos(weapon), 0.5);
+        scene.add(l);
+        const glow = new T.PlaneGeometry(0.52, 1.38);
+        const m = new T.ShaderMaterial({
+          uniforms: { color: { value: new T.Color(blade) } },
+          transparent: true,
+          depthWrite: false,
+          side: T.DoubleSide,
+          vertexShader: 'varying vec2 p; void main(){p=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+          fragmentShader: `varying vec2 p; uniform vec3 color;
+        void main(){
+          vec2 delta = abs(p-.5)*vec2(.52,1.38);
+          float r=length(vec2(delta.x,max(0.,delta.y-.447)));
+          gl_FragColor=vec4(mix(color,vec3(1.),1.-smoothstep(.014,.032,r)), .9*(exp(-r*15.)+1.-smoothstep(.042,.056,r)));
+          #include <colorspace_fragment>
+        }`,
+        });
+        const halo = new T.Mesh(glow, m);
+        const tip = pos(byName(weapon, 'muzzle'));
+        halo.position.copy(tip).lerp(pos(weapon), 0.4);
+        halo.position.z += 0.072;
+        const dy = tip.clone().sub(pos(weapon)).normalize();
+        const dx = dy
+          .clone()
+          .cross(v(0, 0, 1))
+          .normalize();
+        halo.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(dx, dy, dx.clone().cross(dy)));
+        group.attach(halo);
+      }
+      renderer.render(scene, camera);
+      const data = canvas.toDataURL('image/webp', 0.94);
+      group.traverse((n) => {
+        if (!n.isMesh) return;
+        n.geometry.dispose();
+        for (const x of Object.values(n.material)) if (x?.isTexture) x.dispose();
+        n.material.dispose();
+        n.skeleton?.dispose();
+      });
+      key.shadow.dispose();
+      return data;
+    }
+    window.portraits = {};
+    async function bake(id, url, held, blade) {
+      const a = document.createElement('a');
+      const img = new Image();
+      img.src = a.href = window.portraits[id] = await portrait(url, held, blade);
+      a.download = id + '.webp';
+      a.append(img);
+      document.body.append(a);
+    }
+    for (const team of [0, 1]) {
+      for (const [index, model] of TROOPERS[team].entries()) await bake(model.id, model.url, (team ? 'imp_' : 'rebel_') + ['rifle', 'heavy', 'sniper'][index]);
+      for (const [id, hero] of Object.entries(HEROES)) if (hero.team === team) await bake(id, HERO_MODELS[id], hero.weapon, hero.blade);
+    }
+    env.dispose();
+    pmrem.dispose();
+    renderer.dispose();
+    window.ready = true;
+  </script>
+</body>

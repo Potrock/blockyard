@@ -24,6 +24,14 @@ export interface TouchButton {
   looks: boolean;
 }
 
+/** The current caption or null for a hidden action. An absent override restores the game's label. */
+export function touchCaption(b: TouchButton, labels: Readonly<Record<string, string | null>>) {
+  const value = b.action && Object.prototype.hasOwnProperty.call(labels, b.action) ? labels[b.action] : undefined;
+  if (value === null) return null;
+  const text = typeof value === 'string' ? value.trim().slice(0, 48) : '';
+  return { title: text || b.title, label: text || (b.slot === 'more' ? b.title : b.label), custom: !!text };
+}
+
 /** Where each controller button's job goes on a touch screen (L3 sprints by pushing the stick ahead; Start is the pause button). */
 const SLOTS: [PadButton, TouchSlot][] = [
   ['RT', 'fire'],

@@ -228,6 +228,9 @@ const BASE_PANEL = {
 };
 
 export const BLOCKS: Record<string, BlockDefinition> = {
+  // Verdant Array. The inner coil emits an icy, almost white light.
+  array_light: { label: 'Array Light', texture: { paint: (x, y) => y < 2 || y > 13 ? '#23879b' : x % 4 === 0 ? '#99faff' : '#43e7ff' }, glow: 1, light: 11 },
+  array_moss: { label: 'Canopy Moss', texture: { paint: (x, y) => shade(pick(['#39734e', '#467f52', '#548854', '#53965f'], x >> 2, y >> 1, 123), .86 + grain(x, y, 43) * .24) } },
   // The town.
   plaster: { texture: PLASTER, hardness: 1 },
   plaster_slab: { label: 'Plaster Slab', texture: PLASTER, shape: 'slab', full: 'plaster', hardness: 1 },
