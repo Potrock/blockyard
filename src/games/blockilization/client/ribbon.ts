@@ -152,49 +152,45 @@ export const RIBBON_CSS = `
 .lr-more > .lr { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
 .cv-root.ribbon-on .cv-notes { right: 82px; }
 .lr-civ { position: relative; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 0; padding: 2px 0 0; cursor: pointer; }
-/* The frame: an edge of black, the civ's colour lit along its top and left, then the portrait on dark. */
-.lr-face { position: relative; width: 48px; height: 48px; padding: 6px; display: block; background: var(--civ);
-  box-shadow: inset 0 0 0 2px #07090c, inset 4px 4px 0 rgba(255,255,255,.3), inset -4px -4px 0 rgba(0,0,0,.3), 3px 3px 0 rgba(4,6,10,.55); }
-.lr-face::after { content: ''; position: absolute; inset: 5px; box-shadow: 0 0 0 1px #07090c; pointer-events: none; }
-.lr-face img, .lr-face .cv-em { display: block; width: 36px; height: 36px; object-fit: cover; object-position: 50% 22%; background: radial-gradient(circle at 50% 40%, #3a4252, #181c24 75%); image-rendering: pixelated; }
+/* Each portrait keeps its civilization colour. Badges leave the face and score unobstructed. */
+.lr-civ { margin-bottom: 9px; }
+.lr-civ:has(.lr-mood) { margin-bottom: 2px; }
+.lr-face { position: relative; width: 48px; height: 48px; display: block; border-radius: 50%; padding: 3px; background: var(--civ);
+  box-shadow: 0 0 0 1px #05111eaa, inset 0 0 0 1px #f3e7c87d, 0 4px 10px #04131c7d; transition: transform .15s; }
+.lr-face img, .lr-face .cv-em { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 20%; background: radial-gradient(circle at 50% 100%, #355261, #0c1926); }
 .lr-face .cv-em { display: flex; align-items: center; justify-content: center; }
-.lr-civ:hover .lr-face { transform: translateX(-3px); box-shadow: inset 0 0 0 2px #07090c, inset 4px 4px 0 rgba(255,255,255,.3), inset -4px -4px 0 rgba(0,0,0,.3), 3px 3px 0 rgba(4,6,10,.55), 0 0 0 2px #f2c14e; }
+.lr-civ:hover .lr-face { transform: translateY(-2px); box-shadow: 0 0 0 2px var(--gold), 0 5px 16px #011322aa; }
 .lr-civ.away .lr-face img { filter: grayscale(.8) brightness(.7); }
-.lr-badge { position: absolute; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; color: #fff; box-shadow: 0 0 0 2px #07090c, inset 2px 2px 0 rgba(255,255,255,.25), inset -2px -2px 0 rgba(0,0,0,.3); z-index: 1; }
-.lr-badge.tl { left: -2px; top: -2px; } .lr-badge.tr { right: -2px; top: -2px; } .lr-badge.bl { left: -1px; top: 36px; } .lr-badge.br { right: -1px; top: 36px; }
-.lr-badge.bad { background: #b0412d; } .lr-badge.good { background: #3f8a2c; } .lr-badge.wait { background: #343c4d; color: #9aa4b5; }
-.lr-badge.crown { background: #9a7a1a; color: #fff3c4; }
-.lr-badge.team { background: #2a5a9a; font: 400 15px/1 'Jersey 10', monospace; text-shadow: 1px 1px 0 #07090c; }
-.lr-mood { display: flex; gap: 2px; padding: 2px; background: #07090c; }
-.lr-mood i { display: block; width: 8px; height: 4px; background: #262c37; }
-.lr-mood i.on { background: var(--mood); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
-/* The score: a tag over the frame's bottom edge. */
-.lr-score { position: absolute; left: 50%; top: 37px; transform: translateX(-50%); padding: 0 3px 1px; background: #11141a; box-shadow: 0 0 0 2px #07090c; font: 400 16px/1 'Jersey 10', monospace; letter-spacing: .03em; color: #eef1f5; text-shadow: 1px 1px 0 #0b0d12; z-index: 1; }
-.lr-civ:hover .lr-score { transform: translateX(calc(-50% - 3px)); }
-.lr-mood { margin-top: 7px; }
-.lr-civ.war .lr-score { color: #ffb4a6; }
-.lr-unmet { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; font: 400 28px/1 'Jersey 10', monospace; color: #6c7688; background: #181c24; box-shadow: inset 2px 2px 0 #0b0d12, inset -2px -2px 0 #343c4d, 0 0 0 2px #07090c; opacity: .85; }
+.lr-badge { position: absolute; width: 16px; height: 16px; display: grid; place-items: center; color: #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0a1926; }
+.lr-badge.tl { left: 0; top: 0; } .lr-badge.tr { right: 0; top: 0; } .lr-badge.bl { left: 0; top: 32px; } .lr-badge.br { right: 0; top: 32px; }
+.lr-badge.bad { background: #ae4636; } .lr-badge.good { background: #2f735f; } .lr-badge.wait { background: #27394b; color: #cae1ee; }
+.lr-badge.crown { background: #8f6a24; color: #fff3c4; }
+.lr-badge.team { background: #2a5a9a; font: 700 11px/1 Inter, system-ui, sans-serif; }
+.lr-mood { display: flex; gap: 1px; padding: 2px; background: #061721e6; margin-top: 9px; border-radius: 6px; }
+.lr-mood i { display: block; width: 6px; height: 3px; background: #435364; border-radius: 2px; }
+.lr-mood i.on { background: var(--mood); }
+.lr-score { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); padding: 1px 5px; background: #0a202b; box-shadow: 0 0 0 1px #acbdc86b; border-radius: 8px;
+  font: 700 11px/1.16 Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; color: #faf1de; z-index: 1; }
+.lr-civ.war .lr-score { color: #ffb4a6; border-color: #ff7766; }
+.lr-unmet { width: 36px; height: 36px; display: grid; place-items: center; font-size: 17px; color: #b0c7d0; background: #0a1e29ab; border: 1px dashed #b2c2cc61; border-radius: 50%; margin-bottom: 3px; }
 .lr-cs { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 2px; }
-.lr-cs-head { display: flex; align-items: center; gap: 4px; padding: 3px 7px 4px; color: #f2c14e; background: linear-gradient(180deg, #4a5368 0 50%, #434b5e 50%); box-shadow: 0 0 0 2px #07090c, inset 2px 2px 0 #6a7590, inset -2px -2px 0 #232833; cursor: pointer; }
-.lr-cs-head b { font: 400 18px/1 'Jersey 10', monospace; color: #fff; text-shadow: 2px 2px 0 #0b0d12; }
-.lr-cs-head { position: relative; }
-.lr-ask { position: absolute; top: -6px; right: -6px; width: 14px; height: 14px; background: #f2c14e; color: #1b1407; font: 400 14px/14px 'Jersey 10', monospace; font-style: normal; text-align: center; box-shadow: 0 0 0 2px #07090c; }
-.lr-cs-head.on { background: #5fb042; box-shadow: 0 0 0 2px #07090c, inset 2px 2px 0 #a6ec7c, inset -2px -2px 0 #2c6420; }
-.lr-state { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px; background: #181c24; box-shadow: 0 0 0 2px #07090c, inset 0 0 0 2px var(--stand); cursor: pointer; }
-.lr-state b { font: 400 15px/1 'Jersey 10', monospace; color: #eef1f5; }
+.lr-cs-head { position: relative; display: flex; align-items: center; gap: 5px; padding: 6px 9px; color: var(--gold); background: #0c2431eb; border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--shadow); }
+.lr-cs-head b { font-size: 13px; color: var(--text); }
+.lr-ask { position: absolute; top: -6px; right: -6px; width: 14px; height: 14px; background: var(--gold); color: #1b1407; font: 650 11px/14px Inter, system-ui, sans-serif; font-style: normal; text-align: center; border-radius: 50%; }
+.lr-cs-head.on { background: #195069; border-color: #99d5e1; }
+.lr-state { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px; border-radius: 10px; background: #102430f5; border: 1px solid var(--stand); }
+.lr-state b { font-size: 11px; color: #eef1f5; }
 
 /* A small screen: portraits only, smaller (the mood a thin strip, the score on the card a tap away). */
 @media (max-width: 760px), (max-height: 520px) {
   .lr { right: 4px; top: 48px; width: 42px; gap: 4px; max-height: calc(100vh - 176px); padding: 2px 0 4px; }
   .cv-root.ribbon-on .cv-notes { right: 50px; }
-  .lr-civ { width: 40px; gap: 2px; padding-top: 2px; }
-  .lr-face { width: 38px; height: 38px; padding: 5px; box-shadow: inset 0 0 0 2px #07090c, inset 3px 3px 0 rgba(255,255,255,.3), inset -3px -3px 0 rgba(0,0,0,.3), 2px 2px 0 rgba(4,6,10,.55); }
-  .lr-face img, .lr-face .cv-em { width: 28px; height: 28px; }
-  .lr-face::after { inset: 4px; }
+  .lr-civ { width: 40px; gap: 2px; padding-top: 2px; margin: 0; }
+  .lr-face { width: 38px; height: 38px; padding: 3px; }
   .lr-mood { margin-top: 0; }
   .lr-badge { width: 14px; height: 14px; } .lr-badge svg { width: 10px; height: 10px; }
   .lr-badge.bl, .lr-badge.br { top: 26px; }
-  .lr-badge.team { font-size: 13px; }
+  .lr-badge.team { font-size: 10px; }
   .lr-score, .lr-unmet { display: none; }
   .lr-mood { padding: 1px; gap: 1px; } .lr-mood i { width: 6px; height: 3px; }
   .lr-cs-head { padding: 2px 4px 3px; } .lr-cs-head b { font-size: 15px; }

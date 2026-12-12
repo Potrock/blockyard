@@ -59,6 +59,8 @@ export interface Store {
   yields: (Yields | null)[];
   /** The lens chosen (`lenses.ts`): yields, settler, resources, religion, borders, or none. */
   lens: Lens | null;
+  /** Last branch viewed in Social Policies, or the separate ideology page. */
+  policyPage: string | null;
   /** Which tab of a city's screen is open. */
   cityTab: 'build' | 'people' | 'buildings';
   /** The attack under the mouse: what was asked (with the view it was asked of), and the server's answer once it comes. */
@@ -79,7 +81,7 @@ export interface Store {
   /** The tile under the mouse. */
   hover: number;
   /** An open panel: the tech tree, policies, diplomacy. */
-  panel: null | 'tech' | 'policies' | 'diplomacy' | 'religion' | 'espionage' | 'victory' | 'pedia' | 'notes' | 'overview' | 'keys' | 'menu' | 'win' | 'great';
+  panel: null | 'atlas' | 'tech' | 'policies' | 'diplomacy' | 'religion' | 'espionage' | 'victory' | 'pedia' | 'notes' | 'overview' | 'keys' | 'menu' | 'win' | 'great';
   /** The Great Prophet the religion panel founds (or enhances) with. */
   prophet: number | null;
   /** Big moments waiting to be shown (a wonder built, a new era, first contact...), the first on screen since `shownAt`. */
@@ -144,6 +146,7 @@ export const store: Store = {
   known: [],
   yields: [],
   lens: null,
+  policyPage: null,
   cityTab: 'build',
   preview: null,
   viewSeq: 0,
@@ -197,6 +200,8 @@ export function setMap(m: MapWire) {
 /** Tiles the world has changed since the map was sent (`ReshapeWire`): their land as it now is. */
 export function reshapeMap(m: ReshapeWire) {
   for (const [t, s] of Object.entries(m.tiles)) if (store.terrain[+t]) store.terrain[+t] = unpackStatic(s);
+  // Coastline changes invalidate both map canvases and the fog silhouettes.
+  store.known = store.known.slice();
   store.changed++;
 }
 
@@ -208,16 +213,21 @@ export function setYields(packed: string) {
 
 export function setView(v: View, now: number) {
   const was = store.view?.turn;
-  // (The tiles come only when they've changed: else what was known still is.)
-  if (!v.tiles) v.tiles = store.view?.tiles ?? [];
+  // A message without tiles only updates player or unit data. Preserve tile identity so the fog
+  // texture, minimap and terrain overlays don't get rebuilt for a change in the production queue.
+  if (!v.tiles && store.view) {
+    v.tiles = store.view.tiles;
+  } else {
+    v.tiles ??= [];
+    store.known = v.tiles.map((s) => (s ? unpackKnown(s) : null));
+    // A forest may have been cleared or a city founded since the static map was sent.
+    store.known.forEach((k, t) => {
+      const s = store.terrain[t];
+      if (k && s && (s.feature ?? '') !== k.feature) s.feature = (k.feature || undefined) as typeof s.feature;
+    });
+  }
   store.view = v;
   store.viewSeq++;
-  store.known = v.tiles.map((s) => (s ? unpackKnown(s) : null));
-  // The land as it is now: a cut forest, a city's cleared ground (the map's sent once, as it began).
-  store.known.forEach((k, t) => {
-    const s = store.terrain[t];
-    if (k && s && (s.feature ?? '') !== k.feature) s.feature = (k.feature || undefined) as typeof s.feature;
-  });
   store.timerAt = now;
   // A new turn: the notes it begins with are its summary's (the stack at the top right has the rest).
   if (was !== undefined && was !== v.turn) store.digest = { turn: v.turn, since: now, notes: [], closed: false };
@@ -226,7 +236,7 @@ export function setView(v: View, now: number) {
     store.log.push({ ...n, turn: v.turn });
     // (A reminder of a choice to make is pinned with the decisions at the top right: it isn't news. News
     // of a kind the player has quietened is kept in the notifications, not shown as it comes.)
-    if (n.remind || (n.topic && prefs.quiet.includes(n.topic))) continue;
+    if (n.remind || n.announced || (n.topic && prefs.quiet.includes(n.topic))) continue;
     if (summing) {
       store.digest!.notes.push(n);
       continue;
@@ -254,6 +264,7 @@ export function setView(v: View, now: number) {
  * it carries over (a deal drawn up, a group, a question, the interface put away with H...).
  */
 export function resetGame() {
+  store.policyPage = null;
   store.selectedUnit = store.selectedCity = store.cityTarget = null;
   store.group = [];
   store.box = null;

@@ -112,10 +112,14 @@ export function moments(prev: View | null, v: View) {
     play('faith');
   }
   // Eurekas: deeds that brought techs a third of the way (a few at once, one card for them all).
+  const mine = (w: View) => w.cities.filter((c) => c.owner === w.you).length;
+  const gainedCity = mine(v) > mine(prev);
+  const founding = gainedCity && mine(prev) === 0;
   const eurekas = b.eurekas.filter((id) => !a.eurekas.includes(id) && EUREKAS[id] && TECHS[id]);
-  if (eurekas.length === 1 || eurekas.length === 2)
-    for (const id of eurekas) out.push({ kick: 'Eureka!', title: TECHS[id].name, text: `${EUREKAS[id].goal}: done. A third of its research is yours.`, glyph: { name: 'bolt', color: '#d8a82a' }, light: true });
-  else if (eurekas.length) out.push({ kick: 'Eureka!', title: `${eurekas.length} breakthroughs`, text: `A third of the research done for ${list(eurekas.map((id) => TECHS[id].name))}.`, glyph: { name: 'bolt', color: '#d8a82a' }, light: true });
+  if (!founding && eurekas.length === 1) {
+    const [id] = eurekas;
+    out.push({ kick: 'Eureka!', title: TECHS[id].name, text: `${EUREKAS[id].goal}: done. A third of its research is yours.`, glyph: { name: 'bolt', color: '#d8a82a' }, light: true });
+  } else if (!founding && eurekas.length) out.push({ kick: 'Eureka!', title: `${eurekas.length} breakthroughs`, text: `A third of the research done for ${list(eurekas.map((id) => TECHS[id].name))}.`, glyph: { name: 'bolt', color: '#d8a82a' }, light: true });
   if (eurekas.length) play('discover');
   if (b.goldenTurns > 0 && a.goldenTurns === 0) {
     out.push({ kick: 'Golden age', title: 'A golden age begins', text: `${b.goldenTurns} turns of more production, gold and culture.`, glyph: { name: 'golden', color: '#c8892a' }, light: true });
@@ -150,11 +154,12 @@ export function moments(prev: View | null, v: View) {
       play('bad');
     }
   }
-  const mine = (w: View) => w.cities.filter((c) => c.owner === w.you).length;
-  if (mine(v) > mine(prev)) {
-    if (mine(prev) === 0) {
+  if (gainedCity) {
+    if (founding) {
       const capital = v.cities.find((c) => c.owner === v.you && c.capital);
-      out.push({ kick: 'A capital founded', title: capital?.name ?? 'Your capital', text: 'Here your civilization begins. Grow it, build in it, and found more cities.', picture: 'u_settler' });
+      // Founding often earns several eurekas. Celebrate once, leaving the map and keyboard available.
+      const boosts = eurekas.length ? `Research boosted for ${list(eurekas.map((id) => TECHS[id].name))}.` : 'Choose what to research and build first.';
+      out.unshift({ kick: 'Capital founded', title: capital?.name ?? 'Your capital', text: boosts, emblem: { civ: b.civ }, light: true });
     }
     play('found');
   }

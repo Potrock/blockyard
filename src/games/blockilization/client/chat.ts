@@ -2,9 +2,8 @@ import { CHAT_LENGTH, EMOTES, PINGS, type EmoteId, type PingKind } from '../rule
 import { CIVS } from '../rules/civs';
 import type { ChatLine, ChatTo } from '../rules/state';
 import { centreHere, landY, lookAt, toScreen } from './camera';
-import { emblemEl, icon } from './icons';
+import { mapFont, emblemEl, icon } from './icons';
 import type { Pen } from './lenses';
-import { mapFont } from './pixel';
 import { play } from './sound';
 import { cityAt, me, store, teammate } from './store';
 import { h, tell, type El } from './ui';
@@ -124,6 +123,7 @@ export function toggleChat(show = !open, target?: ChatTo) {
 export const chatOpen = () => open;
 /** Whether anything's been said. */
 export const chatSaid = () => lines.length > 0;
+export const unreadMessages = () => unread;
 
 /**
  * Now and then the chat's corner needs drawing again though nothing else has changed (a line gone
@@ -306,7 +306,11 @@ export function talkTo(index: number): El {
 /** The pings on the minimap: a dot each, in the colours of whoever made it. */
 export function minimapPings(dot: (tile: number, color: string) => void) {
   const t = now();
-  for (const p of pings) if (t - p.at < PING_SECONDS) dot(p.tile, PING_LOOK[p.kind].color);
+  for (const p of pings) {
+    if (t - p.at >= PING_SECONDS) continue;
+    dot(p.tile, PING_LOOK[p.kind].color);
+    dueAt(p.at + PING_SECONDS);
+  }
 }
 
 /**
@@ -402,7 +406,7 @@ export const CHAT_CSS = `
 .ch-dock { position: absolute; left: 8px; top: calc(var(--research-bottom, 124px) + 8px); width: 320px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; z-index: 3; }
 .ch-dock > * { pointer-events: auto; }
 .ch-recent { display: flex; flex-direction: column; gap: 3px; pointer-events: none !important; }
-.ch-recent .ch-line { background: rgba(13,19,27,0.82); border: 2px solid #07090c; padding: 3px 7px; animation: cvIn .25s; }
+.ch-recent .ch-line { background: #0b202cef; border: 1px solid var(--line2); border-radius: 7px; padding: 6px 9px; animation: cvIn .25s; }
 .ch-recent .ch-line.ping { pointer-events: auto; cursor: pointer; }
 .ch-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
 .ch-line.ping { cursor: pointer; }
@@ -420,9 +424,10 @@ export const CHAT_CSS = `
 .ch-pick { max-width: 150px; padding: 2px 4px; font-size: 12px; }
 .ch-log { display: flex; flex-direction: column; gap: 4px; max-height: 210px; min-height: 60px; overflow-y: auto; padding: 4px; background: rgba(7,9,12,0.35); }
 .ch-log.lobby { max-height: 150px; }
-.ch-faces { display: flex; flex-wrap: wrap; gap: 3px; }
-.ch-facebtn { width: 30px; height: 30px; font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; background: #1a1f28 !important; border: 2px solid #07090c !important; padding: 0; transition: transform .1s; }
-.ch-facebtn:hover { background: #2e3542 !important; transform: scale(1.12); }
+.ch-faces { display: flex; flex-wrap: wrap; gap: 4px; }
+@media (pointer: coarse) { .ch-faces .ch-facebtn { min-width: 40px; min-height: 40px; } }
+.ch-facebtn { width: 30px; height: 30px; font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; background: #b6d7ee0b; border: 1px solid var(--line); border-radius: 8px; padding: 0; transition: transform .1s; }
+.ch-facebtn:hover { background: #c2e0f426; transform: translateY(-2px); }
 .ch-row { display: flex; gap: 6px; }
 .ch-row .ch-field { flex: 1; min-width: 0; }
 .ch-talk { display: flex; flex-direction: column; gap: 6px; }

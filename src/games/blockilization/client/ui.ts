@@ -6,45 +6,48 @@ import { aName } from '../rules/core';
 import { article, formationBonus, formationKind, unitName } from '../rules/armies';
 import type { CombatPreview, PreviewSide } from '../rules/preview';
 import { BUILDINGS, SPACESHIP_PARTS } from '../rules/buildings';
-import { CIV_LIST, CIVS } from '../rules/civs';
-import { DIFFICULTIES, DIFFICULTY_LIST, difficultyOf, type Difficulty } from '../rules/difficulty';
+import { CIVS } from '../rules/civs';
 import type { Order } from '../rules/game';
-import { distance, neighbours, type Grid } from '../rules/hex';
-import { MAP_SIZES, MAP_TYPE_NAMES, MAP_TYPES, mapTypeWord, SPEED_LIST, SPEED_NAMES, TURN_CHOICES, type City, type MapSize, type MapType, type Speed } from '../rules/state';
+import { distance, neighbours } from '../rules/hex';
+import type { City } from '../rules/state';
 import { ERA_NAMES, ERAS, TECHS } from '../rules/techs';
-import { eraStartOf, startWords } from '../rules/starts';
+import { eraStartOf } from '../rules/starts';
 import { addYields, FEATURES, IMPROVEMENTS, RESOURCES, SEA_WORK, tapsWith, TERRAINS, YIELD_KEYS, type FeatureId, type ImprovementId } from '../rules/terrain';
 import { canFortify, isGreatPerson, isMilitary, PARADROP_RANGE, UNITS } from '../rules/units';
-import { ALL_POLICIES, IDEOLOGIES, TREES } from '../rules/policies';
+import { renderPolicies, showPolicies } from './policies';
 import { lookAt } from './camera';
-import { buildingGlyph, emblemEl, ERA_COLOR, GREAT_GLYPH, icon, POLICY_GLYPH, resourceGlyph, svg, techEra, techGlyph, unitGlyph, wonderPicture, YIELD_COLOR } from './icons';
+import { benefit, productionList, resetProductionFilter } from './production';
+import { researchPlan } from './research';
+import { minimap, updateMinimap, worldMap } from './minimap';
+import { buildingGlyph, emblemEl, ERA_COLOR, GREAT_GLYPH, icon, resourceGlyph, svg, techEra, techGlyph, unitGlyph, wonderPicture, YIELD_COLOR } from './icons';
 import { unitModel } from './models3d';
 import { cityAlerts, renderEspionage, renderGreatChoice, renderReligion, renderVictory, unitExtras } from './more';
 import { PICTURES, type PictureId } from './picturefiles';
-import coverArt from '../cover.webp?url';
 import { play } from './sound';
 import { onPrefs, prefs, setPrefs, type Palette, type UiSize } from './prefs';
-import { bindPedia, natureEffects, PEDIA_CSS, pediaKey, renderPedia, yieldWords } from './pedia';
+import { bindPedia, effectLines, natureEffects, PEDIA_CSS, pediaKey, renderPedia, yieldWords } from './pedia';
 import { NATURAL_WONDERS } from '../rules/nature';
 import { layOutSoon, renderTechTree, TECH_CSS } from './techtree';
 import { decisions, NOTES_CSS, renderNoteCentre, renderNotesPart } from './notes';
 import { ABILITY_TEXT, CITY_STATE_KINDS, VICTORIES } from './concepts';
 import { OVERVIEW_CSS, renderOverview } from './overview';
 import { HOTKEYS_CSS, renderHotkeys, renderMenu } from './hotkeys';
-import { discardedBox, eraRow, hubTop, inviteRow, LOBBY_CSS, lobbyFoot, mapTypeText, savedGamesBox, scenarioCards, seatTeam, seedRow, speedText, teamMark, teamsRow, victoryCards, type GameLinks } from './lobby';
-import { gameId, roomCode } from '../saves';
-import { ADVICE_CSS, adviceTag, researchHint, researchPick } from './advice';
+import { teamMark, type GameLinks } from './lobby';
+import { renderLobby, resetLobby } from './setup';
+import lobbyCss from './lobby.css?raw';
+import { roomCode } from '../saves';
+import { ADVICE_CSS, adviceTag, researchPick } from './advice';
 import { POLITICS_CSS } from './politics';
 import { heldTile, tileMenuFree } from './input';
 import { workPlan, workQuiet, workTip, workTipLines } from './workadvice';
-import { FAME_CSS, renderFame } from './fame';
+import { FAME_CSS } from './fame';
 import { defenceAdvice } from './defend';
-import { closePinMenu, pinButtons, pinColor, pinMenuOpen, pinsButton, PINS_CSS, pinTip, renderPinList, renderPinMenu } from './pins';
-import { CHAT_CSS, chatOpen, chatSaid, lobbyChat, minimapPings, renderChat, toggleChat } from './chat';
-import { faithColor, LENS_CSS, lensBar, lensKey, lensTip, setLens } from './lenses';
-import { GUIDE_CSS, guideTips, renderHowToWin, wantsHowToWin, type Tip } from './guide';
+import { closePinMenu, pinButtons, pinMenuOpen, PINS_CSS, pinTip, renderPinList, renderPinMenu } from './pins';
+import { CHAT_CSS, chatOpen, renderChat, toggleChat } from './chat';
+import { faithColor, LENS_CSS, lensKey, lensTip, setLens, siteOf } from './lenses';
+import { GUIDE_CSS, guideTips, renderHowToWin, type Tip } from './guide';
 import { CSS } from './style';
-import { PIXEL_CSS, usePixelGlyphs } from './pixel';
+import themeCss from './theme.css?raw';
 import { PHONE_CSS } from './phone';
 import { fitRibbon, renderRibbon, RIBBON_CSS } from './ribbon';
 import { replayPanel, REPLAY_CSS } from './replay';
@@ -88,6 +91,7 @@ export function h(tag: string, props: Record<string, unknown> = {}, ...kids: (El
     else el.setAttribute(k, String(v));
   }
   for (const kid of kids) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  if (name === 'button' && el.title && !el.hasAttribute('aria-label') && !el.textContent?.trim()) el.setAttribute('aria-label', el.title);
   return el;
 }
 
@@ -212,20 +216,6 @@ export function year(turn: number, from = store.lobby ? eraStartOf(store.lobby.s
   return y < 0 ? `${-y} BC` : `${y} AD`;
 }
 
-/**
- * A name with a soft hyphen in each long word (Nebuchad-nezzar), between two consonants near its
- * middle, so a narrow card breaks it as a person would (browsers don't hyphenate a capitalised word).
- */
-function breakable(name: string) {
-  const vowel = (c: string) => 'aeiouy'.includes(c.toLowerCase());
-  return name.replace(/\p{L}{12,}/gu, (w) => {
-    const mid = Math.floor(w.length / 2);
-    for (let d = 0; d < mid - 3; d++)
-      for (const i of [mid + d, mid - d]) if (!vowel(w[i - 1]) && !vowel(w[i]) && !/^(ch|sh|th|ph|ck|gh)$/i.test(w[i - 1] + w[i])) return `${w.slice(0, i)}\u00ad${w.slice(i)}`;
-    return w;
-  });
-}
-
 /** A media query's questions about the screen's size (`(max-width: 760px)`, `(orientation: portrait)`), against the rest (`(pointer: coarse)`). */
 const SIZE_FEATURE = /^\((?:(?:min|max)-)?(?:width|height|orientation)\s*:/;
 
@@ -277,36 +267,16 @@ export function scaledCss(css: string) {
 
 /** The interface's size steps, as chosen (against what suits the screen). */
 const SIZE_OF: Record<UiSize, number> = { small: 0.9, normal: 1, large: 1.15, larger: 1.3 };
-/** What suits a big screen: half steps, so the pixel art's 2-pixel steps land on whole pixels (3 at 1.5, 4 at 2). */
+/** Baseline interface scale for large screens. */
 const FITS = [1, 1.5, 2, 2.5, 3];
 
-/**
- * A scale on whole device pixels for the pixel art (its frames' and type's 2-pixel steps), where the
- * screen has two or more to a CSS pixel (a multiple of 1 / (2 x DPR): at DPR 2, Small 0.75, Large
- * 1.25, Larger 1.5; at DPR 3, 0.83, 1.17, 1.33): Small rounds down, Larger up, the rest to the nearest.
- * At DPR 1 whole pixels would be half steps, too coarse for the choice: it's drawn as asked (the type
- * a little soft at 1.15 and 1.3; the frames' bands sharp, a pixel wider here and there).
- */
-function sharp(scale: number, size: UiSize) {
-  const dpr = window.devicePixelRatio || 1;
-  if (dpr < 2) return scale;
-  const n = scale * 2 * dpr;
-  const steps = size === 'small' ? Math.floor(n + 1e-6) : size === 'larger' ? Math.ceil(n - 1e-6) : Math.round(n);
-  return steps / (2 * dpr);
-}
-
-/**
- * How big the interface is drawn: what suits the screen (as designed up to about 1600 x 1000; on a
- * bigger one, half again or twice as large: 2560 x 1440 at 1.5, a 4K screen at its own size at 2)
- * times the player's choice, on whole device pixels where there are enough of them (`sharp`); and the
- * colours good and bad are told apart in. The map's flags and banners take the scale too.
- */
+/** Map labels and the rest of the interface share one scale, including on high-density displays. */
 export function applyLook() {
   if (!root) return;
   // (A screen a little short of a step takes it: 2560 x 1440 is 1.44 of the design.)
   const fit = Math.min(window.innerWidth / 1600, window.innerHeight / 1000) + 0.1;
   const base = FITS.filter((f) => f <= fit).pop() ?? 1;
-  const scale = Math.round(sharp(base * SIZE_OF[prefs.uiSize], prefs.uiSize) * 1e4) / 1e4;
+  const scale = Math.round(base * SIZE_OF[prefs.uiSize] * 100) / 100;
   const cb = prefs.palette === 'colourblind';
   if (scale === store.uiScale && base === store.uiFit && cb === store.colourBlind && root.style.zoom === (scale === 1 ? '' : String(scale))) return;
   store.uiScale = scale;
@@ -330,30 +300,20 @@ export function mountUI(c: Client, layer: El, signal: AbortSignal) {
   style(CSS);
   style(PEDIA_CSS);
   style(TECH_CSS);
-  for (const css of [NOTES_CSS, OVERVIEW_CSS, HOTKEYS_CSS, LOBBY_CSS, DIPLO_CSS, LENS_CSS, GUIDE_CSS, RIBBON_CSS, REPLAY_CSS, ADVICE_CSS, POLITICS_CSS, PINS_CSS, CHAT_CSS, SPLASH_CSS, FAME_CSS, CITYSTATES_CSS, CLANS_CSS, CONGRESS_CSS]) style(css);
-  // The pixel look over all of it (last, so it wins), its glyphs redrawn as they're made.
-  style(PIXEL_CSS);
-  // Phones and touch screens over that (fingers, small screens).
+  for (const css of [NOTES_CSS, OVERVIEW_CSS, HOTKEYS_CSS, DIPLO_CSS, LENS_CSS, GUIDE_CSS, RIBBON_CSS, REPLAY_CSS, ADVICE_CSS, POLITICS_CSS, PINS_CSS, CHAT_CSS, SPLASH_CSS, FAME_CSS, CITYSTATES_CSS, CLANS_CSS, CONGRESS_CSS]) style(css);
+  style(themeCss);
   style(PHONE_CSS);
-  // (Pictures made since are swapped in where they stand: nothing to redraw.)
-  usePixelGlyphs(() => {});
+  style(lobbyCss);
+  resetLobby();
+  resetProductionFilter();
+  pressing = false;
+  rendered = -1;
   root = h('div.cv-root');
   layer.append(root);
   applyLook();
   onPrefs(applyLook);
-  // (A finger doesn't aim from the middle of the screen: no crosshair there on a touch screen.)
-  if (touchScreen()) c.hud.crosshair.replace(h('span'));
-  // A phone held upright: turn it sideways, or play on (the platform's own prompt is for games that hold the pointer).
-  root.append(
-    h(
-      'div.cv-rotate',
-      {},
-      h('div.cv-rotate-phone'),
-      h('div.cv-h.big', {}, 'Turn your phone sideways'),
-      h('div.cv-muted', {}, 'Blockilization is made to be played wide.'),
-      h('button.cv-btn', { onclick: () => root.classList.add('upright-ok') }, 'Play upright anyway'),
-    ),
-  );
+  // The board is played with a free pointer. The middle of the screen is often a city or unit.
+  c.hud.crosshair.replace(h('span'));
   for (const name of ['top', 'research', 'chat', 'notes', 'ribbon', 'corner', 'unit', 'city', 'advisor', 'preview', 'pin', 'big', 'lobby', 'over', 'splash', 'offer', 'confirm', 'tip', 'toast']) {
     parts[name] = h('div');
     root.append(parts[name]);
@@ -378,11 +338,10 @@ export function mountUI(c: Client, layer: El, signal: AbortSignal) {
   // (A release this screen never hears of, as when the press began on a tooltip that was taken away, mustn't hold the
   // redraws for good: a mouse moving with no button down has been let go.)
   window.addEventListener('pointermove', (e) => e.buttons === 0 && (pressing = false), { capture: true, signal });
-  root.addEventListener('focusout', () => carrying || store.changed++);
-  window.addEventListener('resize', () => (applyLook(), fitTop(), coverCheck()), { signal });
-  // (Taken to a screen with more or fewer device pixels: whole ones again.)
-  const sharpAgain = () => matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => (applyLook(), sharpAgain()), { once: true, signal });
-  sharpAgain();
+  root.addEventListener('focusout', (event) => {
+    if (!carrying && event.target instanceof Element && event.target.matches('input, textarea, select')) store.changed++;
+  });
+  window.addEventListener('resize', () => (applyLook(), store.changed++), { signal });
   bindPedia(root);
 }
 
@@ -416,7 +375,7 @@ export function front(): 'confirm' | 'splash' | 'offer' | null {
   if (store.confirm) return 'confirm';
   const v = store.view;
   if (store.panel || !v || !store.grid) return null;
-  if (store.splashes.length) return 'splash';
+  if (store.splashes.length && (v.over || store.selectedCity === null)) return 'splash';
   if (!v.over && !v.spectator && waitingOffer()) return 'offer';
   return null;
 }
@@ -429,6 +388,7 @@ export function timerLeft(now: number): number | null {
 
 /** Redraw what's changed (cheap enough to do whole when anything has; the clock redraws only its corner). */
 export function renderUI(now: number) {
+  updateMinimap();
   const timerKey = `${timerLeft(now)}`;
   // The turn's summary goes after a while on show by itself.
   const digest = store.digest;
@@ -459,15 +419,17 @@ export function renderUI(now: number) {
   const over = playing && !!store.view?.over;
   const watching = playing && !!store.view?.spectator;
   // (The Civilopedia can be read in the lobby too, over it.)
-  fill(parts.lobby, playing || store.panel === 'pedia' ? null : renderLobby());
+  fill(parts.lobby, playing ? null : renderLobby(L, lobby, gameLinks()));
   fill(parts.top, playing ? (watching ? renderWatching() : renderTop()) : null);
   if (playing) layOutSoon();
-  fill(parts.research, playing && !over && !watching ? renderResearch() : null);
+  const settler = playing && !over && !watching ? foundingSettler() : undefined;
+  const starting = settler && store.selectedUnit === null && !store.panel && store.selectedCity === null;
+  fill(parts.research, starting ? capitalCard(settler) : playing && !over && !watching && !settler ? renderResearch() : null);
   // The chat (`chat.ts`): watching too, but not over the game's end, nor over a panel (diplomacy has its own word with a leader).
-  fill(parts.chat, playing && !over && !store.panel ? renderChat() : null);
+  fill(parts.chat, playing && !over && !store.panel && store.selectedCity === null ? renderChat() : null);
   const shown = playing ? front() : null;
-  // (A big moment put aside behind a panel has its full time on show again when it's back.)
-  if (shown !== 'splash') store.splashAt = 0;
+  // A landmark can wait for a panel to close. Small notices keep their original expiry.
+  if (shown !== 'splash' && !store.splashes[0]?.light) store.splashAt = 0;
   fill(parts.notes, playing ? renderNotesPart(now, !shown && !store.panel && !over) : null);
   // The leaders down the right (under a panel or a city's screen, out of the way); the notes then to their left.
   fill(parts.ribbon, playing && !over && !watching && !store.panel && store.selectedCity === null ? renderRibbon() : null);
@@ -477,7 +439,7 @@ export function renderUI(now: number) {
   fill(parts.unit, playing && store.selectedCity === null && (!store.panel || store.panel === 'notes') ? renderUnit() : null);
   fill(parts.city, playing ? renderCity() : null);
   fill(parts.big, (playing && !watching) || store.panel === 'pedia' ? renderBig() : null);
-  fill(parts.advisor, playing && !over && !watching && !store.panel && !shown && store.selectedCity === null && store.selectedUnit === null ? renderAdvisor() : null);
+  fill(parts.advisor, playing && !settler && !over && !watching && !store.panel && !shown && store.selectedCity === null && store.selectedUnit === null ? renderAdvisor() : null);
   fill(parts.preview, playing && !over && !watching && !store.panel ? renderPreview() : null);
   fill(parts.pin, renderPinMenu(playing && !over && !watching && !store.panel && !shown));
   fill(parts.over, over && !store.overHidden && !store.splashes.length ? renderOver() : null);
@@ -501,13 +463,6 @@ export function renderUI(now: number) {
 /** What can scroll in a part, in order: its own panel too, if that scrolls. */
 const scrollers = (el: Element) => [...(el.matches('.cv-scroll') ? [el] : []), ...el.querySelectorAll('.cv-scroll')];
 
-/**
- * A part's new content. One that's the same kind of panel as before skips its entrance animation and
- * keeps where it was scrolled to; one with a field being typed in (or a list open) is left as it is
- * until the field's let go, so the typing isn't lost. A number field with nothing typed since its
- * value was taken (a deal's gold, after Tab) doesn't hold it back: the focus goes on to the same field
- * in the new content, so the deal's summary and verdict keep up.
- */
 /**
  * The top bar fitted to the screen, only as far as it needs: its numbers tighter, then the panels used
  * less into the menu, then the changes a turn left to each number's card (a tap or the mouse shows it),
@@ -533,9 +488,18 @@ function coverCheck() {
   store.mapCovered = !!r && r.width >= window.innerWidth * 0.94 && r.height >= window.innerHeight * 0.8;
 }
 
+/**
+ * A part's new content. One that's the same kind of panel as before skips its entrance animation and
+ * keeps where it was scrolled to; one with a field being typed in (or a list open) is left as it is
+ * until the field's let go, so the typing isn't lost. A number field with nothing typed since its
+ * value was taken (a deal's gold, after Tab) doesn't hold it back: the focus goes on to the same field
+ * in the new content, so the deal's summary and verdict keep up.
+ */
 function fill(el: El, content: El | null) {
   const before = el.firstElementChild as El | null;
   const active = document.activeElement;
+  // Preserve keyboard position when the server refreshes a table or a control is toggled.
+  const focused = active instanceof HTMLButtonElement && el.contains(active) && active.matches(':focus-visible') ? active.dataset.focus : null;
   const numbers = (x: Element) => [...x.querySelectorAll<HTMLInputElement>('input[type=number]')];
   const at = before && active instanceof HTMLInputElement && active.type === 'number' ? numbers(before).indexOf(active) : -1;
   const carried = content && at >= 0 ? numbers(content)[at] : undefined;
@@ -554,12 +518,17 @@ function fill(el: El, content: El | null) {
   carrying = false;
   if (!content) return;
   el.append(content);
+  if (!same && content.matches('.cv-confirm')) content.focus({ preventScroll: true });
   scrollers(content).forEach((x, i) => {
     const was = scrolled[i];
     if (!was || was.cls !== x.className) return;
     x.scrollTop = was.top;
     x.scrollLeft = was.left;
   });
+  if (focused) {
+    const replacement = [...content.querySelectorAll<HTMLButtonElement>('button[data-focus]')].find((b) => b.dataset.focus === focused);
+    replacement?.focus({ preventScroll: true });
+  }
   if (settled) {
     carried!.focus();
     carried!.select();
@@ -580,7 +549,7 @@ function renderConfirm(): El | null {
   };
   return h(
     'div.cv-confirm',
-    { onclick: close },
+    { onclick: close, role: 'alertdialog', 'aria-modal': 'true', 'aria-label': q.text, tabindex: -1 },
     h(
       'div.cv-panel.box',
       { onclick: () => {} },
@@ -588,8 +557,9 @@ function renderConfirm(): El | null {
       h(
         'div.acts',
         {},
-        h('button.cv-btn', { onclick: close }, 'Cancel'),
+        h('button.cv-btn', { onclick: close, 'data-focus': 'cancel' }, 'Cancel'),
         h(`button.cv-btn${q.danger ? '.danger' : '.gold'}`, {
+          'data-focus': 'confirm',
           onclick: () => {
             close();
             q.then();
@@ -636,159 +606,6 @@ function renderWatching(): El {
 }
 
 // -------------------------------------------------------------------------------------------------
-// Lobby
-// -------------------------------------------------------------------------------------------------
-
-/** Things worth knowing on the first turns (the guide's and the Civilopedia's own words), one at a time while the world is made. */
-const FIRST_TIPS = [
-  'Found your capital with your Settler at once: rivers, the coast and grassland make the best start.',
-  'More cities, placed well, are how an empire grows. The Settler lens numbers the best sites you know.',
-  'Space selects the next unit that needs orders; Enter ends the turn.',
-  'Hover anything with a picture for a short card about it (on a touch screen, touch and hold it); right-click it, or tap the card, for its Civilopedia article.',
-  'Y shows the yields lens: what every tile you know yields. L goes through the other lenses.',
-  'Other civilizations race you for land, wonders and the win: see how you stand in Diplomacy and the Overview.',
-  'F1 opens the Civilopedia; ? lists every keyboard shortcut.',
-  'H hides the interface, to look at your empire (again to bring it back).',
-];
-
-/** The world being made: the cover, how far along, what kind of world, and a tip (a new one every few seconds). */
-function renderBuilding(L: NonNullable<typeof store.lobby>): El {
-  const done = Math.max(0, Math.min(1, L.progress ?? 0));
-  const s = L.settings;
-  const civs = L.seats.length;
-  const tip = FIRST_TIPS[Math.floor(Date.now() / 7000) % FIRST_TIPS.length];
-  return h(
-    'div.cv-lobby.cv-panel.cv-building',
-    {},
-    h('div.bd-art', {}, h('img', { src: coverArt, alt: '', draggable: 'false' }), h('h1', {}, 'Blockilization')),
-    h('div.bd-what', {}, h('b', {}, 'Shaping the world…'), h('span', {}, `${Math.round(done * 100)}%`)),
-    h('div.cv-progress', {}, h('i', { style: `width:${Math.round(done * 100)}%` })),
-    h('div.bd-world', {}, `${startWords(s) ? `${startWords(s)} · ` : ''}A ${MAP_SIZES[s.size].name.toLowerCase()} ${mapTypeWord(s.type)} map · ${civs} ${civs === 1 ? 'civilization' : 'civilizations'}${s.cityStates ? ` · ${s.cityStates} city-states` : ''}`),
-    h('div.bd-tip', {}, tile('lightbulb', '#2f5fa0', 30), h('span', {}, tip)),
-  );
-}
-
-/**
- * The public lobby, where a visit begins: a new game, set up in a room of its own that's its address
- * from then on (friends join with its link), and the games this person has a seat in, each at its
- * own address; then their Hall of Fame.
- */
-function renderHub(L: NonNullable<typeof store.lobby>, brand: (sub: string) => El): El {
-  const guest = !L.you.startsWith('acct:');
-  return h(
-    'div.cv-lobby.cv-panel.cv-scroll',
-    {},
-    brand('Build an empire to stand the test of time.'),
-    hubTop(() => rooms()?.go(gameId())),
-    savedGamesBox(L, false, lobby, gameLinks()) ?? h('div.cv-muted.lb-none', {}, 'Your games will be here: each one you begin, saved every turn for as long as it lasts, to go back to whenever you like.'),
-    discardedBox(L, lobby),
-    guest && h('div.cv-muted.lb-none', {}, 'You’re playing as a guest: your games are kept under your guest name, for whoever plays by it, and stay with it. Sign in on the home page so the games you begin are your account’s, wherever you play.'),
-    renderFame(),
-  );
-}
-
-function renderLobby(): El | null {
-  const L = store.lobby;
-  const brand = (sub: string) => h('div.brand', {}, h('h1', {}, 'Blockilization'), h('div.tag', {}, sub));
-  if (!L) return h('div.cv-lobby.cv-panel', { style: 'width:min(480px,94cqw)' }, brand('Connecting…'));
-  const isHost = L.host === L.you;
-  const mine = L.seats.find((s) => s.key === L.you);
-  if (L.phase === 'building') return renderBuilding(L);
-  // The public lobby: a new game (in a room of its own) and your games, each at its own address.
-  const here = rooms()?.current;
-  if (here === 'public') return renderHub(L, brand);
-  // (`why`: what keeps a choice from being made, if anything.)
-  const chips = <T extends string | number>(label: string, values: [T, string][], now: T, set: (v: T) => void, why?: (v: T) => string | null) =>
-    h('div.row', {}, h('label', {}, label), ...values.map(([v, name]) => h(`button.chip${v === now ? '.on' : ''}`, { onclick: isHost && !why?.(v) ? () => set(v) : undefined, disabled: (!isHost || !!why?.(v)) && v !== now, title: why?.(v) ?? undefined }, name)));
-  const s = L.settings;
-  const bots = L.seats.filter((x) => x.bot).length;
-  const people = L.seats.filter((x) => !x.bot).length;
-  return h(
-    'div.cv-lobby.cv-panel.cv-scroll',
-    {},
-    brand('Build an empire to stand the test of time.'),
-    // (A room of its own: its link is the game's, from now on.)
-    here && inviteRow(() => copyGameLink(), () => rooms()!.go(null)),
-    savedGamesBox(L, isHost, lobby, gameLinks()),
-    renderFame(),
-    h('div.cv-label.sect', {}, 'Choose your civilization'),
-    h(
-      'div.cv-civs',
-      {},
-      ...CIV_LIST.map((civ) => {
-        // (A bot's civ is free to take: the bot picks another.)
-        const taken = L.seats.some((x) => x.civ === civ.id && x !== mine && !x.bot);
-        return h(
-          `button.cv-civ${mine?.civ === civ.id ? '.on' : ''}${taken ? '.taken' : ''}`,
-          { onclick: taken || !mine ? undefined : () => lobby({ a: 'civ', civ: civ.id }), 'data-pedia': `civ:${civ.id}` },
-          portrait(civ.id, 54),
-          h('div.txt', {}, h('b', {}, civ.name), h('small', {}, breakable(civ.leader)), h('small', { style: 'color:#d9b25a;margin-top:2px' }, civ.ability.name)),
-          h('span.em', {}, emblemEl(civ.id, 22)),
-        );
-      }),
-    ),
-    h('div.cv-label.sect', {}, 'Players'),
-    h(
-      'div.cv-seats',
-      {},
-      ...L.seats.map((x) =>
-        h(
-          'div.cv-seat',
-          {},
-          x.civ ? emblemEl(x.civ, 24) : h('span', { style: 'width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.08);display:inline-block' }),
-          x.name,
-          x.bot ? h('span.cv-chip', { style: 'padding:0 6px;font-size:10.5px' }, 'BOT') : x.key === L.host ? icon('crown', 14, '#f2c14e') : null,
-          L.teams && seatTeam(x, isHost || x === mine, lobby),
-        ),
-      ),
-    ),
-    teamsRow(L, isHost, lobby),
-    !mine && h('small.cv-muted', {}, 'Every place on this map is taken: you’ll watch the game. A place comes free if the host picks a larger map, or someone leaves.'),
-    // (A chat once there's someone to talk to.)
-    (L.seats.filter((x) => !x.bot).length > 1 || chatSaid()) && h('div.cv-label.sect', {}, 'Chat'),
-    (L.seats.filter((x) => !x.bot).length > 1 || chatSaid()) && lobbyChat(),
-    h('div.cv-label.sect', {}, 'Scenarios'),
-    scenarioCards(L, isHost, lobby),
-    h('div.cv-label.sect', {}, 'The world'),
-    eraRow(L, isHost, lobby),
-    chips('Map size', (Object.keys(MAP_SIZES) as MapSize[]).map((k) => [k, `${MAP_SIZES[k].name} · ${MAP_SIZES[k].players}`]), s.size, (v) => lobby({ a: 'settings', size: v }), (v) => (MAP_SIZES[v].players < people ? `Room for ${MAP_SIZES[v].players}: ${people} people are playing` : null)),
-    chips('Map type', MAP_TYPES.map((t): [MapType, string] => [t, MAP_TYPE_NAMES[t]]), s.type, (v) => lobby({ a: 'settings', type: v })),
-    mapTypeText(s.type),
-    s.type === 'earth' && chips('Starting places', [[1, 'True'], [0, 'Fair']] as [number, string][], s.trueStarts === false ? 0 : 1, (v) => lobby({ a: 'settings', trueStarts: v === 1 })),
-    s.type === 'earth' && h('div.lb-desc', {}, s.trueStarts !== false ? 'Every civ starts where it really began: Egypt on the Nile, England on its island. Some get better land than others, as history did.' : 'Starts spread fairly over the Earth’s good land, wherever each civ comes from.'),
-    chips('World wraps', [[1, 'On'], [0, 'Off']] as [number, string][], s.wrap === false ? 0 : 1, (v) => lobby({ a: 'settings', wrap: v === 1 })),
-    h('div.lb-desc', {}, s.wrap === false ? 'The map has edges east and west, as on a table.' : 'Sail or march off the east edge and come back in from the west, as round a globe (Civ V’s worlds). The poles stay edges.'),
-    chips('Speed', SPEED_LIST.map((sp): [Speed, string] => [sp, SPEED_NAMES[sp]]), s.speed, (v) => lobby({ a: 'settings', speed: v })),
-    speedText(s.speed),
-    chips('Difficulty', DIFFICULTY_LIST.map((d) => [d, DIFFICULTIES[d].name] as [Difficulty, string]), difficultyOf(s), (v) => lobby({ a: 'settings', difficulty: v })),
-    h('div.row', {}, h('label', {}), h('small.cv-muted', {}, DIFFICULTIES[difficultyOf(s)].text)),
-    // (-1: the dynamic timer, here only.)
-    chips('Turn timer', [[0, 'None'], [-1, 'Dynamic'], [60, '1 min'], [90, '90 s'], [120, '2 min'], [180, '3 min'], [300, '5 min']] as [number, string][], s.dynamicTimer ? -1 : s.timer, (v) => lobby(v < 0 ? { a: 'settings', dynamicTimer: true } : { a: 'settings', timer: v, dynamicTimer: false })),
-    s.dynamicTimer && h('div.lb-desc', {}, 'Each turn’s clock is set as it begins, Civilization VI’s way: longer as the eras pass and as the busiest player’s cities and units grow (from 30 seconds to 5 minutes).'),
-    chips('At war', [[1, 'Take turns'], [0, 'All at once']] as [number, string][], s.hybridTurns === false ? 0 : 1, (v) => lobby({ a: 'settings', hybridTurns: v === 1 })),
-    h('div.lb-desc', {}, s.hybridTurns === false ? 'Everyone plays at the same time, at war or not.' : 'People at war with each other take their turns one side at a time, Civilization V’s hybrid turns: everyone else plays at once.'),
-    chips('Turns', TURN_CHOICES.map((n): [number, string] => [n, String(n)]), s.turnLimit, (v) => lobby({ a: 'settings', turnLimit: v })),
-    chips('City-states', [[0, 'None'], [2, '2'], [4, '4'], [6, '6'], [8, '8'], [12, '12']] as [number, string][], s.cityStates, (v) => lobby({ a: 'settings', cityStates: v })),
-    chips('Barbarians', [[1, 'On'], [0, 'Off']] as [number, string][], s.barbarians ? 1 : 0, (v) => lobby({ a: 'settings', barbarians: v === 1 })),
-    // (Volcanoes, floods, storms and the rising sea: `rules/disasters.ts`.)
-    chips('Disasters', [[1, 'On'], [0, 'Off']] as [number, string][], s.disasters ? 1 : 0, (v) => lobby({ a: 'settings', disasters: v === 1 })),
-    h(
-      'div.row',
-      {},
-      h('label', {}, 'Bots'),
-      isHost && h('button.cv-btn.small', { onclick: () => lobby({ a: 'bots', count: bots - 1 }) }, '−'),
-      h('b', { style: 'min-width:16px;text-align:center' }, String(bots)),
-      isHost && h('button.cv-btn.small', { onclick: () => lobby({ a: 'bots', count: bots + 1 }) }, '+'),
-      h('small.cv-muted', {}, `up to ${MAP_SIZES[s.size].players} players on this map`),
-    ),
-    seedRow(L, isHost, lobby),
-    h('div.cv-label.sect', {}, 'Ways to win'),
-    victoryCards(L, isHost, lobby),
-    lobbyFoot(L, isHost, lobby),
-  );
-}
-
-// -------------------------------------------------------------------------------------------------
 // Top bar, research, notes, end turn, minimap
 // -------------------------------------------------------------------------------------------------
 
@@ -805,16 +622,16 @@ function renderTop(): El {
   const civ = CIVS[s.civ];
   const policyReady = s.culture >= s.policyCost;
   const pantheonReady = !s.pantheon && s.faith >= s.pantheonCost;
-  const deciding = decisions().length;
+  const deciding = decisions().filter((d) => d.key !== 'found').length;
   // (Anarchy, after a revolution: no gold, science, culture or faith while it lasts.)
   const none = (what: string) => (s.anarchy > 0 ? `\nAnarchy: no ${what} at all for ${s.anarchy} more turn${s.anarchy === 1 ? '' : 's'}` : '');
   // (`.fold`: on a small screen, in the menu instead; the menu's dot then says one of them wants a choice.)
   const menu = (panel: NonNullable<typeof store.panel>, glyph: string, title: string, dot = false, cls = '') =>
-    h(`button${store.panel === panel ? '.on' : ''}${cls}`, { onclick: () => togglePanel(panel), title }, icon(glyph, 19), dot && h('span.dot'));
+    h(`button${store.panel === panel ? '.on' : ''}${cls}`, { onclick: () => togglePanel(panel), title, 'aria-label': title, 'aria-pressed': String(store.panel === panel) }, icon(glyph, 19), dot && h('span.dot'));
   return h(
     'div.cv-top.cv-panel',
     {},
-    h('div.civ', {}, emblemEl(s.civ, 30), h('b', {}, civ?.name ?? '')),
+    h('div.civ', {}, emblemEl(s.civ, 30), h('b', {}, civ?.name ?? ''), h('span.cv-shorttime', {}, `Turn ${v.turn}`, h('small', {}, year(v.turn)))),
     s.anarchy > 0 && h('span.cv-stat.y-anarchy', { 'data-note': `Anarchy after your revolution: no gold, science, culture or faith for ${s.anarchy} more turn${s.anarchy === 1 ? '' : 's'}`, 'data-pedia': 'concept:policies' }, icon('war', 16), `Anarchy: ${s.anarchy} turn${s.anarchy === 1 ? '' : 's'}`),
     stat('science', 'y-science', sign(s.science), null, `${sign(s.science)} science a turn${none('science')}`, 'concept:research'),
     stat('gold', 'y-gold', String(s.gold), sign(s.income), `${s.gold} gold, ${sign(s.income)} a turn${none('gold')}`, 'concept:gold'),
@@ -836,7 +653,7 @@ function renderTop(): El {
     h(
       'div.menu',
       {},
-      menu('tech', 'science', 'Technology (T)', !s.researching),
+      menu('tech', 'science', 'Technology (T)', !s.researching && !foundingSettler()),
       menu('policies', 'crown', 'Social policies (P)', policyReady),
       menu('religion', 'faith', 'Religion (R)', pantheonReady, '.fold'),
       menu('diplomacy', 'peace', 'Diplomacy'),
@@ -844,7 +661,7 @@ function renderTop(): El {
       menu('espionage', 'trade', 'Trade routes & spies', false, '.fold'),
       menu('victory', 'golden', 'Victory (V)', false, '.fold'),
       h('span.sep'),
-      menu('overview', 'chart', 'Overview: cities, units, demographics (O)', false, '.fold'),
+      menu('overview', 'chart', 'Empire report, cities and units (O)', false, '.fold'),
       h(`button${store.panel === 'notes' ? '.on' : ''}`, { onclick: () => togglePanel('notes'), title: 'Notifications (N)' }, icon('bell', 19), deciding > 0 && h('span.count', {}, String(deciding))),
       menu('pedia', 'book', 'Civilopedia (F1)', false, '.fold'),
       menu('menu', 'menu', 'Menu (Esc)', pantheonReady, '.folds'),
@@ -864,28 +681,47 @@ export function togglePanel(p: NonNullable<typeof store.panel>) {
   store.changed++;
 }
 
+function capitalCard(settler: UnitWire): El {
+  const site = siteOf(settler.tile);
+  const ready = site && (settler.moves ?? 0) > 0 && !store.view!.self.ready;
+  const advantages = site?.good.flatMap((item) => item.split(', '));
+  return h('div.cv-start.cv-panel', {},
+    h('div.cv-row', {}, itemArt('unit', settler.type, 42), h('div.cv-grow', {}, h('div.cv-label', {}, 'First settlement'), h('b', {}, 'Found your capital'))),
+    h('p', {}, ready
+      ? advantages?.length ? `Nearby you’ll find ${new Intl.ListFormat('en').format(advantages)}.` : 'Settle here or compare nearby sites for food, production and fresh water.'
+      : site ? 'Your Settler can found a city next turn.' : 'Select your Settler to find a suitable site.'),
+    h('div.cv-row', {},
+      ready && h('button.cv-btn.gold', { onclick: () => send({ t: 'found', unit: settler.id }) }, icon('city', 16), 'Settle here'),
+      h('button.cv-btn', { onclick: () => selectUnitAt(settler.id, settler.tile), title: 'Select the Settler to compare sites and move' }, ready ? 'Compare sites' : 'Select Settler'),
+    ),
+  );
+}
+
 function renderResearch(): El {
   const s = store.view!.self;
-  const t = s.researching ? TECHS[s.researching] : null;
-  const cost = t ? s.techCosts[t.id] : 1;
-  const have = t ? (s.research[t.id] ?? 0) : 0;
-  const turns = t && s.researchScience > 0 ? Math.max(1, Math.ceil((cost - have) / s.researchScience)) : null;
-  const pick = t ? null : researchPick();
+  const tech = s.researching ? TECHS[s.researching] : null;
+  const pick = tech ? null : researchPick();
+  const current = tech ?? (pick && TECHS[pick.id]);
+  const cost = current ? s.techCosts[current.id] : 1;
+  const have = current ? (s.research[current.id] ?? 0) : 0;
+  const plan = current ? researchPlan(s, new Set(s.techs), current.id) : null;
+  const turns = plan?.turns;
+  const via = plan && plan.path.length > 1 ? TECHS[plan.path[0]].name : null;
   return h(
-    `div.cv-research.cv-panel${t ? '' : '.none'}`,
-    { onclick: () => togglePanel('tech'), 'data-pedia': t ? `tech:${t.id}` : 'concept:research' },
-    t ? tile(techGlyph(t.id), ERA_COLOR[techEra(t.id)], 38) : tile('science', '#2f6fc0', 38),
-    h(
-      'div.cv-grow',
-      {},
-      h('div.cv-row', { style: 'justify-content:space-between' }, h('span.name', {}, t ? t.name : 'Choose research'), turns !== null && h('small.cv-muted', {}, `${turns} turn${turns === 1 ? '' : 's'}`)),
-      h('div.cv-bar', {}, h('i', { style: `width:${t ? Math.round((have / cost) * 100) : 0}%` })),
-      !t && h('small.cv-muted', {}, `${click(true)} to open the tech tree`),
-      // (The advisor's pick, taken with one press: the box round it opens the tree for any other.)
-      !t && pick && h('button.adv-hint', { onclick: () => send({ t: 'research', tech: pick.id }), title: `Research ${TECHS[pick.id]?.name ?? pick.id} now: ${pick.why}`, 'data-pedia': `tech:${pick.id}` }, icon('lightbulb', 11, '#ffe48a'), researchHint()),
-      // (On a team: what each teammate is researching.)
-      s.mates.length > 0 && h('small.cv-muted', {}, `Team · ${matesResearch()}`),
+    `div.cv-research.cv-panel${tech ? '' : '.none'}`,
+    {},
+    h('button.cv-study', { onclick: () => togglePanel('tech'), 'aria-label': 'Open technology tree', title: 'Technology tree (T)' },
+      tech ? tile(techGlyph(tech.id), ERA_COLOR[techEra(tech.id)], 38) : tile('science', '#236584', 38),
+      h('div.cv-grow', {},
+        h('div.cv-row', { style: 'justify-content:space-between' }, h('span.name', {}, tech ? tech.name : 'Choose research'),
+          tech && turns !== undefined ? h('small.cv-muted', {}, `${turns} turn${turns === 1 ? '' : 's'}`) : icon('forward', 14)),
+        tech ? h('div.cv-bar', {}, h('i', { style: `width:${Math.min(100, Math.round((have / cost) * 100))}%` })) : h('small.cv-muted', {}, 'Browse the technology tree'),
+        s.mates.length > 0 && h('small.cv-muted', {}, `Team · ${matesResearch()}`),
+      ),
     ),
+    pick && current && h('button.adv-hint', {
+      onclick: () => send({ t: 'research', tech: pick.id }), title: `Research ${current.name} now`, 'data-pedia': `tech:${pick.id}`,
+    }, icon('lightbulb', 17, 'var(--gold)'), h('div.cv-grow', {}, h('b', {}, current.name), h('small', {}, via ? `Research ${via} first.${pick.why ? ' ' + pick.why : ''}` : pick.why)), turns !== undefined && h('span', {}, `${turns}t`)),
   );
 }
 
@@ -990,7 +826,7 @@ export function endTurnAction() {
   const block = s.blockers[0];
   if (block) {
     if (block.text === 'Choose research') store.panel = 'tech';
-    else if (block.text === 'Choose a policy') store.panel = 'policies';
+    else if (block.text === 'Choose a policy') return showPolicies('branches');
     else if (block.text === 'Choose a free great person') store.panel = 'great';
     else if (block.text === 'Choose a Reformation belief') store.panel = 'religion';
     else if (block.at !== undefined) {
@@ -1058,13 +894,15 @@ function renderCorner(now: number): El {
     cls = 'wait';
     glyph = 'turn';
   } else if (s.blockers.length) {
-    label = s.blockers[0].text;
-    sub = 'needed before the turn ends';
+    const block = s.blockers[0];
+    const city = block.at === undefined ? null : cityAt(block.at);
+    label = city ? 'Choose a build' : block.text;
+    sub = city ? city.name : 'Required this turn';
     cls = 'need';
-    glyph = 'info';
+    glyph = city ? 'hammer' : block.text === 'Choose research' ? 'science' : 'info';
   } else if (foundingSettler()) {
     // (A reminder, not a demand: the turn can end before the capital's founded.)
-    sub = 'your capital isn’t founded yet';
+    sub = idle ? needOrders(idle) : 'No units awaiting orders';
   } else if (idle) {
     sub = `${needOrders(idle)}${touchScreen() ? '' : ' (Space)'}`;
   }
@@ -1079,18 +917,6 @@ function renderCorner(now: number): El {
   // (The clock first: the line may be cut short.)
   if (left !== null && !v.over) sub = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left${sub ? ` · ${sub}` : ''}`;
   if (left !== null && left <= 10 && !v.over && !s.ready && !v.spectator) cls += '.hurry';
-  const map = h('canvas', { width: '270', height: '150' }) as HTMLCanvasElement;
-  drawMinimap(map);
-  map.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const g = store.grid;
-    if (!g) return;
-    const r = map.getBoundingClientRect();
-    const col = (Math.floor(((e.clientX - r.left) / r.width) * g.width) + miniFirst(g)) % g.width;
-    const row = Math.floor(((e.clientY - r.top) / r.height) * g.height);
-    const c = centre(g, Math.max(0, Math.min(g.width * g.height - 1, row * g.width + col)));
-    lookAt(c.x, c.z);
-  });
   // With other people in the game: who's done (a tick), who's still deciding, and who's away.
   const roster =
     seated.length > 1 && !v.over
@@ -1127,76 +953,9 @@ function renderCorner(now: number): El {
     tapHint ?? nextHint,
     renderPinList(),
     lensKey(),
-    h('div.cv-minimap.cv-panel', {}, map, lensBar(), pinsButton()),
+    minimap(),
     h('div.cv-endrow', {}, next, h(`button.cv-endturn.cv-btn.${cls}`, { onclick: () => endTurnAction() }, icon(glyph, 22), h('div', {}, h('div.t', {}, label), sub && h('small', {}, sub)))),
   );
-}
-
-const MINI: Record<string, string> = { grassland: '#5a9a3a', plains: '#a8a44a', desert: '#e8d49a', tundra: '#8a9a7a', snow: '#f4f8fa', coast: '#4a8ac0', ocean: '#1e3a5a', lake: '#4a8ac0' };
-
-/**
- * On a world that wraps, the column the minimap starts at: the one that puts your capital (or before
- * it, your first unit) in its middle. On a flat one, the first.
- */
-function miniFirst(g: Grid): number {
-  if (!g.wrap) return 0;
-  const v = store.view;
-  const home = v?.cities.find((c) => c.owner === me() && c.capital)?.tile ?? v?.units.find((u) => u.owner === me())?.tile;
-  return home === undefined ? 0 : ((home % g.width) - Math.floor(g.width / 2) + g.width) % g.width;
-}
-
-function drawMinimap(cv: HTMLCanvasElement) {
-  const g = store.grid;
-  if (!g) return;
-  const ctx = cv.getContext('2d')!;
-  const cw = cv.width / g.width;
-  const ch = cv.height / g.height;
-  // (Round a world that wraps, each column drawn where it falls from the minimap's first.)
-  const first = miniFirst(g);
-  const colOf = (col: number) => (col - first + g.width) % g.width;
-  ctx.fillStyle = '#0b0f16';
-  ctx.fillRect(0, 0, cv.width, cv.height);
-  for (let t = 0; t < g.width * g.height; t++) {
-    const k = store.known[t];
-    if (!k) continue;
-    const s = store.terrain[t];
-    const col = colOf(t % g.width);
-    const row = Math.floor(t / g.width);
-    ctx.fillStyle = k.owner >= 0 ? (CIVS[store.view!.players[k.owner]?.civ]?.color ?? '#888') : k.wonder ? (NATURAL_WONDERS[k.wonder]?.color ?? '#f2c14e') : s.elevation === 'mountain' ? '#8a8a8c' : MINI[s.terrain];
-    ctx.globalAlpha = k.visible ? 1 : 0.55;
-    ctx.fillRect(col * cw + (row & 1 ? cw / 2 : 0), row * ch, Math.ceil(cw), Math.ceil(ch));
-  }
-  ctx.globalAlpha = 1;
-  for (const c of store.view!.cities) {
-    const col = colOf(c.tile % g.width);
-    const row = Math.floor(c.tile / g.width);
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(col * cw + (row & 1 ? cw / 2 : 0) - 1, row * ch - 1, 4, 4);
-  }
-  // Pings (`chat.ts`): a ring each in its kind's colour.
-  minimapPings((tile, color) => {
-    const col = colOf(tile % g.width);
-    const row = Math.floor(tile / g.width);
-    const x = Math.round(col * cw + (row & 1 ? cw / 2 : 0));
-    const y = Math.round(row * ch);
-    ctx.strokeStyle = '#07090c';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(x - 5, y - 5, 11, 11);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x - 5, y - 5, 11, 11);
-  });
-  // Map pins: a dot each in its icon's colour.
-  for (const p of store.view!.pins) {
-    const col = colOf(p.tile % g.width);
-    const row = Math.floor(p.tile / g.width);
-    const x = Math.round(col * cw + (row & 1 ? cw / 2 : 0));
-    const y = Math.round(row * ch);
-    ctx.fillStyle = '#07090c';
-    ctx.fillRect(x - 2, y - 2, 7, 7);
-    ctx.fillStyle = pinColor(p);
-    ctx.fillRect(x - 1, y - 1, 5, 5);
-  }
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -1417,7 +1176,7 @@ function renderUnit(): El | null {
   }
   if (u.upgrade) {
     const why = upgradeWhy(u);
-    act(`Upgrade to ${UNITS[u.upgrade.to]?.name ?? u.upgrade.to} · ${u.upgrade.cost}`, { t: 'upgrade', unit: u.id }, why ?? `${u.upgrade.cost} gold: ${describe('unit', u.upgrade.to)}`, 'xp', '', !!why);
+    act(`Upgrade to ${UNITS[u.upgrade.to]?.name ?? u.upgrade.to} · ${u.upgrade.cost}`, { t: 'upgrade', unit: u.id }, why ?? `${u.upgrade.cost} gold: ${describeUnit(u.upgrade.to)}`, 'xp', '', !!why);
   }
   act('Disband', () => ask(`Disband this ${unitName(u)}? It's gone for good.`, 'Disband', () => send({ t: 'disband', unit: u.id })), undefined, 'close', '.danger');
   const hint = store.group.length
@@ -1599,6 +1358,7 @@ export function askCity(id: number) {
 
 export function openCity(id: number) {
   askedToBuild = null;
+  resetProductionFilter();
   store.selectedCity = id;
   store.selectedUnit = null;
   store.cityInfo = null;
@@ -1730,11 +1490,11 @@ function renderCity(): El | null {
     // pd-beside, as what's hovered in it has its card beside the panel, not over the rows below.)
     'div.cv-city.cv-panel.cv-in.cv-scroll.pd-beside',
     {},
-    h('button.cv-x', { onclick: () => ((store.selectedCity = null), store.changed++), html: svg('close', 15) }),
+    h('button.cv-x', { 'aria-label': 'Close city', onclick: () => ((store.selectedCity = null), store.changed++), html: svg('close', 15) }),
     head,
     summary,
     tabs,
-    h('div.body.cv-scroll', {}, ...cityAlerts(city), ...content),
+    h(`div.body.cv-scroll.${store.cityTab}`, {}, ...cityAlerts(city), ...content),
   );
 }
 
@@ -1743,7 +1503,7 @@ export function cityBuild(city: CityWire, info: CityInfo | null, refresh: () => 
   const gold = store.view!.self.gold;
   const faith = store.view!.self.faith;
   const b = city.building;
-  const produce = (kind: 'unit' | 'building' | 'project', id: string, queue: boolean) => {
+  const produce = (kind: CityInfo['options'][number]['kind'], id: string, queue: boolean) => {
     send({ t: 'produce', city: city.id, item: { kind, id }, queue });
     refresh();
     // (Opened by the end-turn button for want of a build: that's done, back to the map.)
@@ -1753,7 +1513,7 @@ export function cityBuild(city: CityWire, info: CityInfo | null, refresh: () => 
       store.changed++;
     }
   };
-  const buy = (kind: 'unit' | 'building', id: string, withFaith = false) => {
+  const buy = (kind: CityInfo['options'][number]['kind'], id: string, withFaith = false) => {
     send({ t: 'buy', city: city.id, item: { kind, id }, with: withFaith ? 'faith' : 'gold' });
     refresh();
   };
@@ -1764,35 +1524,49 @@ export function cityBuild(city: CityWire, info: CityInfo | null, refresh: () => 
   const option = (o: CityInfo['options'][number]) => {
     const wonder = o.kind === 'building' && BUILDINGS[o.id]?.kind !== 'building';
     const advised = advice && advice.kind === o.kind && advice.id === o.id ? advice : null;
+    const name = itemName(o.kind, o.id);
+    const detail = benefit(o.kind, o.id);
+    const upkeep = o.kind === 'building' ? BUILDINGS[o.id]?.upkeep : 0;
+    // A building can only be completed once here. Let a player bring it forward without
+    // losing the current build or filling a second slot in the queue.
+    const position = o.kind === 'building' ? queue.findIndex((q) => q.kind === o.kind && q.id === o.id) : -1;
+    const queueHint = position >= 0 ? 'Already in the queue' : full ? 'The queue is full' : 'Add to the queue';
+    const action = position === 0 ? `Building ${name}` : position > 0 ? `Move ${name} to the front` : `Build ${name}`;
     const row = h(
       `div.cv-opt${wonder ? '.wonder' : ''}${b?.id === o.id ? '.on' : ''}${advised ? '.advised' : ''}`,
-      { style: 'cursor:pointer', 'data-pedia': pediaKey(o.kind, o.id), 'data-note': advised ? `The advisor recommends it: ${advised.why}` : 'Click to build it now; shift-click or + to queue it' },
-      itemArt(o.kind, o.id, 38),
-      h(
-        'div.cv-grow',
-        {},
-        h('div.n', {}, itemName(o.kind, o.id), advised && ' ', advised && adviceTag(advised)),
-        h('div.meta', {}, `${o.turns} turn${o.turns === 1 ? '' : 's'} · ${o.cost} production`),
-        advised && h('div.adv-why', {}, advised.why),
+      { 'data-pedia': pediaKey(o.kind, o.id), 'data-note': position >= 0 ? action : advised?.why ?? (queue.length ? 'Select to start production. Use + to queue.' : 'Select to start production.') },
+      h('button.cv-make.cv-grow', {
+        'aria-label': `${action}, ${o.turns} turn${o.turns === 1 ? '' : 's'}`,
+        'aria-description': detail,
+        'data-focus': `build-${o.kind}-${o.id}`,
+        'aria-disabled': position === 0 ? 'true' : undefined,
+        onclick: (e: MouseEvent) => {
+          if (position >= 0) {
+            if (position > 0 && !e.shiftKey) move(position, 0);
+          } else if (!e.shiftKey || !full) produce(o.kind, o.id, e.shiftKey && queue.length > 0);
+        },
+      },
+        itemArt(o.kind, o.id, 38),
+        h('div.cv-grow', {},
+          h('div.n', {}, name, position < 0 && advised && ' ', position === 0 ? ' · In progress' : position > 0 ? ` · Queued #${position + 1}` : advised ? adviceTag(advised) : null),
+          detail && h('div.cv-benefit', {}, detail),
+          h('div.meta', {}, `${o.turns} turn${o.turns === 1 ? '' : 's'} · ${o.cost} production`, upkeep ? ` · ${upkeep} gold/turn` : ''),
+          advised && o.kind !== 'building' && h('div.adv-why', {}, advised.why),
+        ),
       ),
-      queue.length > 0 && h('button.cv-btn.small.icon', { onclick: () => produce(o.kind as 'unit', o.id, true), disabled: full, title: full ? 'The queue is full' : 'Add to the queue' }, icon('plus', 13)),
-      o.buy !== null && h('button.cv-btn.small', { onclick: () => buy(o.kind as 'unit' | 'building', o.id), disabled: gold < o.buy!, title: `Buy it now (you have ${gold} gold)` }, icon('gold', 13, '#f6cf4a'), `${o.buy}`),
+      queue.length > 0 && h('button.cv-btn.small.icon', { 'aria-label': `Add ${name} to the queue`, onclick: () => produce(o.kind, o.id, true), disabled: full || position >= 0, title: queueHint }, icon('plus', 13)),
+      o.buy !== null && h('button.cv-btn.small', { 'aria-label': `Buy ${name} for ${o.buy} gold`, onclick: () => buy(o.kind, o.id), disabled: gold < o.buy!, title: `Buy it now (you have ${gold} gold)` }, icon('gold', 13, '#f6cf4a'), `${o.buy}`),
     );
-    row.addEventListener('click', (e) => {
-      play('click', 0.6);
-      produce(o.kind as 'unit' | 'building' | 'project', o.id, e.shiftKey && queue.length > 0);
-    });
     return row;
   };
   const made = info?.options.filter((o) => o.faith === undefined) ?? [];
-  const sect = (name: string, list: El[]) => list.length > 0 && h('div', {}, h('div.cv-label', { style: 'margin:6px 0 2px' }, name), ...list);
   const holy = (info?.options.filter((o) => o.faith !== undefined && o.faith !== null) ?? []).map((o) =>
     h(
       'div.cv-opt',
       { 'data-pedia': pediaKey(o.kind, o.id) },
       itemArt(o.kind, o.id, 38),
-      h('div.cv-grow', {}, h('div.n', {}, itemName(o.kind, o.id))),
-      h('button.cv-btn.small', { onclick: () => buy(o.kind as 'unit' | 'building', o.id, true), disabled: faith < o.faith!, title: 'Buy it with faith' }, icon('faith', 13), `${o.faith}`),
+      h('div.cv-grow', {}, h('div.n', {}, itemName(o.kind, o.id)), h('div.cv-benefit', {}, benefit(o.kind, o.id))),
+      h('button.cv-btn.small', { onclick: () => buy(o.kind, o.id, true), disabled: faith < o.faith!, title: 'Buy it with faith' }, icon('faith', 13), `${o.faith}`),
     ),
   );
   const turnsOf = (id: string) => info?.options.find((o) => o.id === id)?.turns;
@@ -1811,7 +1585,7 @@ export function cityBuild(city: CityWire, info: CityInfo | null, refresh: () => 
         {},
         icon('info', 16, '#ffb36b'),
         city.puppet ? 'It chooses its next build as the turn ends' : 'Choose something to build',
-        !city.puppet && advice && h('button.cv-btn.small', { onclick: () => produce(advice.kind as 'unit' | 'building' | 'project', advice.id, false), title: advice.why }, icon('lightbulb', 13), `Advisor: ${itemName(advice.kind, advice.id)}`),
+        !city.puppet && advice && h('button.cv-btn.small', { onclick: () => advice.kind !== 'tech' && produce(advice.kind, advice.id, false), title: advice.why }, icon('lightbulb', 13), `Build ${itemName(advice.kind, advice.id)}`),
       );
   // A puppet chooses its own builds (Civ V's, as its alert says): what it's making is shown, but nothing is chosen, queued or bought.
   if (city.puppet) return [now];
@@ -1844,24 +1618,26 @@ export function cityBuild(city: CityWire, info: CityInfo | null, refresh: () => 
         ),
       ),
     !info && h('div.cv-muted', {}, 'Loading…'),
-    sect('Units', [
-      ...made.filter((o) => o.kind === 'unit').map(option),
-      // What it could train but for something missing: greyed, with what.
-      ...(info?.held ?? []).map((o) =>
-        h('div.cv-opt.held', { 'data-pedia': pediaKey('unit', o.id), 'data-note': o.why }, itemArt('unit', o.id, 38), h('div.cv-grow', {}, h('div.n', {}, itemName('unit', o.id)), h('div.meta', {}, o.why))),
-      ),
+    ...productionList(city.id, [
+      ['Units', [
+        ...made.filter((o) => o.kind === 'unit').map(option),
+        // What it could train but for something missing: greyed, with what.
+        ...(info?.held ?? []).map((o) =>
+          h('div.cv-opt.held', { 'data-pedia': pediaKey('unit', o.id), 'data-note': o.why }, itemArt('unit', o.id, 38), h('div.cv-grow', {}, h('div.n', {}, itemName('unit', o.id)), h('div.meta', {}, o.why))),
+        ),
+      ]],
+      ['Buildings', [
+        ...made.filter((o) => o.kind === 'building' && BUILDINGS[o.id]?.kind === 'building').map(option),
+        ...(info?.heldBuildings ?? []).map((o) =>
+          h('div.cv-opt.held', { 'data-pedia': pediaKey('building', o.id), 'data-note': o.why }, itemArt('building', o.id, 38), h('div.cv-grow', {}, h('div.n', {}, itemName('building', o.id)), h('div.meta', {}, o.why))),
+        ),
+      ]],
+      ['Wonders', made.filter((o) => o.kind === 'building' && BUILDINGS[o.id]?.kind !== 'building').map(option)],
+      ['Spaceship', made.filter((o) => o.kind === 'project' && !isProject(o.id)).map(option)],
+      ['World Congress projects', made.filter((o) => o.kind === 'project' && isProject(o.id)).map(option)],
+      ['With faith', holy],
     ]),
-    sect('Buildings', [
-      ...made.filter((o) => o.kind === 'building' && BUILDINGS[o.id]?.kind === 'building').map(option),
-      ...(info?.heldBuildings ?? []).map((o) =>
-        h('div.cv-opt.held', { 'data-pedia': pediaKey('building', o.id), 'data-note': o.why }, itemArt('building', o.id, 38), h('div.cv-grow', {}, h('div.n', {}, itemName('building', o.id)), h('div.meta', {}, o.why))),
-      ),
-    ]),
-    sect('Wonders', made.filter((o) => o.kind === 'building' && BUILDINGS[o.id]?.kind !== 'building').map(option)),
-    sect('Spaceship', made.filter((o) => o.kind === 'project' && !isProject(o.id)).map(option)),
-    sect('World Congress projects', made.filter((o) => o.kind === 'project' && isProject(o.id)).map(option)),
-    sect('With faith', holy),
-    h('small.cv-dim', {}, touchScreen() ? 'Tap to build it now; + adds it to the queue.' : 'Click to build now; + (or shift-click) adds it to the queue.'),
+    h('small.cv-dim', {}, touchScreen() ? 'Tap to build now. Use + to queue another item.' : 'Click to build now. Use + or Shift-click to add to the queue.'),
   ].filter((x): x is El => !!x);
 }
 
@@ -2058,7 +1834,7 @@ function cityBuildings(city: CityWire, info: CityInfo | null): El[] {
   const row = (id: string) => {
     const g = buildingGlyph(id);
     const b = BUILDINGS[id];
-    const text = describe('building', id).replace(/^[^:]*: ?/, '');
+    const text = b ? effectLines(b.effects, b.note).join(' · ') : '';
     return h(
       'div.cv-bld',
       { 'data-pedia': pediaKey('building', id) },
@@ -2080,38 +1856,10 @@ function cityBuildings(city: CityWire, info: CityInfo | null): El[] {
   ].filter((x): x is El => !!x);
 }
 
-/** What a unit or building does, for its tooltip. */
-function describe(kind: string, id: string): string {
-  if (kind === 'unit') {
-    const u = UNITS[id];
-    if (!u) return id;
-    return `${u.name}: strength ${u.strength}${u.ranged ? `, ranged ${u.ranged} (range ${u.range})` : ''}, ${u.moves} moves${u.resource ? `, needs ${RESOURCES[u.resource].name}` : ''}`;
-  }
-  const b = BUILDINGS[id];
-  if (!b) return id;
-  const e = b.effects;
-  const NAMES: Record<string, string> = { prod: 'production' };
-  const list = (y: Record<string, number | undefined>, after = '') => Object.entries(y).map(([k, v]) => `+${v}${after} ${NAMES[k] ?? k}`).join(', ');
-  const bits: string[] = [];
-  if (e.yields) bits.push(list(e.yields));
-  if (e.perPop) bits.push(`${list(e.perPop)} per citizen`);
-  if (e.percent) bits.push(list(e.percent, '%'));
-  for (const tb of e.tiles ?? []) {
-    const w = tb.where;
-    const what = [...(w.resource ?? []), ...(w.feature ?? []), ...(w.terrain ?? []), ...(w.improvement ?? []), ...(w.elevation ?? [])].map((x) => RESOURCES[x]?.name ?? x.replace('_', ' '));
-    bits.push(`${list(tb.yields)} from ${what.length ? what.join(', ') : w.river ? 'river' : w.water ? 'water' : ''} tiles`);
-  }
-  if (e.happiness) bits.push(`+${e.happiness} happiness`);
-  if (e.defense) bits.push(`+${e.defense} defence`);
-  if (e.hp) bits.push(`+${e.hp} HP`);
-  if (e.foodKept) bits.push(`keeps ${e.foodKept}% food on growth`);
-  for (const sp of e.specialists ?? []) bits.push(`${sp.slots} ${sp.kind} slot${sp.slots === 1 ? '' : 's'}`);
-  if (e.greatWorks) bits.push(`${e.greatWorks.slots} great work slot${e.greatWorks.slots === 1 ? '' : 's'} (${e.greatWorks.kind})`);
-  for (const x of e.xp ?? []) bits.push(`new ${x.domain === 'all' ? '' : `${x.domain} `}units +${x.xp} XP`);
-  for (const u of e.unitProduction ?? []) bits.push(`+${u.percent}% production toward ${u.classes?.join(', ') ?? u.domain ?? ''} units`);
-  if (e.wonderProduction) bits.push(`+${e.wonderProduction}% production toward wonders`);
-  if (b.note) bits.push(b.note);
-  return `${b.name}${b.upkeep ? ` (${b.upkeep} gold upkeep)` : ''}: ${bits.filter(Boolean).join('; ')}`;
+function describeUnit(id: string): string {
+  const u = UNITS[id];
+  if (!u) return id;
+  return `${u.name}: strength ${u.strength}${u.ranged ? `, ranged ${u.ranged} (range ${u.range})` : ''}, ${u.moves} moves${u.resource ? `, needs ${RESOURCES[u.resource].name}` : ''}`;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -2192,6 +1940,7 @@ function renderPreview(): El | null {
 // -------------------------------------------------------------------------------------------------
 
 function renderBig(): El | null {
+  if (store.panel === 'atlas') return worldMap();
   if (store.panel === 'tech') return renderTechTree();
   if (store.panel === 'policies') return renderPolicies();
   if (store.panel === 'diplomacy') return renderDiplomacy();
@@ -2210,140 +1959,7 @@ function renderBig(): El | null {
 
 /** A big panel's heading: its glyph, title and a line, and the close button. */
 export function bigTitle(glyph: string, bg: string, title: string, sub: string, panel: NonNullable<typeof store.panel>) {
-  return [h('button.cv-x', { onclick: () => togglePanel(panel), html: svg('close', 15) }), h('div.title', {}, tile(glyph, bg, 40), h('div', {}, h('div.cv-h.big', {}, title), h('small.cv-muted', {}, sub)))];
-}
-
-export const TREE_COLOR: Record<string, string> = { tradition: '#b8892a', liberty: '#3a7ac0', honor: '#b8432f', piety: '#8a7aaa', patronage: '#3f8f6f', aesthetics: '#a85ab8', commerce: '#c8a02a', exploration: '#2a8a9a', rationalism: '#4a6ad0' };
-
-function renderPolicies(): El {
-  const s = store.view!.self;
-  const have = new Set(s.policies);
-  const enough = s.culture >= s.policyCost;
-  return h(
-    'div.cv-big.cv-panel',
-    {},
-    ...bigTitle('crown', '#b8892a', 'Social Policies', `Culture ${s.culture} / ${s.policyCost}. ${s.freeTenets > 0 ? `${s.freeTenets} tenet${s.freeTenets === 1 ? '' : 's'} of your new ideology free to take.` : enough ? 'Choose a policy.' : 'Not enough culture for the next one yet.'}`, 'policies'),
-    h(
-      'div.cv-policies.cv-scroll',
-      {},
-      renderIdeology(),
-      ...TREES.map((tree) => {
-        const open = have.has(tree.id);
-        const early = ERAS.indexOf(tree.era) > s.era;
-        const shut = (tree.excludes ?? []).find((x) => have.has(x));
-        const locked = early || !!shut;
-        const pol = (p: (typeof tree.policies)[number], can: boolean) =>
-          h(`button.cv-pol${have.has(p.id) ? '.have' : can ? '.can' : ''}`, { onclick: can && enough ? () => send({ t: 'policy', id: p.id }) : undefined, disabled: !can || !enough, 'data-pedia': `policy:${p.id}` }, h('b', {}, have.has(p.id) ? '✓ ' : '', p.name), h('small', {}, p.text));
-        return h(
-          `div.cv-ptree${locked ? '.locked' : ''}`,
-          {},
-          h('div.hd', { 'data-pedia': `policy:${tree.id}` }, tile(POLICY_GLYPH[tree.id] ?? 'crown', TREE_COLOR[tree.id] ?? '#555555', 34), h('div', {}, h('div.cv-h', {}, tree.name), h('small.cv-muted', {}, early ? `From the ${ERA_NAMES[tree.era]}` : shut ? `Closed: you follow ${TREES.find((t) => t.id === shut)?.name ?? shut}` : open ? 'Adopted' : 'Not yet adopted'))),
-          pol(tree.opener, !open && !locked),
-          ...tree.policies.map((p) => pol(p, open && !have.has(p.id) && (p.needs ?? []).every((n) => have.has(n)))),
-          h(`div.cv-pol${have.has(tree.finisher.id) ? '.have' : ''}`, { style: 'border-style:dashed' }, h('b', {}, 'Completed: '), h('small', {}, tree.finisher.text)),
-        );
-      }),
-    ),
-    s.policies.length > 0 && h('small.cv-muted', {}, `${s.policies.length} adopted: ${s.policies.map((id) => ALL_POLICIES[id]?.name ?? id).join(', ')}`),
-  );
-}
-
-const IDEOLOGY_COLOR: Record<string, string> = { freedom: '#3a7ac0', order: '#b8432f', autocracy: '#4a4a5a' };
-const IDEOLOGY_TEXT: Record<string, string> = {
-  freedom: 'Culture, specialists and great people; friends among the free.',
-  order: 'Production, science and a contented, planned society.',
-  autocracy: 'Armies, conquest and the strength of the state.',
-};
-
-/**
- * An ideology: once the Industrial Era comes, the choice of one (each shown with its tenets), and
- * after it, its tenets in three levels, adopted with culture like policies (a level-two tenet needs
- * two more of level one than of level two, and so on up).
- */
-function renderIdeology(): El | null {
-  const s = store.view!.self;
-  const have = new Set(s.policies);
-  const enough = s.culture >= s.policyCost;
-  const LEVEL = ['Level 1', 'Level 2', 'Level 3'];
-  if (!s.ideology) {
-    if (s.era < ERAS.indexOf('industrial')) return null;
-    // (In the Industrial Era it takes three Factories; in the Modern, nothing more.)
-    const open = s.ideologyOpen;
-    return h(
-      'div.cv-ideo',
-      {},
-      h('div.hd', {}, tile('globe', '#6a4a8a', 34), h('div', {}, h('div.cv-h', {}, open ? 'Choose an ideology' : 'Ideologies'), h('small.cv-muted', {}, open ? 'Your people are ready for an ideology: a lasting choice. Its tenets are then adopted with culture, as policies are.' : 'An ideology can be chosen once you have three Factories, or in the Modern Era: a lasting choice, its tenets adopted with culture as policies are.'))),
-      h(
-        'div.choices',
-        {},
-        ...IDEOLOGIES.map((ideo) =>
-          h(
-            'div.cv-ptree',
-            {},
-            h(
-              'div.hd',
-              {},
-              tile(POLICY_GLYPH[ideo.id] ?? 'crown', IDEOLOGY_COLOR[ideo.id] ?? '#555555', 34),
-              h('div.cv-grow', {}, h('div.cv-h', {}, ideo.name), h('small.cv-muted', {}, IDEOLOGY_TEXT[ideo.id] ?? '')),
-              open && h('button.cv-btn.gold.small', { onclick: () => ask(`Adopt ${ideo.name}? An ideology can't be changed.`, `Adopt ${ideo.name}`, () => send({ t: 'ideology', id: ideo.id }), false) }, 'Adopt'),
-            ),
-            ...ideo.tenets.flatMap((level, i) => [h('div.cv-label', { style: 'margin-top:4px' }, LEVEL[i]), ...level.map((p) => h('div.tenet', { 'data-pedia': `policy:${p.id}` }, h('b', {}, p.name), ' ', h('small', {}, p.text)))]),
-          ),
-        ),
-      ),
-    );
-  }
-  const ideo = IDEOLOGIES.find((i) => i.id === s.ideology);
-  if (!ideo) return null;
-  const counts = ideo.tenets.map((level) => level.filter((p) => have.has(p.id)).length);
-  // (Free tenets, after a revolution: taken without culture.)
-  const free = s.freeTenets > 0;
-  return h(
-    'div.cv-ideo',
-    {},
-    renderRevolution(ideo.name),
-    h('div.hd', {}, tile(POLICY_GLYPH[ideo.id] ?? 'crown', IDEOLOGY_COLOR[ideo.id] ?? '#555555', 34), h('div', {}, h('div.cv-h', {}, `${ideo.name}: tenets`), h('small.cv-muted', {}, `${counts.reduce((a, b) => a + b, 0)} adopted. ${free ? `${s.freeTenets} more free to take (no culture): your revolution's.` : 'A tenet costs culture as a policy does.'}`))),
-    h(
-      'div.levels',
-      {},
-      ...ideo.tenets.map((level, i) => {
-        const open = i === 0 || counts[i] + 1 <= counts[i - 1] - 1;
-        return h(
-          'div.level',
-          {},
-          h('div.cv-label', {}, `${LEVEL[i]}${open ? '' : ` · needs ${counts[i] + 2 - counts[i - 1]} more of level ${i}`}`),
-          ...level.map((p) => {
-            const can = open && !have.has(p.id);
-            const takes = can && (free || enough);
-            return h(`button.cv-pol${have.has(p.id) ? '.have' : can ? '.can' : ''}`, { onclick: takes ? () => send({ t: 'policy', id: p.id }) : undefined, disabled: !takes, 'data-pedia': `policy:${p.id}` }, h('b', {}, have.has(p.id) ? '✓ ' : '', p.name, can && free ? h('span.cv-chip.good.free', {}, 'Free') : null), h('small', {}, p.text));
-          }),
-        );
-      }),
-    ),
-  );
-}
-
-/**
- * A revolution, Civ V's, offered when the people's dissent from a rival ideology is high enough: what
- * it is, which ideology, how many of its tenets come free, and the two turns of anarchy it costs;
- * made after a question. Or, during the anarchy, how long it has left.
- */
-function renderRevolution(now: string): El | null {
-  const s = store.view!.self;
-  if (s.anarchy > 0) return h('div.cv-alert.rev', {}, icon('war', 16, tone('#ff7a6a')), h('span', {}, `Anarchy: ${s.anarchy} more turn${s.anarchy === 1 ? '' : 's'} with no gold, science, culture or faith.`));
-  const sw = s.ideologySwitch;
-  if (!sw) return null;
-  const to = IDEOLOGIES.find((i) => i.id === sw.to);
-  if (!to) return null;
-  const free = sw.free > 0 ? `${sw.free} of its tenets will be free to take (no culture); the rest of yours are lost` : `your ${now} tenets are lost (none come free)`;
-  const what = `Your people's dissent has reached ${sw.dissent}: they lean to ${to.name}. A revolution makes ${to.name} your ideology: ${free}, and ${sw.anarchy} turns of anarchy follow, with no gold, science, culture or faith.`;
-  return h(
-    'div.cv-alert.rev',
-    {},
-    tile(POLICY_GLYPH[to.id] ?? 'crown', IDEOLOGY_COLOR[to.id] ?? '#555555', 30),
-    h('div.cv-grow', {}, h('div.cv-h', {}, `Revolution: ${to.name}?`), h('small', {}, what)),
-    h('button.cv-btn.danger.strong.small', { onclick: () => ask(`Revolution: make ${to.name} your ideology? ${free[0].toUpperCase()}${free.slice(1)}, and ${sw.anarchy} turns of anarchy follow.`, 'Revolution', () => send({ t: 'switchIdeology', id: to.id })) }, 'Revolution'),
-  );
+  return [h('button.cv-x', { onclick: () => togglePanel(panel), 'aria-label': 'Close', html: svg('close', 15) }), h('div.title', {}, tile(glyph, bg, 40), h('div', {}, h('div.cv-h.big', {}, title), h('small.cv-muted', {}, sub)))];
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -2511,13 +2127,39 @@ function currentTip(): Tip | null {
 /** The tip whose card is open (on a small screen the advisor's card is one line until it's tapped). */
 let advisorOpen: string | null = null;
 
+// Ask for the same choices as the city panel, only for the next city awaiting production.
+// A recommendation is an ordinary production order, still subject to all server checks.
+let advisedBuild: { grid: typeof store.grid; city: number; turn: number } | null = null;
+
+function quickBuild(city: CityWire): El {
+  const turn = store.view!.turn;
+  if (advisedBuild?.grid !== store.grid || advisedBuild.city !== city.id || advisedBuild.turn !== turn) {
+    advisedBuild = { grid: store.grid, city: city.id, turn };
+    askCity(city.id);
+  }
+  const info = store.cityInfo?.id === city.id ? store.cityInfo : null;
+  const advice = info?.advice;
+  const item = advice && info?.options.find((o) => o.kind === advice.kind && o.id === advice.id && o.faith === undefined);
+  const name = item && itemName(item.kind, item.id);
+  return h('div.cv-quick.cv-panel', {},
+    h('button.cv-all-builds', { onclick: () => openCity(city.id), title: 'Open city production', 'aria-label': `All production options in ${city.name}` },
+      icon('hammer', 16, 'var(--gold)'), h('b.cv-grow', {}, h('span.quick-detail', {}, 'Production in '), city.name), h('span.quick-detail', {}, 'All options'), icon('forward', 14)),
+    item && h('button.cv-suggest', {
+      onclick: () => send({ t: 'produce', city: city.id, item: { kind: item.kind, id: item.id }, queue: false }),
+      'aria-label': `Build ${name} in ${city.name}`, 'data-pedia': pediaKey(item.kind, item.id),
+    },
+      itemArt(item.kind, item.id, 40),
+      h('div.cv-grow', {}, h('b', {}, name), h('small', {}, item.kind === 'building' ? benefit(item.kind, item.id) || advice.why : advice.why)),
+      h('span', {}, `${item.turns}t`), icon('play', 14)),
+  );
+}
+
 function renderAdvisor(): El | null {
   if (tipsOff) return null;
-  // A game just begun: first, how to win it.
-  if (wantsHowToWin()) {
-    store.panel = 'win';
-    store.changed++;
-    return null;
+  const block = store.view!.self.blockers[0];
+  if (block) {
+    const city = block.at === undefined ? undefined : cityAt(block.at);
+    return city && city.owner === me() && !city.building && !city.puppet ? quickBuild(city) : null;
   }
   const tip = currentTip();
   if (!tip) return null;

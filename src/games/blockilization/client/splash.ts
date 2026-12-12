@@ -137,7 +137,7 @@ export const SPLASH_CSS = `
 .sp-turn { background-repeat: no-repeat; background-size: 1200% 100%; animation: spTurn 4.8s steps(12, end) infinite; }
 @keyframes spTurn { from { background-position: 0 0; } to { background-position: calc(100% * 12 / 11) 0; } }
 .cv-splash .art.room { width: 264px !important; height: 160px !important; padding: 0; background: none !important; box-shadow: none !important; }
-.cv-splash .sp-quote { display: block; margin: 8px auto 0; max-width: 340px; font: italic 400 15px/1.4 'Chakra Petch', system-ui, sans-serif; color: #e8dcc0; quotes: '“' '”'; }
+.cv-splash .sp-quote { display: block; margin: 8px auto 0; max-width: 340px; font: italic 400 15px/1.4 Inter, system-ui, sans-serif; color: #e8dcc0; quotes: '“' '”'; }
 .cv-splash .sp-quote::before { content: open-quote; } .cv-splash .sp-quote::after { content: close-quote; }
 .cv-splash.era { width: min(480px, 92vw); }
 .cv-root .cv-splash.light { top: 78px; transform: translateX(-50%); width: min(380px, 92vw); padding: 8px 12px 8px 8px; display: flex; gap: 10px; align-items: center; text-align: left; animation: spDrop .25s steps(4, end); }
@@ -147,8 +147,8 @@ export const SPLASH_CSS = `
 .cv-splash.light .sp-turn { width: 52px !important; height: 52px !important; }
 .cv-splash.light .words { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .cv-splash.light .kick { font-size: 14px !important; }
-.cv-splash.light b { font: 400 22px/1 'Jersey 10', monospace; color: #fff; text-shadow: 2px 2px 0 #0b0d12; }
-.cv-splash.light small { margin: 0 !important; font: 400 13px/1.3 'Chakra Petch', system-ui, sans-serif !important; color: var(--muted) !important; }
+.cv-splash.light b { font: 650 17px/1.16 Inter, system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #05151c80; }
+.cv-splash.light small { margin: 0 !important; font: 400 13px/1.3 Inter, system-ui, sans-serif !important; color: var(--muted) !important; }
 /* A short screen (a phone on its side): the big card's picture beside its words. */
 @media (max-height: 520px) {
   .cv-root .cv-splash:not(.light) { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto 1fr; column-gap: 14px; text-align: left; width: min(560px, 94vw); padding: 12px 14px; top: 50%; }

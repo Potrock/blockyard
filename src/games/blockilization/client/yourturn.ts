@@ -13,6 +13,7 @@ import { store } from './store';
 const LONG_WAIT = 20;
 /** Seconds the banner stays. */
 const SHOWN = 5;
+const WAITING = 'The other players are ready. Your turn to finish.';
 
 /** When this player last ended the turn (null: they haven't, this turn). */
 let readyAt: number | null = null;
@@ -29,6 +30,8 @@ function tell(text: string, now: number, turn: number) {
 /** Each new view: the turn ended (when), a new one begun after a long wait, or everyone else done. */
 export function turnAlerts(prev: View | null, v: View, now: number) {
   if (v.spectator || v.over || !prev || prev.you !== v.you) return;
+  // As soon as we finish, the previous turn's prompt is stale.
+  if (store.toast?.text === WAITING && (v.self.ready || v.turn !== prev.turn)) store.toast = null;
   if (v.turn > prev.turn) {
     const waited = readyAt !== null && now - readyAt > LONG_WAIT;
     readyAt = null;
@@ -48,5 +51,5 @@ export function turnAlerts(prev: View | null, v: View, now: number) {
   const others = v.players.filter((p) => p.index !== v.you && p.alive && !p.bot && !p.cityState && p.civ !== 'barbarian' && p.here !== false);
   const waitingOnYou = !v.self.ready && others.length > 0 && others.every((p) => p.ready);
   const wasWaiting = !prev.self.ready && others.length > 0 && others.every((p) => prev.players[p.index]?.ready);
-  if (waitingOnYou && !wasWaiting && toldOn !== v.turn) tell('Everyone else has ended the turn: it waits on you', now, v.turn);
+  if (waitingOnYou && !wasWaiting && toldOn !== v.turn) tell(WAITING, now, v.turn);
 }

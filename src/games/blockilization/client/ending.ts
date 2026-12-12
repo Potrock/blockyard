@@ -355,10 +355,10 @@ export const ENDING_CSS = `
 @keyframes enBarTop { from { transform: translateY(-100%); } to { transform: none; } }
 @keyframes enBarBottom { from { transform: translateY(100%); } to { transform: none; } }
 .en-cap { display: flex; align-items: center; gap: 16px; max-width: min(760px, 92vw); padding: 0 12px; animation: enIn 1s steps(5, end) .5s both; }
-.en-cap .kick { font: 400 18px/1 'Jersey 10', monospace; letter-spacing: .1em; color: var(--gold); text-transform: uppercase; }
-.en-cap h2 { margin: 2px 0 0; font: 400 36px/1 'Jersey 10', monospace; color: #fff; text-shadow: 2px 2px 0 #0b0d12; }
-.en-cap p { margin: 4px 0 0; font: 400 14.5px/1.35 'Chakra Petch', system-ui, sans-serif; color: var(--muted); }
-.en-cap small { align-self: flex-end; white-space: nowrap; font: 400 12px/1 'Chakra Petch', system-ui, sans-serif; color: var(--dim); }
+.en-cap .kick { font: 650 14px/1.16 Inter, system-ui, sans-serif; letter-spacing: .1em; color: var(--gold); text-transform: uppercase; }
+.en-cap h2 { margin: 2px 0 0; font: 650 27px/1.16 Inter, system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #05151c80; }
+.en-cap p { margin: 4px 0 0; font: 400 14.5px/1.35 Inter, system-ui, sans-serif; color: var(--muted); }
+.en-cap small { align-self: flex-end; white-space: nowrap; font: 400 12px/1 Inter, system-ui, sans-serif; color: var(--dim); }
 @keyframes enIn { from { opacity: 0; } to { opacity: 1; } }
 .en-sky { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
 .en-scene.dusk .en-sky { background: linear-gradient(180deg, rgba(60,30,80,.55) 0%, rgba(230,110,40,.35) 55%, rgba(30,15,30,.55) 100%); mix-blend-mode: multiply; animation: enDusk 6s ease-in both; }

@@ -1,3 +1,4 @@
+import { IDEOLOGY_COLOR, TREE_COLOR } from './policies';
 import { BUILDING_LIST, BUILDINGS, FAITH_BUILDINGS, SPACESHIP_PARTS, type Building } from '../rules/buildings';
 import { CITY_STATES, CIV_LIST, CIVS } from '../rules/civs';
 import type { CityFilter, Effects, TileFilter } from '../rules/effects';
@@ -19,7 +20,7 @@ import { ABILITY_TEXT, CITY_STATE_KINDS, CONCEPTS, SPECIAL_TEXT, VICTORIES, type
 import { buildingGlyph, emblemEl, ERA_COLOR, icon, POLICY_GLYPH, resourceGlyph, svg, techEra, techGlyph, wonderPicture, YIELD_COLOR } from './icons';
 import { unitModel } from './models3d';
 import { store } from './store';
-import { BUILD_GLYPH, h, pic, portrait, tile, touchScreen, TREE_COLOR, togglePanel, type El } from './ui';
+import { BUILD_GLYPH, h, pic, portrait, tile, touchScreen, togglePanel, type El } from './ui';
 
 /**
  * The Civilopedia: an article for everything in the game (every unit, building, wonder, policy and
@@ -179,7 +180,6 @@ function artOf(e: Entry, size: number): El {
   }
 }
 
-const IDEOLOGY_COLOR: Record<string, string> = { freedom: '#3a7ac0', order: '#b8432f', autocracy: '#5a5a6a' };
 
 /** The tree (or ideology) a policy belongs to. */
 function policyTree(id: string): string {
@@ -1025,17 +1025,22 @@ export function bindPedia(root: El) {
   // (What the card is for: where it stands, beside a `pd-beside` list.)
   let anchor: Element | null = null;
   let touchCard = false;
+  let pending = '';
+  let hoverTimer = 0;
   let holding = 0;
   let held = false;
   let from = { x: 0, y: 0 };
   let lastTouch = false;
   const putAway = () => {
+    clearTimeout(hoverTimer);
+    pending = '';
     shown = '';
     touchCard = false;
     holder.replaceChildren();
   };
   root.addEventListener('pointerdown', (ev) => {
     lastTouch = ev.pointerType === 'touch';
+    if (!touchCard && (pending || shown)) putAway();
     if (!lastTouch) return;
     held = false;
     clearTimeout(holding);
@@ -1051,7 +1056,7 @@ export function bindPedia(root: El) {
       shown = key;
       anchor = el ?? null;
       touchCard = true;
-      c.classList.add('touch');
+      c.classList.add('pd-held');
       c.addEventListener('click', (e) => {
         e.stopPropagation();
         putAway();
@@ -1100,27 +1105,39 @@ export function bindPedia(root: El) {
     el.style.left = `${Math.max(8, Math.min(W - w - 8, x / k + 18))}px`;
     el.style.top = top(y / k + 18);
   };
-  root.addEventListener('pointerover', (ev) => {
-    if (ev.pointerType === 'touch') return;
+  // A panel opening under a stationary cursor causes a synthetic hover. Wait for real movement
+  // and a short pause over the same item before drawing a card over its neighbours.
+  root.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType === 'touch' || touchCard || ev.buttons) return;
     const el = (ev.target as Element).closest?.('[data-pedia]');
     const key = el?.getAttribute('data-pedia') ?? '';
-    anchor = el ?? null;
-    // (The same thing in another row, as what's being built is in the list of what could be too: the card goes to it.)
-    if (key === shown) return place(ev.clientX, ev.clientY);
-    shown = key;
-    const c = key ? card(key, el?.getAttribute('data-note') ?? null) : null;
-    holder.replaceChildren(...(c ? [c] : []));
-    place(ev.clientX, ev.clientY);
-  });
-  root.addEventListener('pointermove', (ev) => shown && place(ev.clientX, ev.clientY));
-  root.addEventListener('pointerout', (ev) => {
-    // (A finger lifted leaves what it was on: a card it held up stays till the next touch.)
-    if (ev.pointerType === 'touch') return;
-    const to = (ev.relatedTarget as Element | null)?.closest?.('[data-pedia]');
-    if (!to && shown) {
-      shown = '';
-      holder.replaceChildren();
+    if (!el || !key) {
+      if (pending || shown) putAway();
+      return;
     }
+    anchor = el;
+    at = { x: ev.clientX, y: ev.clientY };
+    if (key === shown) return place(at.x, at.y);
+    if (key === pending) return;
+    putAway();
+    pending = key;
+    hoverTimer = window.setTimeout(() => {
+      pending = '';
+      const here = root.querySelector(`[data-pedia="${CSS.escape(key)}"]:hover`);
+      if (!here || !here.isConnected) return;
+      const c = card(key, here.getAttribute('data-note'));
+      if (!c) return;
+      anchor = here;
+      shown = key;
+      holder.replaceChildren(c);
+      place(at.x, at.y);
+    }, 320);
+  });
+  root.addEventListener('pointerout', (ev) => {
+    // A held card stays on screen when the finger lifts, including through synthetic mouse events.
+    if (ev.pointerType === 'touch' || touchCard || (!shown && !pending)) return;
+    const to = (ev.relatedTarget as Element | null)?.closest?.('[data-pedia]');
+    if (to?.getAttribute('data-pedia') !== (shown || pending)) putAway();
   });
   root.addEventListener('contextmenu', (ev) => {
     // (A finger's long press is the hold above, not a right-click.)
@@ -1128,8 +1145,7 @@ export function bindPedia(root: El) {
     const key = (ev.target as Element).closest?.('[data-pedia]')?.getAttribute('data-pedia');
     if (!key || !BY_KEY.has(key)) return;
     ev.preventDefault();
-    shown = '';
-    holder.replaceChildren();
+    putAway();
     openPedia(key);
   });
   // A redraw can take away what was hovered: its card goes with it. (Or put it back, new: the card stays, by the new one.)
@@ -1195,8 +1211,8 @@ export const PEDIA_CSS = `
 .pd-unlocks span { display: inline-flex; align-items: center; gap: 5px; }
 .pd-unlocks .cv-tile, .pd-unlocks .cv-pic { border-radius: 5px; }
 .pd-hover { position: fixed; inset: 0; pointer-events: none; z-index: 30; }
-.pd-card.touch { pointer-events: auto; cursor: pointer; }
-.pd-card { position: absolute; width: 290px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; background: rgba(10,15,22,.96); border: 1px solid var(--line2); border-radius: 12px; box-shadow: var(--shadow); font-size: 12.5px; animation: cvFade .12s; }
+.pd-card.pd-held { pointer-events: auto; cursor: pointer; }
+.pd-card { position: absolute; width: min(290px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: hidden; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; background: #0b202bf7; border: 1px solid var(--line2); border-radius: 12px; box-shadow: var(--shadow); font-size: 12.5px; animation: cvFade .12s; }
 .pd-card .pd-head { gap: 10px; } .pd-card .pd-head b { font-size: 14px; }
 .pd-card .pd-text { font-size: 12.5px; line-height: 1.45; } .pd-card .pd-text p { margin: 0; } .pd-card .pd-list { margin: 0; } .pd-card .pd-ability { margin: 0; padding: 7px 9px; }
 @media (max-width: 900px) {

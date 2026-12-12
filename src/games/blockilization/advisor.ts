@@ -99,7 +99,7 @@ function quicker(ctx: Ctx, c: City, item: Production): Advice | null {
   if (soldier && !militaryAt(ctx, c.tile)) candidates.push({ item: { kind: 'unit', id: soldier }, why: `${c.name} has no garrison` });
   const monument = [...builds].find((id) => isBuilding(id, 'monument'));
   if (monument) candidates.push({ item: { kind: 'building', id: monument }, why: 'Culture to claim the land round the city' });
-  if (can.has('worker') && wants(ctx).workers > game.units.filter((u) => u.owner === p.index && u.type === 'worker').length) candidates.push({ item: { kind: 'unit', id: 'worker' }, why: 'Your land wants improving: farms, mines, roads' });
+  if (can.has('worker') && wants(ctx).workers > game.units.filter((u) => u.owner === p.index && u.type === 'worker').length) candidates.push({ item: { kind: 'unit', id: 'worker' }, why: 'Improve nearby land and connect your cities' });
   if (soldier) candidates.push({ item: { kind: 'unit', id: soldier }, why: 'A soldier: cheap, and always of use' });
   const fits = candidates.filter((x) => turnsFor(game, c, x.item) <= LONGEST(game));
   const pick = fits[0] ?? candidates.sort((a, b) => turnsFor(game, c, a.item) - turnsFor(game, c, b.item))[0];
@@ -114,9 +114,9 @@ function buildWhy(ctx: Ctx, c: City, kind: string, id: string): string {
     const t = UNITS[id];
     if (!t) return '';
     if (t.abilities?.includes('found_city')) return 'Good land is free for another city';
-    if (t.abilities?.includes('build')) return 'Your land wants improving: farms, mines, roads';
-    if (t.abilities?.includes('trade_route')) return 'A trade route would pay';
-    if (t.class === 'recon') return 'To explore: ruins, neighbours, places for cities';
+    if (t.abilities?.includes('build')) return 'Improve nearby land and connect your cities';
+    if (t.abilities?.includes('trade_route')) return 'Earn gold from a new trade route';
+    if (t.class === 'recon') return 'Find ruins and sites for new cities';
     if (isMilitary(t)) {
       if (threatTo(ctx, c) > 0.5) return 'Enemies are near: it needs defending';
       const role = roleOf(t);
@@ -130,9 +130,9 @@ function buildWhy(ctx: Ctx, c: City, kind: string, id: string): string {
   if (!b) return '';
   if (id === 'apollo_program') return 'The way to the spaceship';
   if (id === 'united_nations') return 'The way to a diplomatic victory';
-  if ((b.effects.happiness ?? 0) > 0 && ctx.mood < 3) return 'Your people are near discontent';
+  if ((b.effects.happiness ?? 0) > 0 && ctx.mood < 3) return 'Your empire needs more happiness';
   if (b.kind === 'world') return 'A wonder within reach, worth its cost here';
-  return 'The most this city gets for its production';
+  return 'A good return for the production cost';
 }
 
 /** The techs worth heading for now (the best goal, and the next best), and why. */
@@ -233,7 +233,7 @@ function techWorth(ctx: Ctx, id: string, resources: Map<string, Set<ImprovementI
   notes.sort((a, b) => b.v - a.v);
   const top = notes[0];
   const building = notes.find((n) => n.ordinary);
-  const why = !top ? '' : !building || building === top ? top.why : building.v >= top.v * 0.4 ? `The ${building.why}; and the ${top.why}` : `${top.why}; and the ${building.why}`;
+  const why = !top ? '' : !building || building === top ? top.why : building.v >= top.v * 0.4 ? `${building.why} · ${top.why}` : `${top.why} · ${building.why}`;
   return { value, why };
 }
 

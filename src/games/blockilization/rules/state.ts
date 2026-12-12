@@ -290,6 +290,8 @@ export interface Note {
   topic?: NoteTopic;
   /** A reminder of a choice still to make (research, a policy, production...), said each turn it waits: the screens pin those choices themselves. */
   remind?: boolean;
+  /** A separate announcement already covers this event. Keep its detail in the log. */
+  announced?: boolean;
   /** A choice to make in the reader's city at `at` (a city taken: annex, puppet or raze): a click on the note opens it. */
   openCity?: boolean;
 }

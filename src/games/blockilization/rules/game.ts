@@ -377,7 +377,7 @@ export function foundCity(game: Game, owner: number, t: number): City {
   // A bot's new city starts on a Warrior; a person's asks what to build (Civ V's way: a Warrior in the Middle Ages is no help).
   c.queue = p.bot ? [{ kind: 'unit', id: unitFor(p.civ, 'warrior', UNITS) }] : [];
   updateVisibility(game, p);
-  note(game, owner, { text: `${name} is founded.`, at: t, kind: 'city' });
+  note(game, owner, { text: `${name} is founded.`, at: t, kind: 'city', announced: !mine.length });
   return c;
 }
 

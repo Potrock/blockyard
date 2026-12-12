@@ -5,8 +5,7 @@ import { NATURAL_WONDERS } from '../rules/nature';
 import { RESOURCES, TERRAINS, type Yields } from '../rules/terrain';
 import { UNITS } from '../rules/units';
 import { centreHere, landY, lookAt, toScreen } from './camera';
-import { icon, resourceGlyph } from './icons';
-import { mapFont } from './pixel';
+import { mapFont, icon, resourceGlyph } from './icons';
 import { myUnit, store } from './store';
 import { h, type El } from './ui';
 
@@ -69,7 +68,7 @@ let sites: { seq: number; at: Map<number, Site | null>; best: number; low: numbe
  * yours already works, sea everywhere, the unexplored (what it holds isn't known), and little food
  * near (a city on bare hills can't grow, however rich they are). Only from what this player knows.
  */
-function siteOf(t: number): Site | null {
+export function siteOf(t: number): Site | null {
   const g = store.grid!;
   const v = store.view!;
   const s = store.terrain[t];
@@ -444,7 +443,7 @@ export function lensBar(): El {
     'div.cv-lenses',
     {},
     ...LENSES.map((l) =>
-      h(`button${on === l.id ? '.on' : ''}`, { onclick: () => setLens(l.id), title: `${l.name} lens${l.id === 'yields' ? ' (Y)' : ''}: ${l.text.toLowerCase()}${l.id === 'settler' ? ' (on by itself with a Settler selected)' : ''}. L goes through them.` }, icon(l.glyph, 13), on === l.id && h('span', {}, l.name)),
+      h(`button${on === l.id ? '.on' : ''}`, { onclick: () => setLens(l.id), 'aria-label': `${l.name} lens`, 'aria-pressed': String(on === l.id), title: `${l.name} lens${l.id === 'yields' ? ' (Y)' : ''}: ${l.text.toLowerCase()}${l.id === 'settler' ? ' (on by itself with a Settler selected)' : ''}. L goes through them.` }, icon(l.glyph, 13), on === l.id && h('span', {}, l.name)),
     ),
   );
 }

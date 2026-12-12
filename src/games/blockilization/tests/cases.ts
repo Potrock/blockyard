@@ -1,3 +1,5 @@
+import { chart, exploredChart, groundOffset } from '../client/mapmath';
+import { completionTurns, researchPlan } from '../client/research';
 import { blockaded, blockaders } from '../rules/economy';
 import { declareEmbargo, embargoTurns, liftEmbargo } from '../rules/diplomacy';
 import { cityHeal } from '../rules/combat';
@@ -1129,7 +1131,7 @@ test('the advisor’s research picks name no wonder someone has built already', 
   city(game, 0, at(4, 4));
   city(game, 1, at(22, 15));
   egypt.bot = false;
-  // (A wonder named in a pick's words: 'Hanging Gardens, a wonder; and the Granary'.)
+  // (A wonder named in a pick's words: 'Granary · Hanging Gardens, a wonder'.)
   const wonder = (why: string) => why.includes(', a wonder');
   ok(adviseResearch(game, egypt).some((a) => wonder(a.why)), 'a wonder among them at first');
   for (const b of Object.values(BUILDINGS)) if (b.kind === 'world') game.wonders[b.id] = 1;
@@ -7394,4 +7396,72 @@ test('a citizen with no tile to work and no specialist’s place makes 1 product
   eq(town.worked.length, 1, 'one tile to work');
   eq(unemployed(town), 2, 'two with nothing to do');
   eq(cityYields(game, town).prod, before + 2, 'a production each');
+});
+
+test('a research estimate counts prerequisites, progress and the overflow from the previous step', () => {
+  const viewer = { science: 4, techCosts: { agriculture: 10, animal_husbandry: 16 }, research: {}, mates: [] };
+  const plan = researchPlan(viewer, new Set(), 'animal_husbandry');
+  eq(plan.path.join(','), 'agriculture,animal_husbandry', 'research order');
+  eq(plan.science, 26, 'science through the prerequisite');
+  eq(plan.turns, 7, 'turns to the goal');
+  const boosted = { ...viewer, research: { animal_husbandry: 6 } };
+  eq(researchPlan(boosted, new Set(), 'animal_husbandry').science, 20, 'science still needed after a boost');
+  eq(researchPlan(boosted, new Set(), 'animal_husbandry').turns, 5, 'overflow and progress');
+  eq(researchPlan(boosted, new Set(['agriculture']), 'animal_husbandry').turns, 3, 'known prerequisite');
+  eq(completionTurns({ ...viewer, science: 0 }, plan.path).size, 0, 'no forecast before earning science');
+  const mates = [{ index: 1, researching: 'agriculture', science: 6 }];
+  eq(completionTurns({ ...viewer, mates }, plan.path).get('animal_husbandry'), 5, 'a teammate helps with the first step only');
+});
+
+test('the minimap round trips every tile, including both halves of the seam', () => {
+  for (const wrap of [true, false]) {
+    const grid = { width: 46, height: 32, wrap };
+    for (const home of [0, 45, 46, 813, 1471]) {
+      const map = chart(grid, home);
+      if (wrap) near(map.project(middleOf(grid, home)).x, .5, 'capital centred');
+      for (let i = 0; i < grid.width * grid.height; i++) {
+        const at = map.project(middleOf(grid, i));
+        ok(at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1, 'inside the map');
+        const point = map.unproject(at.x, at.y);
+        eq(tileUnder(grid, point.x, point.z), i, 'the same tile after a click');
+      }
+    }
+  }
+});
+
+test('the atlas fits explored territory and jumps to the right hex at any zoom', () => {
+  for (const wrap of [false, true]) {
+    const grid = { width: 46, height: 32, wrap };
+    const world = chart(grid, 0);
+    for (const region of [[0], [0, 46, 92, 93], [44, 45, 0, 46, 91], [1425, 1468, 1471], [45, 543, 1282, 1470]]) {
+      const local = exploredChart(grid, world, region);
+      if (region.length === 1) ok(local.w < world.w, 'zoom into a new capital');
+      near(local.w / local.d, world.w / world.d, 'preserves proportions');
+      for (const id of region) {
+        const pt = local.project(middleOf(grid, id));
+        ok(pt.x >= 0 && pt.x <= 1 && pt.y >= 0 && pt.y <= 1, 'all known tiles fit');
+        const worldPt = local.unproject(pt.x, pt.y);
+        eq(tileUnder(grid, worldPt.x, worldPt.z), id, 'click hits the right tile');
+      }
+    }
+    eq(exploredChart(grid, world, []).w, world.w, 'empty map');
+    const portrait = exploredChart(grid, world, [0, 1, 46, 92], .78);
+    near(portrait.w / portrait.d, .78, 'uses the height of a phone');
+    const pt = portrait.project(middleOf(grid, 46));
+    const worldPt = portrait.unproject(pt.x, pt.y);
+    eq(tileUnder(grid, worldPt.x, worldPt.z), 46, 'round trips on a phone');
+  }
+});
+
+test('zooming and panning keep the chosen ground point under the pointer', () => {
+  const offset = (x: number, y: number, d: number) => groundOffset(x, y, 1280, 720, d);
+  const centre = offset(640, 360, 54);
+  near(centre.x, 0, 'screen centre x');
+  near(centre.z, 0, 'screen centre z');
+  const far = offset(1050, 121, 54);
+  const close = offset(1050, 121, 27);
+  near(2 * close.x, far.x, 'zoom ratio x');
+  near(2 * close.z, far.z, 'zoom ratio z');
+  ok(far.x > 0 && far.z < 0, 'top right points north-east');
+  ok(far.x > offset(1050, 599, 54).x, 'the far edge of the trapezoid is wider');
 });

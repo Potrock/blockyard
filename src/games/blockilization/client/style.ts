@@ -5,8 +5,9 @@
  */
 export const CSS = `
 .cv-root {
-  --bg: rgba(13, 19, 27, 0.84); --bg2: rgba(22, 31, 43, 0.92); --line: rgba(255, 255, 255, 0.08); --line2: rgba(255, 255, 255, 0.14);
-  --text: #e9eef3; --muted: #8fa1b3; --dim: #5f7286; --gold: #f2c14e; --gold2: #d39a2a; --good: #6fd27a; --bad: #ff6b5e; --blue: #6ab8ff;
+  --bg: rgba(9, 27, 36, .94); --bg2: rgba(16, 40, 50, .97); --line: rgba(185, 224, 230, .13); --line2: rgba(185, 224, 230, .24);
+  --text: #f2f5f4; --muted: #afc3cc; --dim: #8ca5b1; --gold: #f4ca7a; --gold2: #d5a152; --good: #7bdfae; --bad: #ff9280; --blue: #8eceff;
+  --display: 'Cinzel', Georgia, serif;
   --r: 12px; --r2: 8px; --shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
   position: fixed; inset: 0; pointer-events: none; color: var(--text);
   /* (Its own lengths and size are what its sheets ask about: it's drawn larger or smaller as a whole, ui.ts applyLook.) */
@@ -14,7 +15,7 @@ export const CSS = `
   font: 500 13px/1.4 'Inter', var(--sans, system-ui), sans-serif; letter-spacing: -0.005em; -webkit-font-smoothing: antialiased;
 }
 .cv-root * { box-sizing: border-box; }
-.cv-root button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+:where(.cv-root) button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
 .cv-root img { display: block; }
 .cv-i { display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .cv-i svg, .cv-em svg { display: block; }
@@ -72,6 +73,7 @@ select.cv-input { width: auto; flex: 1; }
 .cv-stat:hover { background: rgba(255,255,255,.06); }
 .cv-stat small { font-weight: 600; font-size: 11.5px; opacity: .72; }
 .cv-top .spacer { flex: 1; }
+.cv-shorttime { display: none; }
 .cv-top .when { display: flex; flex-direction: column; align-items: flex-end; padding: 0 10px; border-right: 1px solid var(--line); margin-right: 4px; line-height: 1.15; }
 .cv-top .when b { font-size: 12.5px; white-space: nowrap; } .cv-top .when small { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .cv-top .menu { display: flex; gap: 2px; }
@@ -195,21 +197,21 @@ select.cv-input { width: auto; flex: 1; }
 /* What each focus would make: a row each (the one in place ringed in gold), the yields some focus changes as columns. */
 .cv-focus { display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
 .cv-focus .hd, .cv-focus .row { display: grid; grid-template-columns: minmax(96px, 1.4fr) repeat(calc(var(--cols) + 1), minmax(30px, .5fr)) minmax(78px, 1fr); align-items: center; gap: 4px; padding: 3px 8px; text-align: left; }
-.cv-focus .hd { color: var(--muted); font: 400 15px/1 'Jersey 10', monospace; letter-spacing: .06em; text-transform: uppercase; }
+.cv-focus .hd { color: var(--muted); font: 650 11px/1.16 Inter, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
 .cv-focus .hd > span:not(:first-child), .cv-focus .row > b { text-align: right; justify-self: end; }
 .cv-focus .hd > span:last-child, .cv-focus .row > small { text-align: right; justify-self: end; }
 .cv-focus .row { background: rgba(255,255,255,.035); box-shadow: inset 0 0 0 2px #11141a; min-height: 30px; }
 .cv-focus .row:hover { background: rgba(255,255,255,.08); }
 .cv-focus .row.on { background: rgba(242,193,78,.14); box-shadow: inset 0 0 0 2px #f2c14e; }
-.cv-focus .nm { display: inline-flex; align-items: center; gap: 5px; font: 400 18px/1 'Jersey 10', monospace; color: #fff; }
-.cv-focus .row b { font: 400 18px/1 'Jersey 10', monospace; color: var(--text); }
+.cv-focus .nm { display: inline-flex; align-items: center; gap: 5px; font: 650 14px/1.16 Inter, system-ui, sans-serif; color: #fff; }
+.cv-focus .row b { font: 650 14px/1.16 Inter, system-ui, sans-serif; color: var(--text); }
 .cv-focus .row b.neg { color: #ff9a8e; }
 .cv-focus .row small { color: var(--muted); font-size: 13px; white-space: nowrap; }
 /* Great people a city brings on, and the empire's progress toward each. */
 .cv-gp { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
 .cv-gp .row { display: flex; align-items: center; gap: 8px; }
 .cv-gp .l { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
-.cv-gp .l b { font: 400 18px/1 'Jersey 10', monospace; } .cv-gp .l small { color: var(--muted); font-size: 13px; }
+.cv-gp .l b { font: 650 14px/1.16 Inter, system-ui, sans-serif; } .cv-gp .l small { color: var(--muted); font-size: 13px; }
 /* A building's great works: each slot a block, filled or waiting. */
 .cv-works { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .cv-works .work { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 2px 4px; background: #3a2c46; box-shadow: inset 0 0 0 2px #07090c; font-size: 13px; color: #f0dcff; }
@@ -217,19 +219,19 @@ select.cv-input { width: auto; flex: 1; }
 /* A city's faith: its people's religions on a bar, the pressure of each. */
 .cv-faith, .cv-croutes { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
 .cv-faith .l { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cv-faith .l b { font: 400 18px/1 'Jersey 10', monospace; }
+.cv-faith .l b { font: 650 14px/1.16 Inter, system-ui, sans-serif; }
 .cv-faith .mix { display: flex; height: 12px; background: #0f1218; box-shadow: inset 0 0 0 2px #07090c; padding: 2px; }
 .cv-faith .mix i { display: block; height: 100%; }
 .cv-faith .press { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
 .cv-faith .press .l { gap: 8px; }
-.cv-faith .press .l b { font: 400 17px/1 'Jersey 10', monospace; color: var(--text); }
+.cv-faith .press .l b { font: 650 13px/1.16 Inter, system-ui, sans-serif; color: var(--text); }
 .cv-faith .press .dot { width: 10px; height: 10px; flex: none; box-shadow: 0 0 0 2px #07090c; }
 .cv-faith .press .bar { height: 8px; background: #0f1218; box-shadow: inset 0 0 0 2px #07090c; padding: 2px; }
 .cv-faith .press .bar i { display: block; height: 100%; }
 .cv-faith .press small { font-size: 13px; }
 /* A city's trade routes. */
 .cv-croutes .row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; background: rgba(255,255,255,.035); font-size: 14px; }
-.cv-croutes .row > span:not(.cv-grow) { display: inline-flex; align-items: center; gap: 3px; font: 400 17px/1 'Jersey 10', monospace; }
+.cv-croutes .row > span:not(.cv-grow) { display: inline-flex; align-items: center; gap: 3px; font: 650 13px/1.16 Inter, system-ui, sans-serif; }
 .cv-root.cb .cv-focus .row b.neg { color: #ffb870; }
 .cv-spec b { display: block; font-size: 12.5px; } .cv-spec small { font-size: 11.5px; }
 .cv-spec .slots { display: flex; gap: 4px; }
@@ -253,9 +255,7 @@ select.cv-input { width: auto; flex: 1; }
 /* Big panels */
 .cv-big { position: absolute; inset: 62px 8px 8px 8px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; animation: cvIn .22s ease-out; }
 .cv-big > .title { display: flex; align-items: center; gap: 12px; padding-right: 40px; }
-.cv-policies { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; align-content: start; }
 .cv-ptree { padding: 12px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
-.cv-ptree.locked { opacity: .5; }
 .cv-ptree .hd { display: flex; align-items: center; gap: 10px; margin-bottom: 2px; }
 .cv-pol { display: block; width: 100%; padding: 7px 9px; border-radius: 9px; background: rgba(255,255,255,.04); border: 1px solid var(--line) !important; text-align: left; transition: background .12s; }
 .cv-pol:hover:not(:disabled) { background: rgba(255,255,255,.09); }
@@ -278,39 +278,6 @@ select.cv-input { width: auto; flex: 1; }
 .cv-btn.off { opacity: .45 !important; cursor: default; }
 .cv-portrait { width: 52px; height: 52px; border-radius: 12px; overflow: hidden; flex: none; background: linear-gradient(160deg, rgba(255,255,255,.16), rgba(255,255,255,.02)); border: 1px solid var(--line2); }
 .cv-portrait img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; transform: scale(1.12); }
-
-/* Lobby */
-.cv-lobby { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(940px, 96vw); max-height: 94vh; overflow-y: auto; padding: 22px 26px; animation: cvPop .25s ease-out; }
-.cv-lobby .brand { text-align: center; margin-bottom: 14px; }
-/* The world being made (ui.ts renderBuilding): the cover, the bar, the kind of world, a tip. */
-.cv-building { width: min(560px, 94vw); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-.cv-building .bd-art { position: relative; height: 210px; overflow: hidden; }
-.cv-building .bd-art img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 40%; }
-.cv-building .bd-art h1 { position: absolute; left: 14px; bottom: 8px; }
-.cv-building .bd-what { display: flex; justify-content: space-between; align-items: baseline; }
-.cv-building .cv-progress { margin-top: 0; }
-.cv-building .bd-world { color: var(--muted); font-size: 12.5px; }
-.cv-building .bd-tip { display: flex; gap: 10px; align-items: center; padding: 8px 10px; background: rgba(255,255,255,.04); }
-.cv-lobby h1 { margin: 0; font-weight: 800; font-size: 34px; letter-spacing: -0.02em; background: linear-gradient(180deg, #ffe7a3, #e2a840); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.cv-lobby .tag { color: var(--muted); margin-top: 2px; }
-.cv-lobby .sect { margin: 16px 0 8px; }
-.cv-lobby .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 7px 0; }
-.cv-lobby .row > label { width: 108px; color: var(--muted); font-weight: 600; font-size: 12.5px; }
-.cv-lobby .chip { padding: 5px 12px; border-radius: 99px; background: rgba(255,255,255,.06); border: 1px solid var(--line) !important; font-weight: 600; font-size: 12.5px; transition: background .12s; }
-.cv-lobby .chip:hover:not(:disabled) { background: rgba(255,255,255,.12); }
-.cv-lobby .chip.on { background: rgba(242,193,78,.16); border-color: rgba(242,193,78,.6) !important; color: #ffe3a1; }
-.cv-lobby .chip:disabled { opacity: .45; cursor: default; }
-.cv-civs { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
-.cv-civ { display: flex; gap: 10px; align-items: center; padding: 8px; text-align: left; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line) !important; transition: transform .12s, background .12s; position: relative; overflow: hidden; }
-.cv-civ:hover { transform: translateY(-2px); background: rgba(255,255,255,.08); }
-.cv-civ.on { border-color: var(--gold) !important; background: rgba(242,193,78,.12); box-shadow: 0 0 0 3px rgba(242,193,78,.14); }
-.cv-civ.taken { opacity: .38; }
-.cv-civ .txt { min-width: 0; } .cv-civ .txt b { display: block; font-size: 13.5px; } .cv-civ .txt small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.3; }
-.cv-civ .em { position: absolute; right: 6px; top: 6px; }
-.cv-seats { display: flex; flex-wrap: wrap; gap: 6px; }
-.cv-seat { display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 4px; border-radius: 99px; background: rgba(255,255,255,.05); border: 1px solid var(--line); font-weight: 600; }
-.cv-progress { height: 8px; border-radius: 6px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 14px; }
-.cv-progress i { display: block; height: 100%; background: linear-gradient(90deg, #d39a2a, #f6cf62); transition: width .3s; }
 
 /* Tooltip, toast, splash, advisor */
 .cv-tip { position: absolute; padding: 8px 10px; background: rgba(10,15,22,.95); border: 1px solid var(--line2); border-radius: 10px; pointer-events: none; font-size: 12px; max-width: 280px; z-index: 5; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 3px; }
@@ -402,7 +369,7 @@ select.cv-input { width: auto; flex: 1; }
 .cv-dests .cv-opt > span { flex: none; }
 .cv-dests .cv-grow .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-cargo { display: flex; gap: 0; flex: none; }
-.cv-cargo button { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; font: 400 17px/1 'Jersey 10', monospace; color: var(--muted); background: #343b4a !important; box-shadow: inset 0 0 0 2px #07090c; }
+.cv-cargo button { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; font: 650 13px/1.16 Inter, system-ui, sans-serif; color: var(--muted); background: #343b4a !important; box-shadow: inset 0 0 0 2px #07090c; }
 .cv-cargo button:hover { color: var(--text); }
 .cv-cargo button.on { background: #4a4430 !important; box-shadow: inset 0 0 0 2px #f2c14e; color: #ffe3a1; }
 .cv-beliefs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
@@ -417,6 +384,8 @@ select.cv-input { width: auto; flex: 1; }
   .cv-x { top: 6px; right: 6px; width: 26px; height: 26px; }
   .cv-top { top: 4px; left: 4px; right: 4px; height: 38px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .cv-top .civ b, .cv-top .when, .cv-stat small { display: none; }
+  .cv-shorttime { display: flex; flex-direction: column; gap: 1px; font-weight: 700; color: var(--gold); font-size: 12px; white-space: nowrap; }
+  .cv-shorttime small { font-weight: 500; color: var(--muted); font-size: 10.5px; }
   .cv-stat { padding: 4px 5px; font-size: 12px; }
   .cv-top .menu button { width: 28px; height: 28px; }
   .cv-top .menu button.fold, .cv-top .menu .sep { display: none; }
@@ -433,11 +402,6 @@ select.cv-input { width: auto; flex: 1; }
   .cv-city { top: 48px; right: 4px; bottom: 4px; width: min(350px, calc(100vw - 8px)); }
   .cv-big { inset: 48px 4px 4px 4px; padding: 10px; gap: 8px; }
   .cv-diplo { width: calc(100vw - 8px); max-height: calc(100vh - 56px); top: calc(50% + 20px); padding: 12px; }
-  .cv-lobby { width: calc(100vw - 8px); max-height: calc(100vh - 8px); padding: 14px; }
-  .cv-lobby h1 { font-size: 24px; }
-  .cv-building .bd-art { height: 120px; } .cv-building { gap: 6px; padding: 10px; }
-  .cv-lobby .row > label { width: 84px; }
-  .cv-civs { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
   /* The advisor: a line under the top bar, between the research and the notes, until it's tapped open. */
   .cv-advisor { top: 48px; bottom: auto; width: min(420px, calc(100vw - 430px)); min-width: 220px; padding: 5px 30px 5px 6px; gap: 8px; align-items: center; cursor: pointer; animation: none; }
   .cv-advisor .face { width: 28px; height: 28px; }
@@ -465,11 +429,6 @@ select.cv-input { width: auto; flex: 1; }
   .cv-over .ov-standings .who { flex-basis: 140px; }
   .cv-graph svg { height: 120px; }
 }
-/* A phone held upright (ui.ts): the prompt to turn it, over everything, until waved off. */
-.cv-rotate { display: none; position: absolute; inset: 0; z-index: 50; pointer-events: auto; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: rgba(10,13,18,.96); }
-.cv-rotate-phone { width: 46px; height: 76px; border: 3px solid var(--text); border-radius: 8px; margin-bottom: 8px; animation: cvRotate 2.4s ease-in-out infinite; }
-@keyframes cvRotate { 0%, 20% { transform: rotate(0deg); } 50%, 80% { transform: rotate(-90deg); } 100% { transform: rotate(0deg); } }
-@media (orientation: portrait) and (max-width: 600px) and (pointer: coarse) { .cv-root:not(.upright-ok) .cv-rotate { display: flex; } }
 /* A bar still too full, or played upright anyway: the menu kept at the bar's right (the numbers scroll under it); upright, the advisor under the research. */
 .cv-root.top-scroll .cv-top { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .cv-root.top-scroll .cv-top .menu { position: sticky; right: 0; z-index: 1; padding-left: 4px; background: var(--bg2); box-shadow: -10px 0 8px -4px var(--bg2); }

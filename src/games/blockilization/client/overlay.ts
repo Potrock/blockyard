@@ -6,11 +6,11 @@ import { neighbour, within } from '../rules/hex';
 import { NATURAL_WONDERS } from '../rules/nature';
 import { RESOURCES, TERRAINS, YIELD_KEYS, type Yields } from '../rules/terrain';
 import { PARADROP_RANGE, UNITS } from '../rules/units';
-import { centreHere, homeShift, landY, projectInto, toScreen } from './camera';
+import { cam, centreHere, homeShift, landY, projectInto, toScreen, viewBasis } from './camera';
 import { bar, drawFigures, figuresShowing } from './combatfx';
 import { CITY_STATE_KINDS } from './concepts';
 import { cut } from './fog';
-import { iconBitmap, resourceGlyph, unitGlyph, YIELD_COLOR } from './icons';
+import { mapFont, iconBitmap, resourceGlyph, unitGlyph, YIELD_COLOR } from './icons';
 import { activeLens, drawLens } from './lenses';
 import { marchingAt } from './models3d';
 import { drawPins } from './pins';
@@ -18,7 +18,6 @@ import { drawPings } from './chat';
 import { drawWorkTips } from './workadvice';
 import { BUILD_GLYPH } from './ui';
 import { previewPath, routeOf, type Route } from './path';
-import { mapFont } from './pixel';
 import { cityAt, enemyAt, me, myUnit, reachOf, attackable, store, TEAM_COLORS, tone } from './store';
 
 /**
@@ -104,36 +103,28 @@ const IMPROVEMENT_GLYPH: Record<string, string> = {
   oil_well: 'oil', offshore_platform: 'oil', fort: 'shield', citadel: 'tower', academy: 'science', customs_house: 'gold', manufactory: 'gear', holy_site: 'faith', landmark: 'frame',
 };
 
-/** A box's path, on whole pixels (the pixel look: square corners). */
 function boxPath(x: number, y: number, w: number, h: number, on: CanvasRenderingContext2D = ctx) {
   on.beginPath();
-  on.rect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  on.roundRect(x, y, w, h, Math.min(8, w / 3, h / 3));
 }
 
-/** A dot's path: a square `r` from its middle (the pixel look's round thing). */
 function dotPath(x: number, y: number, r: number, on: CanvasRenderingContext2D = ctx) {
-  boxPath(x - r, y - r, r * 2, r * 2, on);
+  on.beginPath();
+  on.arc(x, y, r, 0, Math.PI * 2);
 }
 
-/** A block: filled, lit along its top and left, shaded along its bottom and right, edged dark. */
-function block(x: number, y: number, w: number, h: number, fill: string, edge = '#07090c') {
-  [x, y, w, h] = [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
-  ctx.fillStyle = edge;
-  ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
+function badge(x: number, y: number, w: number, h: number, fill: string, edge = '#071822') {
+  boxPath(x, y, w, h);
   ctx.fillStyle = fill;
-  ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = 'rgba(255,255,255,0.28)';
-  ctx.fillRect(x, y, w, 2);
-  ctx.fillRect(x, y, 2, h);
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.fillRect(x, y + h - 2, w, 2);
-  ctx.fillRect(x + w - 2, y, 2, h);
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = edge;
+  ctx.stroke();
 }
 
-/** Text with a hard dark shadow two pixels down and right. */
 function shadowText(text: string, x: number, y: number, color: string) {
-  ctx.fillStyle = '#0b0d12';
-  ctx.fillText(text, Math.round(x) + 2, Math.round(y) + 2);
+  ctx.fillStyle = '#05131c99';
+  ctx.fillText(text, Math.round(x), Math.round(y) + 1);
   ctx.fillStyle = color;
   ctx.fillText(text, Math.round(x), Math.round(y));
 }
@@ -149,7 +140,7 @@ function glyph(name: string, x: number, y: number, size: number, color: string, 
 }
 
 /**
- * A unit's flag (a block in its civ's colour, edged, its kind's glyph on it) as a picture, made once
+ * A unit's flag (its glyph on a round shield in its civilization's colour) as a picture, made once
  * for each look and size: a screen full of units is a picture copied for each, not a path filled
  * and stroked and a glyph drawn. Kept for the flags' size now (zooming makes them again). Null while
  * its glyph's picture is still coming (the flag's drawn as before meanwhile).
@@ -157,7 +148,7 @@ function glyph(name: string, x: number, y: number, size: number, color: string, 
 const flagSprites = new Map<string, HTMLCanvasElement>();
 let flagSpriteSize = 0;
 /** Room round a flag's picture for its edge (pixels). */
-const FLAG_PAD = 2;
+const FLAG_PAD = 5;
 
 function flagSprite(w: number, fill: string, edge: string, lineWidth: number, glyphName: string, glyphColor: string): HTMLCanvasElement | null {
   if (w !== flagSpriteSize) {
@@ -167,7 +158,7 @@ function flagSprite(w: number, fill: string, edge: string, lineWidth: number, gl
   const key = `${fill}|${edge}|${lineWidth}|${glyphName}|${glyphColor}`;
   const had = flagSprites.get(key);
   if (had) return had;
-  const px = Math.max(6, Math.round(w * 0.7));
+  const px = Math.max(8, Math.round(w * 0.64));
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const icon = iconBitmap(glyphName, px, glyphColor, dpr);
   if (!icon) return null;
@@ -175,9 +166,18 @@ function flagSprite(w: number, fill: string, edge: string, lineWidth: number, gl
   sprite.width = sprite.height = Math.ceil((w + FLAG_PAD * 2) * dpr);
   const c = sprite.getContext('2d')!;
   c.scale(dpr, dpr);
-  c.beginPath();
-  c.rect(FLAG_PAD, FLAG_PAD, w, w);
+  const mid = FLAG_PAD + w / 2;
+  dotPath(mid, mid + 1, w / 2 + lineWidth * .5 + 1.3, c);
+  c.fillStyle = '#061924ad';
+  c.fill();
+  dotPath(mid, mid, w / 2, c);
   c.fillStyle = fill;
+  c.fill();
+  const gloss = c.createLinearGradient(0, FLAG_PAD, 0, FLAG_PAD + w);
+  gloss.addColorStop(0, '#ffffff31');
+  gloss.addColorStop(.55, '#ffffff00');
+  gloss.addColorStop(1, '#03182040');
+  c.fillStyle = gloss;
   c.fill();
   c.lineWidth = lineWidth;
   c.strokeStyle = edge;
@@ -349,17 +349,13 @@ export function drawOverlay(now: number) {
     const c = centreHere(g, t);
     if (projectInto(spot, 0, c.x, tileY(t), c.z) && spot[0] > -80 && spot[0] < w + 80 && spot[1] > -80 && spot[1] < h + 120) shown.push(t);
   }
-  const across = (() => {
-    const c = centreHere(g, shown[0] ?? 0);
-    const a = toScreen(c.x, SEA_Y, c.z);
-    const b = toScreen(c.x + 3.5, SEA_Y, c.z);
-    return a && b ? Math.abs(b.x - a.x) : 20;
-  })();
-  // The marks over the tiles (badges, flags, banners, pins) are the interface's, drawn as it is, `ui`
-  // times larger (`store.uiScale`): sized by a tile as the screen's fit has it (`zoomed`: a big
-  // screen's marks are a smaller one's, scaled), times the player's size for them.
+  // Size marks at the camera's focus. Sampling the first visible hex makes the detail level
+  // jump when panning across a row or the seam of a wrapping map.
+  const across = ((viewBasis()?.focal ?? 0) * HEX) / cam.dist;
   ui = store.uiScale;
   const zoomed = across / store.uiFit;
+  const compact = across < 31 * ui;
+  const markers = across < 19 * ui;
   const known = store.known;
 
   // Grid and each civ's tint: each known tile's corners found once, then drawn a few hexes to a path.
@@ -381,7 +377,7 @@ export function drawOverlay(now: number) {
     else owners.set(owner, [i]);
   });
   for (const [owner, list] of owners) {
-    ctx.fillStyle = colorOf(owner) + '22';
+    ctx.fillStyle = colorOf(owner) + '1a';
     batched(list.length, (i) => trace(list[i]), () => ctx.fill());
   }
   if (across > 9) {
@@ -389,40 +385,52 @@ export function drawOverlay(now: number) {
     ctx.strokeStyle = 'rgba(0,0,0,0.16)';
     batched(drawn.length, trace, () => ctx.stroke());
   }
-  // Borders: edges between a civ's tile and someone else's (or no one's), inset a little.
+  // Border endpoints shared by two friendly tiles must also share an elevation. Otherwise
+  // adjacent segments come apart on hills and rivers, especially with a close camera.
   const edges = new Map<number, number[]>();
-  drawn.forEach((t, i) => {
-    const k = known[t]!;
-    if (k.owner < 0) return;
-    const o = i * 12;
-    const cx = (xy[o] + xy[o + 6]) / 2;
-    const cy = (xy[o + 1] + xy[o + 7]) / 2;
+  const sx = hexW(g) / HEX_W;
+  const corner = new Float64Array(2);
+  for (const t of drawn) {
+    const owner = known[t]!.owner;
+    if (owner < 0) continue;
+    const mid = centreHere(g, t);
+    const y = tileY(t);
     for (let d = 0; d < 6; d++) {
-      const nb = neighbour(g, t, d);
-      if (nb >= 0 && known[nb]?.owner === k.owner) continue;
-      // Direction d's edge: between corners (d+1) and (d+2) going clockwise from the top (E is between 1 and 2).
+      const other = known[neighbour(g, t, d)]?.owner ?? -1;
+      if (other === owner) continue;
+      let list = edges.get(owner);
+      if (!list) edges.set(owner, (list = []));
       const [a, b] = edgeCorners(d);
-      let list = edges.get(k.owner);
-      if (!list) edges.set(k.owner, (list = []));
-      list.push(cx + (xy[o + a * 2] - cx) * 0.94, cy + (xy[o + a * 2 + 1] - cy) * 0.94, cx + (xy[o + b * 2] - cx) * 0.94, cy + (xy[o + b * 2 + 1] - cy) * 0.94);
+      // Opposing borders run side by side so both owners' colours are visible.
+      const inset = other < 0 ? 1 : .955;
+      for (const v of [a, b]) {
+        const adjacent = neighbour(g, t, (d + (v === a ? 1 : 5)) % 6);
+        const level = known[adjacent]?.owner === owner ? (y + tileY(adjacent)) / 2 : y;
+        const off = CORNER_OFFSETS[v];
+        projectInto(corner, 0, mid.x + off.x * sx * inset, level, mid.z + off.z * inset);
+        list.push(corner[0], corner[1]);
+      }
     }
-  });
-  ctx.lineWidth = Math.max(2, across * 0.18);
+  }
+  const border = Math.max(1.5, Math.min(4.2 * ui, across * .078));
+  ctx.lineCap = 'round';
   for (const [owner, list] of edges) {
-    ctx.strokeStyle = colorOf(owner);
-    batched(
-      list.length / 4,
-      (i) => {
+    const stroke = (width: number, color: string) => {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      batched(list.length / 4, (i) => {
         ctx.moveTo(list[i * 4], list[i * 4 + 1]);
         ctx.lineTo(list[i * 4 + 2], list[i * 4 + 3]);
-      },
-      () => ctx.stroke(),
-      BATCH * 6,
-    );
+      }, () => ctx.stroke(), BATCH * 6);
+    };
+    stroke(border + 2.6, '#07162081');
+    stroke(border + 1.25, '#ffffe4aa');
+    stroke(border, colorOf(owner));
   }
+  ctx.lineCap = 'butt';
   // Resources (the things themselves stand on their tiles, `resources3d.ts`: a small badge in a corner,
   // growing less as the map's zoomed in; the resources lens draws its own), improvements (the world
-  // shows them in blocks: a badge only far off, or pillaged), ruins. The badges go either side of the
+  // shows them in blocks, with a warning if pillaged), ruins. The badges go either side of the
   // tile's back, where its improvement stands (`improvements.ts`): in its front corners, as the camera
   // sees them, they were nearer the next tile's improvement than their own. Under a unit's flag,
   // which fills a tile's back, they keep to its front corners.
@@ -437,28 +445,28 @@ export function drawOverlay(now: number) {
       if (!k) continue;
       const c = centreHere(g, t);
       const cornerZ = flagged.has(t) ? 1.2 : -1.5;
-      if (k.resource && !cityAt(t) && !resourceLens) {
+      if (!compact && k.resource && !cityAt(t) && !resourceLens) {
         const r = RESOURCES[k.resource];
         const s = toScreen(c.x + 1.6, tileY(t), c.z + cornerZ);
         if (s && r) {
-          const rad = Math.max(7, Math.min(zoomed * 0.36, 7 + zoomed * 0.08)) * ui;
-          ctx.fillStyle = 'rgba(13,19,27,0.86)';
+          const rad = Math.max(8, Math.min(zoomed * .52, 12.5)) * ui;
+          ctx.fillStyle = '#09202bef';
           dotPath(s.x, s.y, rad);
           ctx.fill();
-          ctx.strokeStyle = r.kind === 'luxury' ? '#f2c14e' : r.kind === 'strategic' ? '#ff7a6a' : 'rgba(255,255,255,0.35)';
+          ctx.strokeStyle = r.kind === 'luxury' ? '#f4cc79' : r.kind === 'strategic' ? '#ff9274' : '#cedadcbb';
           ctx.lineWidth = 1.5;
           ctx.stroke();
-          glyph(resourceGlyph(k.resource), s.x, s.y, rad * 1.25, r.color);
+          glyph(resourceGlyph(k.resource), s.x, s.y, rad * 1.43, r.color);
         }
       }
-      if (k.improvement && (zoomed < 12 || k.pillaged)) {
+      if (k.improvement && k.pillaged) {
         const s = toScreen(c.x - 1.6, tileY(t), c.z + cornerZ);
         if (s) {
-          const rad = Math.max(6, zoomed * 0.3) * ui;
-          ctx.fillStyle = k.pillaged ? 'rgba(120,30,20,0.85)' : 'rgba(13,19,27,0.75)';
+          const rad = Math.max(7, Math.min(12, zoomed * 0.3)) * ui;
+          ctx.fillStyle = 'rgba(120,30,20,0.85)';
           dotPath(s.x, s.y, rad);
           ctx.fill();
-          glyph(IMPROVEMENT_GLYPH[k.improvement] ?? 'hammer', s.x, s.y, rad * 1.3, k.pillaged ? '#ff9a8e' : '#f0d8a8');
+          glyph(IMPROVEMENT_GLYPH[k.improvement] ?? 'hammer', s.x, s.y, rad * 1.3, '#ff9a8e');
         }
       }
       if (k.ruin) {
@@ -519,7 +527,7 @@ export function drawOverlay(now: number) {
     ctx.lineWidth = 2;
     ctx.stroke();
     glyph('peak', s.x, s.y, rad * 1.3, '#f6e7b8');
-    if (zoomed < 14) continue;
+    if (compact) continue;
     const fs = Math.round(Math.min(13, Math.max(10, zoomed * 0.38)) * ui);
     ctx.font = mapFont(fs);
     ctx.textAlign = 'left';
@@ -653,9 +661,10 @@ export function drawOverlay(now: number) {
     list.push(u);
     byTile.set(u.tile, list);
   }
-  const size = Math.max(9, Math.min(22, zoomed * 0.75)) * ui;
+  const size = Math.max(11, Math.min(25, zoomed * (compact ? 0.56 : 0.77))) * ui;
+  const bannerFont = (compact ? 11 : Math.min(14, zoomed * .45)) * ui;
   // (A city's banner, drawn over its tile's flags, is this tall: the flags of its garrison hang under it, where they can be clicked.)
-  const bannerH = Math.max(10, Math.min(14, zoomed * 0.52)) * 2 * ui;
+  const bannerH = Math.round(bannerFont * (compact ? 2.05 : 2.26));
   // Where each flag goes, and (not under a city's banner) the line from it down to the ground: the
   // lines all drawn first, one path, then the flags over them.
   const flags: { u: (typeof view.units)[number]; t: number; x: number; y: number }[] = [];
@@ -673,7 +682,7 @@ export function drawOverlay(now: number) {
       const s = walking
         ? toScreen(walking.x, walking.y + 4.4, walking.z)
         : banner
-          ? { x: banner.x + side * (fw + 4), y: banner.y + bannerH / 2 + 9 * ui + fw / 2 }
+          ? { x: banner.x + side * (fw + 4), y: banner.y + bannerH / 2 + (compact ? 4 : 9) * ui + fw / 2 }
           : toScreen(c.x + off, tileY(t) + 4.4, c.z);
       if (!s) return;
       flags.push({ u, t, x: s.x, y: s.y });
@@ -688,16 +697,16 @@ export function drawOverlay(now: number) {
   ctx.stroke();
   for (const { u, t, x, y } of flags) {
     const own = u.owner === me();
-    // Its flag: a block in its civ's colour, its kind's glyph, edged white if it's waiting for orders, gold if it's chosen.
-    const waiting = own && (u.moves ?? 0) > 0 && !u.stance && !u.work && !u.path?.length;
+    // An ivory ring means orders are due. Gold follows the current selection.
+    const waiting = own && (u.moves ?? 0) > 0 && !u.stance && !u.work && !u.path?.length && !u.skip && !u.auto;
     hits.push({ x0: x - fw / 2 - 2, y0: y - fw / 2 - 2, x1: x + fw / 2 + 2, y1: y + fw / 2 + 2, hit: { tile: t, unit: u.id } });
     const chosen = u.id === store.selectedUnit || store.group.includes(u.id);
     const lineWidth = chosen ? 3 : 1.5;
-    const edge = chosen ? '#f2c14e' : waiting ? '#ffffff' : 'rgba(0,0,0,0.55)';
+    const edge = chosen ? '#ffda74' : waiting ? '#fff8e7' : '#98acb8';
     const sprite = flagSprite(fw, colorOf(u.owner), edge, lineWidth, unitGlyph(u.type), accentOf(u.owner));
     if (sprite) ctx.drawImage(sprite, Math.round(x - fw / 2) - FLAG_PAD, Math.round(y - fw / 2) - FLAG_PAD, fw + FLAG_PAD * 2, fw + FLAG_PAD * 2);
     else {
-      boxPath(x - fw / 2, y - fw / 2, fw, fw);
+      dotPath(x, y, fw / 2);
       ctx.fillStyle = colorOf(u.owner);
       ctx.fill();
       ctx.lineWidth = lineWidth;
@@ -734,7 +743,7 @@ export function drawOverlay(now: number) {
     }
     // Fortified, asleep, working (the sign of what it's building): a small sign at its corner.
     const sign = u.stance === 'fortify' ? 'shield' : u.stance === 'sleep' ? 'turn' : u.work ? (BUILD_GLYPH[u.work.what] ?? 'hammer') : '';
-    if (sign && own) {
+    if (sign && own && !compact) {
       ctx.fillStyle = 'rgba(13,19,27,0.9)';
       dotPath(x + fw / 2, y - fw / 2, size * 0.42);
       ctx.fill();
@@ -754,27 +763,47 @@ export function drawOverlay(now: number) {
     // a tab over the banner, a "!" at its end while it asks something of you, and your influence with
     // it on a bar under it, marked where friendship and alliance begin, in your standing's colour.
     const cs = owner?.cityState;
-    const asks = !!cs?.quests.some((q) => !q.done);
-    const fs = Math.max(10, Math.min(14, zoomed * 0.52)) * ui;
+    const asks = !compact && !!cs?.quests.some((q) => !q.done);
+    const fs = bannerFont;
     ctx.font = mapFont(fs);
-    const label = city.name;
-    const tw = ctx.measureText(label).width;
-    const bh = Math.round(fs * 2);
-    const bw = Math.round(bh + tw + fs * 1.4 + (city.capital || cs ? fs * 1.2 : 0) + (own && city.building ? bh : 0) + (asks ? bh - 4 : 0));
-    const x0 = Math.round(s.x - bw / 2);
+    const bh = bannerH;
+    const sideSpace = bh + fs * (compact ? 1 : 1.8) + (city.capital || cs ? fs * 1.2 : 0) + (!compact && own && city.building ? bh : 0) + (asks ? bh - 4 : 0);
+    const labelLimit = compact ? Math.max(36 * ui, 5 * across - sideSpace) : Infinity;
+    let label = markers ? '' : city.name;
+    if (ctx.measureText(label).width > labelLimit) {
+      while (label.length > 1 && ctx.measureText(label + '…').width > labelLimit) label = label.slice(0, -1);
+      label += '…';
+    }
+    const bw = Math.round(sideSpace + ctx.measureText(label).width - (markers ? fs * 0.88 : 0));
+    // A flag next to a town must remain clickable. Allow the banner to slide slightly
+    // within its own hex if there is room on the opposite side.
+    let left = s.x - bw / 2;
+    if (compact && s.y > -bh && s.y < h + bh && left < w && left + bw > 0) {
+      let lower = left - across * .84;
+      let upper = left + across * .84;
+      for (const flag of flags) {
+        if (flag.t === city.tile || Math.abs(flag.y - s.y) > (bh + fw) / 2) continue;
+        if (flag.x < s.x) lower = Math.max(lower, flag.x + fw / 2 + 3);
+        else upper = Math.min(upper, flag.x - fw / 2 - bw - 3);
+      }
+      if (lower <= upper) left = Math.max(lower, Math.min(left, upper));
+    }
+    const x0 = Math.round(left);
     const y0 = Math.round(s.y - bh / 2);
     const mid = y0 + bh / 2;
     hits.push({ x0, y0, x1: x0 + bw, y1: y0 + bh, hit: { tile: city.tile, city: city.id } });
-    // The banner: a name tag (dark, edged in black, or in gold when it's open), its people on a block in the civ's colour.
-    ctx.fillStyle = city.id === store.selectedCity ? '#f2c14e' : '#07090c';
-    ctx.fillRect(x0 - 2, y0 - 2, bw + 4, bh + 4);
-    ctx.fillStyle = 'rgba(16,19,26,0.9)';
-    ctx.fillRect(x0, y0, bw, bh);
-    block(x0, y0, bh, bh, colorOf(city.owner), 'rgba(0,0,0,0)');
+    const selected = city.id === store.selectedCity;
+    badge(x0, y0, bw, bh, '#0b202cf5', selected ? '#ffdb8d' : '#d5e3ddaa');
+    dotPath(x0 + bh / 2, mid, bh / 2 - 3);
+    ctx.fillStyle = colorOf(city.owner);
+    ctx.fill();
+    ctx.strokeStyle = accentOf(city.owner);
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     shadowText(String(city.pop), x0 + bh / 2, mid + 1, accentOf(city.owner));
-    let x = x0 + bh + fs * 0.5;
+    let x = x0 + bh + fs * (markers ? 0.06 : 0.5);
     if (cs) {
       glyph(CITY_STATE_KINDS.find((k) => k.id === cs.kind)?.glyph ?? 'crown', x + fs * 0.5, mid, fs * 1.1, CITY_STATE_TINT[cs.kind] ?? '#ffffff');
       x += fs * 1.2;
@@ -784,7 +813,7 @@ export function drawOverlay(now: number) {
     }
     ctx.textAlign = 'left';
     shadowText(label, x, mid + 1, '#ffffff');
-    if (cs) {
+    if (cs && !compact) {
       // The tab: "City-state", in its kind's shade, on the banner's top edge.
       ctx.font = mapFont(fs * 0.7);
       const word = 'City-state';
@@ -803,7 +832,7 @@ export function drawOverlay(now: number) {
       if (asks) {
         const side = bh - 8;
         const bx = x0 + bw - side - 4;
-        block(bx, y0 + 4, side, side, '#f2c14e', 'rgba(0,0,0,0)');
+        badge(bx, y0 + 4, side, side, '#f2c14e', 'rgba(0,0,0,0)');
         shadowText('!', bx + side / 2, mid + 1, '#1b1407');
       }
       // Your influence: a bar the banner's width, under it.
@@ -832,27 +861,27 @@ export function drawOverlay(now: number) {
       shadowText(String(owner.team + 1), tx + side / 2, ty + side / 2 + 1, '#ffffff');
       ctx.font = mapFont(fs);
     }
-    // Its own: what it's building and how long, at the right (the block fills as it's built).
-    if (own && city.building) {
+    // The ring fills around the turns remaining as production advances.
+    if (!compact && own && city.building) {
       const side = bh - 8;
       const bx = x0 + bw - side - 4;
       const by = y0 + 4;
-      ctx.fillStyle = 'rgba(240,162,74,0.22)';
-      ctx.fillRect(bx, by, side, side);
-      const done = Math.round(side * Math.min(1, city.building.progress));
-      ctx.fillStyle = 'rgba(240,162,74,0.55)';
-      ctx.fillRect(bx, by + side - done, side, done);
-      ctx.strokeStyle = '#f0a24a';
+      dotPath(bx + side / 2, mid, side / 2 - 1);
+      ctx.strokeStyle = '#f3c68145';
       ctx.lineWidth = 2;
-      ctx.strokeRect(bx + 1, by + 1, side - 2, side - 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(bx + side / 2, mid, side / 2 - 1, -Math.PI / 2, Math.PI * (2 * Math.min(1, city.building.progress) - .5));
+      ctx.strokeStyle = '#f4c779';
+      ctx.stroke();
       ctx.textAlign = 'center';
-      ctx.font = mapFont(fs * 0.85);
+      ctx.font = mapFont(fs * (city.building.turns >= 100 ? 0.55 : 0.74));
       shadowText(String(city.building.turns), bx + side / 2, by + side / 2 + 1, '#ffe1b0');
     }
     // Damaged: its health under the banner (a city-state's, under its influence); growing (its own): food over it.
-    const barX = x0 + bh + 2;
-    const barW = bw - bh - 2;
-    const hpY = y0 + bh + 2 + (cs ? Math.max(3, Math.round(3 * ui)) + 2 : 0);
+    const barX = markers ? x0 : x0 + bh + 2;
+    const barW = x0 + bw - barX;
+    const hpY = y0 + bh + 2 + (cs && !compact ? Math.max(3, Math.round(3 * ui)) + 2 : 0);
     const hp = bar(-1 - city.id, city.hp, city.tile, -city.id, now);
     if (hp.ghost < city.maxHp) {
       ctx.fillStyle = '#07090c';
@@ -862,11 +891,13 @@ export function drawOverlay(now: number) {
       ctx.fillStyle = tone('#6fd27a');
       ctx.fillRect(barX, hpY + 2, Math.round((barW - 2) * (hp.hp / city.maxHp)), 2);
     }
-    if (own && city.foodNeed) {
-      ctx.fillStyle = '#07090c';
-      ctx.fillRect(barX - 2, y0 - 8, barW + 2, 6);
-      ctx.fillStyle = '#7bd16a';
-      ctx.fillRect(barX, y0 - 6, Math.round((barW - 2) * Math.min(1, (city.food ?? 0) / city.foodNeed)), 2);
+    if (!compact && own && city.foodNeed) {
+      const width = Math.round((barW - 6) * Math.min(1, (city.food ?? 0) / city.foodNeed));
+      if (width > 0) {
+        badge(barX, y0 - 7, barW - 6, 3, '#0c2331');
+        ctx.fillStyle = tone('#6fd27a');
+        ctx.fillRect(barX, y0 - 7, width, 3);
+      }
     }
   }
 
@@ -945,7 +976,7 @@ function drawPath(from: number, route: Route, kind: 'committed' | 'preview' | 'f
     }
     const r = Math.round((last ? 10 : 9) * ui);
     const y = last && kind !== 'preview' ? s.y + 16 * ui : s.y;
-    block(s.x - r, y - r, r * 2, r * 2, '#0e1a24', last ? '#ffd23a' : 'rgba(255,255,255,0.75)');
+    badge(s.x - r, y - r, r * 2, r * 2, '#0e1a24', last ? '#ffd23a' : 'rgba(255,255,255,0.75)');
     ctx.font = mapFont((last ? 12 : 11) * ui);
     shadowText(String(route.turns[i] + 1), s.x, y + 1, last ? '#ffd23a' : '#ffffff');
   }

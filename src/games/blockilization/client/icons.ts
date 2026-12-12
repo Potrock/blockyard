@@ -20,6 +20,14 @@ const turn = (deg: number, shapes: string) => `<g transform="rotate(${deg} 12 12
 const PIKE = `<path d="M12 25V5"/><path ${F} d="M12-1.5l1.8 4.5L12 6l-1.8-3z"/>`;
 
 const G: Record<string, string> = {
+  back: '<path d="M20 12H4m7-7-7 7 7 7"/>',
+  forward: '<path d="M4 12h16m-7-7 7 7-7 7"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9m-9 4h4"/>',
+  trophy: '<path d="M6 4h12v4c0 5-2.5 8-6 8s-6-3-6-8zM6 6H2c0 4 1 6 5 6m11-6h4c0 4-1 6-5 6m-5 4v4m-4 0h8"/>',
+  dice: '<rect x="3" y="3" width="18" height="18" rx="4"/><path stroke-width="3" d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01"/>',
+  minus: '<path d="M5 12h14"/>',
+  locate: '<path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1"/>',
+  exit: '<path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/>',
   // Yields and the empire.
   food: '<path d="M12 21V8"/><path d="M12 9c-3-1-4-4-4-6 3 0 4 3 4 6zM12 9c3-1 4-4 4-6-3 0-4 3-4 6zM12 14c-3-1-5-3-5-6 3 0 5 3 5 6zM12 14c3-1 5-3 5-6-3 0-5 3-5 6zM12 19c-3-1-5-3-5-6 3 0 5 3 5 6zM12 19c3-1 5-3 5-6-3 0-5 3-5 6z"/>',
   prod: '<path d="M14 4l6 6-3 3-6-6z"/><path d="M11 7l-8 8 3 3 8-8"/><path d="M15 15l5 5"/>',
@@ -305,21 +313,14 @@ const G: Record<string, string> = {
   temple_f: `<path ${F} d="M12 2l10 7H2zM4 10h3v9H4zM10.5 10h3v9h-3zM17 10h3v9h-3zM2 20h20v2H2z"/>`,
 };
 
-/** Another way to draw the glyphs and emblems (the pixel look, `pixel.ts`): its markup, or null to draw one as here. */
-let restyle: ((name: string, size: number, color?: string) => string | null) | null = null;
-let restyleEmblem: ((markup: string, size: number) => string | null) | null = null;
-export function restyleGlyphs(glyphs: typeof restyle, emblems: typeof restyleEmblem) {
-  restyle = glyphs;
-  restyleEmblem = emblems;
-  images.clear();
-}
+/** Map labels stay legible on both the bright terrain and the darker edge of the map. */
+export const mapFont = (px: number) => `700 ${Math.round(px * 1.1)}px Inter, system-ui, sans-serif`;
+
 /** A glyph's shapes (inside a 24 x 24 box). */
 export const glyphPaths = (name: string) => G[name] ?? G.info;
 
 /** A glyph as SVG markup (`size` pixels, in `color` or the text's colour). */
 export function svg(name: string, size = 18, color?: string): string {
-  const alt = restyle?.(name, size, color);
-  if (alt) return alt;
   const g = G[name] ?? G.info;
   return `<svg class="cv-ico" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"${color ? ` style="color:${color}"` : ''} aria-hidden="true">${g}</svg>`;
 }
@@ -332,41 +333,26 @@ export function icon(name: string, size = 18, color?: string): HTMLElement {
   return span;
 }
 
-/**
- * A glyph as a picture for the map's canvas (made once for each glyph, size and colour; one drawn the
- * plain way while its restyled look is still being made is made again, alone, once that's ready).
- */
-const images = new Map<string, { img: HTMLImageElement; standIn: boolean }>();
-export function iconImage(name: string, size: number, color: string): HTMLImageElement {
-  const key = `${name}|${size}|${color}`;
-  let had = images.get(key);
-  if (!had || (had.standIn && restyle?.(name, size, color))) {
-    const markup = svg(name, size, color);
-    const img = new Image(size, size);
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace(/currentColor/g, color))}`;
-    had = { img, standIn: !!restyle && !markup.includes('cv-ico px') };
-    images.set(key, had);
-  }
-  return had.img;
-}
+/** Rasterize each map symbol once at the target resolution. Keep the SVG for DOM buttons. */
+const bitmaps = new Map<string, HTMLCanvasElement | HTMLImageElement>();
 
-/** Icons copied onto canvases (an SVG's picture is drawn afresh each time it's put on a canvas; a canvas is only copied), and whether from the icon's final picture (not a stand-in for one still being made). */
-const bitmaps = new Map<string, { img: HTMLImageElement; canvas: HTMLCanvasElement; final: boolean }>();
-
-/** An icon as a bitmap `scale` times its size, to draw on a canvas often (the overlay's, each frame), or null until its picture's ready. */
 export function iconBitmap(name: string, size: number, color: string, scale = 1): HTMLCanvasElement | null {
-  const key = `${name}|${size}|${color}|${scale}`;
-  const had = bitmaps.get(key);
-  // (Copied from its final picture: nothing more to look at. The overlay asks for one for each flag, each frame.)
-  if (had?.final) return had.canvas;
-  const img = iconImage(name, size, color);
-  if (!img.complete || !img.naturalWidth) return null;
-  // (A picture restyled since: copied again.)
-  if (had?.img === img) return had.canvas;
+  const px = Math.round(size * scale);
+  const key = `${name}|${px}|${color}`;
+  const cached = bitmaps.get(key);
+  if (cached instanceof HTMLCanvasElement) return cached;
+  if (!cached) {
+    const markup = svg(name, px, color).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace(/currentColor/g, color);
+    const img = new Image(px, px);
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+    bitmaps.set(key, img);
+    return null;
+  }
+  if (!cached.complete || !cached.naturalWidth) return null;
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = Math.round(size * scale);
-  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  bitmaps.set(key, { img, canvas, final: !images.get(`${name}|${size}|${color}`)?.standIn });
+  canvas.width = canvas.height = px;
+  canvas.getContext('2d')!.drawImage(cached, 0, 0, px, px);
+  bitmaps.set(key, canvas);
   return canvas;
 }
 
@@ -501,7 +487,7 @@ export function emblem(civ: string, size = 40, kind?: string): string {
     ? `<circle cx="20" cy="20" r="18" fill="${color}" stroke="#0008" stroke-width="2"/><circle cx="20" cy="20" r="15" fill="none" stroke="${accent}" stroke-opacity=".5" stroke-width="1.2"/>`
     : `<path d="M20 2l16 5v12c0 10-7 16-16 19C11 35 4 29 4 19V7z" fill="${color}" stroke="#0008" stroke-width="2"/><path d="M20 5.5l13 4v9.5c0 8-5.5 13-13 15.5-7.5-2.5-13-7.5-13-15.5V9.5z" fill="none" stroke="${accent}" stroke-opacity=".45" stroke-width="1.2"/>`;
   const markup = `<svg class="cv-emblem" viewBox="0 0 40 40" width="${size}" height="${size}" aria-hidden="true">${shape}<g transform="translate(9 ${kind ? 9 : 8}) scale(${22 / 24})" fill="none" stroke="${accent}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:${accent}">${glyph}</g></svg>`;
-  return restyleEmblem?.(markup, size) ?? markup;
+  return markup;
 }
 
 /** An emblem as a DOM element. */

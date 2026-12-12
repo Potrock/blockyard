@@ -30,10 +30,10 @@ const MAP_TYPE_TEXT: Record<MapType, string> = {
 };
 
 const SPEED_TEXT: Record<Speed, string> = {
-  quick: 'Everything takes about two-thirds as long: a game of an evening.',
-  standard: 'Civilization V’s pace: longer to build, research and grow.',
-  epic: 'Half as long again as Standard: more turns in every era, 750 in all.',
-  marathon: 'Three times as long as Standard: wars and wonders that take an age, 1500 turns in all.',
+  quick: 'Grow cities, build and research in two thirds of the standard time.',
+  standard: 'The baseline for growth, production and research.',
+  epic: 'Take 50% longer to build and research, giving units more time to explore.',
+  marathon: 'Growth, construction and research take three times as long as on Standard.',
 };
 
 /**
@@ -53,14 +53,14 @@ export function scenarioCards(L: LobbyView, isHost: boolean, send: (a: LobbyActi
         const lit = now?.id === sc.id;
         return h(
           `button.lb-win${lit ? '.on' : ''}`,
-          { onclick: isHost ? () => send({ a: 'scenario', id: lit ? null : sc.id }) : undefined, disabled: !isHost, title: isHost ? (lit ? 'Back to a game of your own settings' : `Set the game up as ${sc.name}`) : undefined },
+          { onclick: isHost ? () => send({ a: 'scenario', id: lit ? null : sc.id }) : undefined, 'data-focus': `scenario-${sc.id}`, 'aria-pressed': String(lit), disabled: !isHost, title: isHost ? (lit ? 'Back to a game of your own settings' : `Set the game up as ${sc.name}`) : undefined },
           tile(sc.glyph, lit ? sc.color : '#3a4450', 34),
           h('div.cv-grow', {}, h('b', {}, sc.name), h('small', {}, sc.sub)),
           h('span.lb-check', {}, lit ? icon('check', 13) : null),
         );
       }),
     ),
-    h('div.lb-how', {}, now ? `${now.text} ${L.settings.turnLimit} turns.` : 'Or set up a game of your own below. A scenario sets the era, the map and the ways to win at once, with a twist of its own; change anything after.'),
+    h('div.lb-how', {}, now ? `${now.text} ${L.settings.turnLimit} turns.` : 'Pick a scenario to set the world, era and victory conditions together. Select it again to remove its special rules.'),
   );
 }
 
@@ -101,7 +101,7 @@ export function eraRow(L: LobbyView, isHost: boolean, send: (a: LobbyAction) => 
       'div.lb-desc',
       {},
       now === 0
-        ? 'From the dawn of history, as Civilization V begins: a Settler and a Warrior, and everything still to discover.'
+        ? 'Start in 4000 BC with a Settler and a Warrior. Build your first city and explore the surrounding land.'
         : `Begin in ${ERA_NAMES[ERAS[now]].startsWith('Ren') ? 'the Renaissance' : `the ${ERA_NAMES[ERAS[now]]}`}, in ${year(1, start.calendar)}, knowing every tech before it (${techs.length}): ${startUnits(now, techs)}, with ${gold} gold${start.policies ? ` and culture for ${start.policies} ${start.policies === 1 ? 'policy' : 'policies'}` : ''}. Every city is founded with ${start.pop ? `${start.pop + 1} citizens and ` : ''}${list(buildings)} standing, free of upkeep.`,
     ),
   );
@@ -126,7 +126,7 @@ export function victoryCards(L: LobbyView, isHost: boolean, send: (a: LobbyActio
         const lit = on[key];
         return h(
           `button.lb-win${lit ? '.on' : ''}`,
-          { onclick: isHost ? () => send({ a: 'victories', victories: { [key]: !lit } }) : undefined, disabled: !isHost, title: isHost ? (lit ? 'Turn this way to win off' : 'Turn this way to win on') : undefined },
+          { onclick: isHost ? () => send({ a: 'victories', victories: { [key]: !lit } }) : undefined, 'data-focus': `win-${key}`, 'aria-pressed': String(lit), disabled: !isHost, title: isHost ? (lit ? 'Turn this way to win off' : 'Turn this way to win on') : undefined },
           tile(v.glyph, lit ? v.color : '#3a4450', 34),
           h('div.cv-grow', {}, h('b', {}, v.name), h('small', {}, key === 'score' ? `Highest score at turn ${L.settings.turnLimit}` : v.sub)),
           h('span.lb-check', {}, lit ? icon('check', 13) : null),
@@ -136,49 +136,22 @@ export function victoryCards(L: LobbyView, isHost: boolean, send: (a: LobbyActio
     h(
       'div.lb-how',
       {},
-      count ? `${count} way${count === 1 ? '' : 's'} to win.` : 'No way to win is on: the game goes on until you stop.',
+      count ? `${count} way${count === 1 ? '' : 's'} to win.` : 'All victory conditions are off. Play as long as you like.',
       ' ',
-      h('a.pd-inline', { onclick: () => openPedia('concept:basics') }, 'How to play'),
+      h('button.pd-inline', { onclick: () => openPedia('concept:basics') }, 'How to play'),
     ),
-  );
-}
-
-/**
- * The lobby's foot, always in sight however far the setup's scrolled: the civilization you'll play
- * (or that one's to be picked for you), the game in a line, and Begin (or who it's waiting for).
- */
-export function lobbyFoot(L: LobbyView, isHost: boolean, send: (a: LobbyAction) => void): El {
-  const mine = L.seats.find((s) => s.key === L.you);
-  const civ = mine?.civ ? CIVS[mine.civ] : null;
-  const s = L.settings;
-  const bots = L.seats.filter((x) => x.bot).length;
-  const people = L.seats.filter((x) => !x.bot).length;
-  const stuck = L.teams && lobbySides(L.seats) < 2;
-  return h(
-    'div.lb-foot',
-    {},
-    civ ? emblemEl(civ.id, 34) : h('span.lb-nociv', {}, '?'),
-    h(
-      'div.cv-grow',
-      {},
-      h('b', {}, civ ? `${civ.name}, led by ${civ.leader}` : 'A civilization chosen for you'),
-      h('small.cv-muted', {}, `${civ ? '' : 'Or pick one above · '}${startWords(s) ? `${startWords(s)} · ` : ''}${MAP_SIZES[s.size].name} ${mapTypeWord(s.type)} map · ${people > 1 ? `${people} people, ` : ''}${bots} bot${bots === 1 ? '' : 's'}`),
-    ),
-    isHost
-      ? h('button.cv-btn.gold.lb-begin', { onclick: () => send({ a: 'start' }), disabled: stuck, title: stuck ? 'Everyone is on one team' : undefined }, 'Begin')
-      : h('span.cv-muted', {}, 'Waiting for the host to begin…'),
   );
 }
 
 /** The map's seed: the host can set one (blank: a new world each game); everyone sees it. */
 export function seedRow(L: LobbyView, isHost: boolean, send: (a: LobbyAction) => void): El {
   const shown = L.seed === null ? '' : String(L.seed);
-  const field = h('input.cv-input.lb-seed', { value: shown, placeholder: 'A new world', inputmode: 'numeric', maxlength: '9', disabled: !isHost }) as HTMLInputElement;
+  const field = h('input.cv-input.lb-seed', { value: shown, 'aria-label': 'Map seed', placeholder: 'Random', inputmode: 'numeric', maxlength: '10', disabled: !isHost }) as HTMLInputElement;
   // Digits only (or nothing, for a new world each game); anything else puts back what it was.
   const commit = () => {
     const typed = field.value.trim();
     if (!typed) send({ a: 'seed', seed: null });
-    else if (/^\d+$/.test(typed)) {
+    else if (/^\d+$/.test(typed) && Number(typed) < 2 ** 31) {
       field.value = String(Number(typed));
       send({ a: 'seed', seed: Number(typed) });
     } else field.value = shown;
@@ -238,7 +211,8 @@ export function seatTeam(seat: LobbySeat, canPick: boolean, send: (a: LobbyActio
 function playedWhen(at: string): string {
   const mins = (Date.now() - Date.parse(at)) / 60000;
   if (!(mins >= 0)) return '';
-  if (mins < 60) return 'played just now';
+  if (mins < 1) return 'played just now';
+  if (mins < 60) return `played ${Math.floor(mins)} min ago`;
   if (mins < 60 * 24) return `played ${Math.round(mins / 60)} h ago`;
   return `played ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 }
@@ -297,7 +271,6 @@ export function savedGamesBox(L: LobbyView, isHost: boolean, send: (a: LobbyActi
   return h(
     'div.lb-saves',
     {},
-    h('div.cv-label.sect', {}, games.length === 1 ? 'Your game' : 'Your games'),
     ...games.flatMap((g) => {
       const civ = g.civ ? CIVS[g.civ] : null;
       // (Taken back only while nobody's playing it.)
@@ -358,68 +331,3 @@ export function discardedBox(L: LobbyView, send: (a: LobbyAction) => void): El |
     }),
   );
 }
-
-/** The public lobby's top, where a visit begins: a new game, set up in a room of its own (whose link is its address from then on). */
-export function hubTop(start: () => void): El {
-  return h(
-    'div.lb-new',
-    {},
-    tile('city', '#c8963a', 40),
-    h('div.cv-grow', {}, h('b', {}, 'A new game'), h('small.cv-muted', {}, 'Set it up in a room of its own and send friends its link to join you. The game stays at that link, saved every turn, until it’s won.')),
-    h('button.cv-btn.gold.lb-start', { onclick: start }, 'New game'),
-  );
-}
-
-/** In a room of one's own, before its game begins: its link, for friends (the game is played and kept at it), and the way back to one's games. */
-export function inviteRow(copy: () => void, back: () => void): El {
-  return h(
-    'div.lb-invite',
-    {},
-    icon('people', 20, '#6ab8ff'),
-    h('div.cv-grow', {}, h('b', {}, 'This game’s own room'), h('small.cv-muted', {}, 'Friends join with its link, now or later: the game is played and kept here.')),
-    h('button.cv-btn.small', { onclick: copy }, 'Copy invite link'),
-    h('button.cv-btn.small', { onclick: back }, 'Your games'),
-  );
-}
-
-export const LOBBY_CSS = `
-.lb-desc { margin: -2px 0 6px 114px; color: var(--muted); font-size: 12px; }
-.lb-wins { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
-.lb-win { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 8px; text-align: left; border-radius: 12px; background: rgba(255,255,255,.035) !important; border: 1px solid var(--line) !important; transition: background .12s, border-color .12s; }
-.lb-win:hover:not(:disabled) { background: rgba(255,255,255,.08) !important; }
-.lb-win:disabled { cursor: default; }
-.lb-win b { display: block; font-size: 13.5px; } .lb-win small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.3; }
-.lb-win:not(.on) b { color: var(--muted); }
-.lb-win.on { border-color: rgba(242,193,78,.55) !important; background: rgba(242,193,78,.08) !important; }
-.lb-check { width: 20px; height: 20px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line2); }
-.lb-win.on .lb-check { background: var(--gold); border-color: var(--gold); color: #1b1407; }
-.lb-how { margin-top: 8px; color: var(--muted); font-size: 12.5px; }
-.lb-seed { width: 150px; }
-.lb-foot { position: sticky; bottom: -22px; margin: 16px -26px -22px; padding: 10px 26px 12px; display: flex; align-items: center; gap: 12px; background: #252a35; border-top: 2px solid #07090c; box-shadow: 0 -2px 0 #3a4252; z-index: 2; }
-.lb-foot b { display: block; font-size: 18px; }
-.lb-nociv { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; background: #343b4a; color: var(--muted); font-size: 20px; }
-.lb-begin { font-size: 24px !important; padding: 6px 34px 7px !important; }
-.lb-teams { display: inline-flex; gap: 3px; margin-left: 4px; }
-.lb-team { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px; color: #fff; font: 400 16px/1 'Jersey 10', monospace; text-shadow: 1px 1px 0 #07090c; border: 2px solid #07090c; flex: none; }
-.lb-team.none { background: #3a4450; color: var(--muted); }
-button.lb-team { opacity: .45; cursor: pointer; } button.lb-team.on { opacity: 1; outline: 2px solid #f2c14e; } button.lb-team:hover { opacity: .85; }
-.lb-seed:disabled { opacity: .7; }
-.lb-saves { margin-bottom: 4px; }
-.lb-save { display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 6px 10px; border-radius: 10px; background: rgba(106,184,255,.06); border: 1px solid rgba(106,184,255,.25); }
-.lb-save b { display: block; font-size: 14px; }
-.lb-save.live { border-color: rgba(120,220,140,.45); background: rgba(120,220,140,.07); }
-.lb-save.gone { background: rgba(255,255,255,.03); border-color: var(--line); }
-.lb-save.gone b { color: var(--muted); }
-.lb-turns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 5px 0 2px 46px; }
-.lb-new, .lb-invite { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; padding: 10px 12px; background: rgba(242,193,78,.07); border: 1px solid rgba(242,193,78,.35); border-radius: 10px; }
-.lb-invite { background: rgba(106,184,255,.06); border-color: rgba(106,184,255,.3); }
-.lb-new b, .lb-invite b { display: block; font-size: 16px; }
-.lb-start { font-size: 22px !important; padding: 5px 26px 6px !important; }
-.lb-none { margin: 6px 0 10px; font-size: 12.5px; }
-.lb-nociv.small { width: 26px; height: 26px; font-size: 16px; }
-@media (max-width: 760px), (max-height: 520px) {
-  .lb-foot { bottom: -14px; margin: 12px -14px -14px; padding: 8px 14px; }
-  .lb-desc { margin-left: 90px; }
-  .lb-wins { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
-}
-`;

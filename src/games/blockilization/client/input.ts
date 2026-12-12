@@ -1,7 +1,8 @@
 import { unitName } from '../rules/armies';
 import { canFortify, isMilitary, UNITS } from '../rules/units';
 import type { CityWire, PreviewAsk, UnitWire } from '../protocol';
-import { cam, centreHere, pick, zoom } from './camera';
+import { cam, centreEmpire, dragMap, pick, zoom } from './camera';
+import { backInLobby } from './setup';
 import { flagsIn, hitAt, type Hit } from './overlay';
 import { ask, attackable, cityAt, enemyAt, isNuke, me, myCity, myUnit, store, unitsAt } from './store';
 import { closePanels, endTurnAction, explores, front, openCity, platformMenuOpen, selectNextIdle, send, setTipPosition, toast, toggleLens, togglePanel } from './ui';
@@ -48,13 +49,6 @@ const between = () => {
   const [a, b] = [...pointers.values()];
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 };
-/** The view moved by a drag of (dx, dy) screen pixels: the map follows the finger (or the mouse). */
-function drag(dx: number, dy: number) {
-  const k = (cam.dist / Math.max(400, window.innerHeight)) * 1.25;
-  cam.x -= dx * k;
-  cam.z -= dy * k * 1.15;
-  cam.goal = null;
-}
 /** A finger held still on the map: after a moment, what's under it shows (its tooltip), and its lifting does nothing else. */
 let holding = 0;
 let held = false;
@@ -322,9 +316,8 @@ export function bindInput(signal: AbortSignal) {
     const last = pointers.get(e.pointerId);
     if (last) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pinch && pointers.size >= 2) {
-      zoom((pinch.dist * (pinch.apart / apart())) / cam.dist);
       const mid = between();
-      drag(mid.x - pinch.x, mid.y - pinch.y);
+      dragMap(pinch, mid, (pinch.dist * (pinch.apart / apart())) / cam.dist);
       pinch.x = mid.x;
       pinch.y = mid.y;
       return;
@@ -342,7 +335,7 @@ export function bindInput(signal: AbortSignal) {
           return;
         }
         // Drag: the map follows the mouse (or finger: by how far it's moved, as touches have no movementX).
-        drag(e.clientX - last.x, e.clientY - last.y);
+        dragMap(last, { x: e.clientX, y: e.clientY });
       }
     }
     // (A finger shows what's under it only when held: not as it drags past.)
@@ -392,10 +385,14 @@ export function bindInput(signal: AbortSignal) {
   window.addEventListener(
     'wheel',
     (e) => {
-      if (!onMap(e)) return;
-      zoom(e.deltaY > 0 ? 1.12 : 1 / 1.12);
+      if (!onMap(e) || !store.view) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? window.innerHeight : 1;
+      const delta = e.deltaY * unit * (e.ctrlKey ? 0.009 : 0.0014);
+      const point = { x: e.clientX, y: e.clientY };
+      dragMap(point, point, Math.exp(Math.max(-0.36, Math.min(0.36, delta))));
     },
-    { passive: true, signal },
+    { passive: false, signal },
   );
   // Keys. (Escape is ours: it closes a panel, and keeps the board up.)
   window.addEventListener(
@@ -403,7 +400,21 @@ export function bindInput(signal: AbortSignal) {
     (e) => {
       // The platform's pause menu up: its keys (Escape goes back to the game).
       if (platformMenuOpen()) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      // Keep Tab inside a confirmation or offer. A server refresh can replace the focused
+      // button, so the dialog is resolved when the key is pressed.
+      if (e.code === 'Tab') {
+        const dialog = document.querySelector('.cv-root .cv-confirm[aria-modal="true"]');
+        if (dialog) {
+          const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+          const index = buttons.findIndex((b) => b === e.target);
+          const next = index < 0 ? (e.shiftKey ? buttons.length - 1 : 0) : (index + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
+          buttons[next]?.focus();
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
         // Escape leaves the field (and stays the game's: the platform's screens don't hear it); the
         // function keys (F1 closing the Civilopedia...) are still the game's; the rest is typing.
         if (e.code === 'Escape') {
@@ -416,6 +427,15 @@ export function bindInput(signal: AbortSignal) {
         }
         if (!/^F\d+$/.test(e.code)) return;
       }
+      // Space and Enter activate the button reached with Tab, even when they have a map shortcut.
+      if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible') && ['Space', 'Enter', 'NumpadEnter'].includes(e.code)) {
+        const shown = front();
+        const blocked = shown === 'confirm' || shown === 'offer' || (shown === 'splash' && !store.splashes[0]?.light);
+        if (!blocked || e.target.closest('.cv-confirm, .cv-splash')) {
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
       const handled = key(e);
       if (handled) {
         e.preventDefault();
@@ -427,7 +447,7 @@ export function bindInput(signal: AbortSignal) {
   // What's typed in the game's own fields is theirs alone: it goes no further than the page (the
   // platform hears keys on the window, and would take T or / for its command bar).
   document.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) e.stopPropagation();
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) e.stopPropagation();
   }, { signal });
   window.addEventListener('keyup', (e) => cam.keys.delete(e.code), { capture: true, signal });
   window.addEventListener('blur', () => cam.keys.clear(), { signal });
@@ -447,14 +467,14 @@ function key(e: KeyboardEvent): boolean {
     } else if (code === 'Escape') closePanels();
     return true;
   }
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
+  if (store.view && !store.panel && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
     cam.keys.add(code);
     cam.goal = null;
     return true;
   }
   // A big moment in front: Enter or Space goes on past it. A deal in front waits for its answer (Esc: later); nothing happens behind either.
   const shown = front();
-  if (shown === 'splash' || shown === 'offer') {
+  if ((shown === 'splash' && (!store.splashes[0]?.light || code === 'Escape')) || shown === 'offer') {
     if (code === 'Escape' || (shown === 'splash' && (code === 'Enter' || code === 'NumpadEnter' || code === 'Space'))) closePanels();
     return true;
   }
@@ -476,6 +496,7 @@ function key(e: KeyboardEvent): boolean {
       store.panel = code === 'F1' && store.panel !== 'pedia' ? 'pedia' : null;
       store.changed++;
     }
+    else if (!store.view && code === 'Escape') backInLobby();
     return code === 'Escape' || code === 'F1';
   }
   // The shortcuts overlay: ? (wherever the layout puts it; / alone stays the platform's command bar).
@@ -535,9 +556,11 @@ function key(e: KeyboardEvent): boolean {
       if (orders) selectNextIdle(code === 'Comma' ? -1 : 1);
       return true;
     case 'KeyO':
-    case 'F2':
       if (store.panel === 'overview') togglePanel('overview');
-      else openOverview('cities');
+      else openOverview('empire');
+      return true;
+    case 'F2':
+      openOverview('cities');
       return true;
     case 'F3':
       openOverview('units');
@@ -586,6 +609,9 @@ function key(e: KeyboardEvent): boolean {
     case 'NumpadSubtract':
       zoom(1.25);
       return true;
+    case 'KeyG':
+      togglePanel('atlas');
+      return true;
     case 'KeyH':
       store.interfaceHidden = !store.interfaceHidden;
       store.changed++;
@@ -596,16 +622,9 @@ function key(e: KeyboardEvent): boolean {
     case 'KeyL':
       cycleLens();
       return true;
-    case 'KeyC': {
-      // Centre on the selected unit (or the capital).
-      if (!orders) return true;
-      const target = sel?.tile ?? store.view.cities.find((c) => c.owner === me() && c.capital)?.tile;
-      if (target !== undefined && store.grid) {
-        const c = centreHere(store.grid, target);
-        cam.goal = { x: c.x, z: c.z };
-      }
+    case 'KeyC':
+      centreEmpire();
       return true;
-    }
   }
   return false;
 }

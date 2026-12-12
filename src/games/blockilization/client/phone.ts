@@ -1,7 +1,5 @@
 /**
- * The interface on phones and touch screens, laid over the pixel look (`pixel.ts`; it comes after it,
- * so its rules win): on a touch screen, everything a finger presses at least 44 pixels across (the
- * look the same, only bigger); on a small screen (a phone), the map given the room. The research a
+ * Give controls larger targets on touch screens and leave room for the map on smaller screens. The research a
  * tile with its turns and a bar, the advisor a chip, the notes and the decisions a column of their
  * icons, the end-turn button its words alone, and what hangs under the top bar starting where the bar
  * ends (`--bar-bottom`, which `fitTop` in ui.ts keeps: held upright, the bar takes two rows).
@@ -28,11 +26,11 @@ export const PHONE_CSS = `
 /* ---- Fingers: everything pressed at least 44 pixels across. */
 @media ${TOUCH} {
   .cv-btn { min-height: 44px !important; padding-top: 0 !important; padding-bottom: 0 !important; }
-  .cv-btn.small { min-height: 44px !important; padding-left: 11px !important; padding-right: 11px !important; font-size: 19px !important; }
+  .cv-btn.small { min-height: 44px !important; padding-left: 11px !important; padding-right: 11px !important; font-size: 14px !important; }
   .cv-btn.icon { min-width: 44px !important; }
   .cv-x { width: 40px !important; height: 40px !important; }
   .cv-x::before, .cv-top .menu button::before, .nt-x::before { content: ''; position: absolute; inset: -4px; }
-  .cv-chip, .cv-lobby .chip, .cv-repeat { min-height: 40px !important; padding-left: 10px !important; padding-right: 10px !important; }
+  .cv-chip, .cv-repeat { min-height: 40px !important; padding-left: 10px !important; padding-right: 10px !important; }
   .cv-tabs button, .ov-tabs button { min-height: 44px !important; }
   .mn-item { min-height: 50px !important; }
   .cv-opt { min-height: 52px !important; }
@@ -75,26 +73,6 @@ export const PHONE_CSS = `
 /* ---- Fingers, where the Civilopedia's categories are a column of icons: the column wide enough for them. */
 @media ${TOUCH} and (max-width: 900px) { .pd-body { grid-template-columns: 64px 200px 1fr !important; } }
 @media ${TOUCH} and (max-width: 620px) { .pd-body { grid-template-columns: 64px 1fr !important; } }
-/* ---- Fingers on a phone: the leaders' ribbon wide enough for the city-states' chip. */
-@media ${TOUCH} and (max-width: 760px), ${TOUCH} and (max-height: 520px) {
-  .lr { width: 48px !important; }
-}
-/* ---- Fingers on a phone that shows the minimap (one shorter hides it): its lens buttons and the pins'
-   toggle in a row under it, not over it (a finger's buttons would cover nearly all of a map that small),
-   the map and the row a little shorter so the corner stands no taller than it did. */
-@media ${TOUCH} and (max-width: 760px) and (min-height: 421px), ${TOUCH} and (min-height: 421px) and (max-height: 520px) {
-  .cv-minimap { height: auto !important; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; }
-  .cv-minimap canvas { grid-column: 1 / -1; width: 100% !important; height: 50px !important; }
-  .cv-lenses, .pn-toggle { position: static !important; }
-  .cv-lenses button, .pn-toggle { height: 34px !important; }
-}
-
-/* ---- Fingers on a bigger screen: the top bar's icons a finger's size too. */
-@media ${TOUCH} {
-  .cv-top .menu button { width: 42px !important; height: 42px !important; }
-  .cv-advisor .acts { flex-wrap: wrap; }
-}
-
 /* ---- A phone: the map given the room. */
 @media ${SMALL} {
   /* The Hall of Fame's games in the lobby's own scroll (one thing to scroll with a thumb, not a box in a box). */
@@ -117,7 +95,7 @@ export const PHONE_CSS = `
 
   /* The advisor: a chip beside the research (a tap opens the tip). */
   .cv-advisor:not(.open) { left: 72px !important; right: auto !important; width: auto !important; min-width: 0 !important; max-width: min(300px, calc(100vw - 72px - 112px)) !important; min-height: 44px; padding: 4px 26px 4px 4px !important; transform: none !important; }
-  .cv-advisor:not(.open) .cv-grow > b { font-size: 18px !important; }
+  .cv-advisor:not(.open) .cv-grow > b { font-size: 14px !important; }
   .cv-advisor.open { left: 72px !important; right: 112px !important; width: auto !important; transform: none !important; }
 
   /* The notes and the decisions: a column of their icons at the right (a tap does what the note says). */
@@ -129,7 +107,7 @@ export const PHONE_CSS = `
   .cv-notes :is(.cv-note, .nt-decide) > :not(.ico) { display: none !important; }
   .cv-notes :is(.cv-note, .nt-decide) .ico { width: 32px !important; height: 32px !important; }
   .cv-notes .nt-decide { overflow: visible !important; }
-  .cv-notes .nt-decide.needed::after { content: '!'; position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; background: #f2c14e; color: #1b1407; font: 400 16px/16px 'Jersey 10', monospace; text-align: center; box-shadow: 0 0 0 2px #07090c; }
+  .cv-notes .nt-decide.needed::after { content: '!'; position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; background: #f2c14e; color: #1b1407; font: 650 12px/16px Inter, system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px #07090c; }
   .cv-notes .nt-more { display: none !important; }
   /* The turn's summary: between the research and the icons. */
   .nt-digest { left: 72px !important; right: 104px !important; width: auto !important; transform: none !important; max-height: calc(100vh - var(--bar-bottom, 48px) - 80px); overflow-y: auto; }
@@ -138,7 +116,7 @@ export const PHONE_CSS = `
   .cv-corner { width: 176px !important; }
   .cv-endturn { min-height: 52px; padding: 4px 10px !important; }
   .cv-endturn small { display: none !important; }
-  .cv-endturn .t, .cv-endturn.need .t { font-size: 20px !important; line-height: .95 !important; white-space: normal !important; overflow: hidden; display: -webkit-box !important; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-overflow: clip !important; }
+  .cv-endturn .t, .cv-endturn.need .t { font-size: 14px !important; line-height: 1.16 !important; white-space: normal !important; overflow: hidden; display: -webkit-box !important; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-overflow: clip !important; }
 
   /* A fight being weighed (a finger's first tap on an enemy): the preview alone at the top, the unit's card and the tile's tooltip out of its way. */
   .cv-root:has(.cv-preview) .cv-unit, .cv-root:has(.cv-preview) .cv-tip { display: none !important; }
@@ -165,33 +143,39 @@ export const PHONE_CSS = `
   @media ${TOUCH} {
     .cv-top { height: 46px !important; }
     .cv-top .menu button { width: 40px !important; height: 40px !important; }
-    .cv-top .menu button .cv-ico { width: 22px !important; height: 22px !important; }
+    .cv-top .menu button .cv-i { width: 22px !important; height: 22px !important; }
   }
 }
 
-/* ---- Narrow (a phone held upright): the Hall of Fame's games in two lines (the score beside the name, how
-   it ended under it), and the civilizations' cards a little smaller inside (the portrait and the leader's
-   name), so a long name fits, or breaks where its soft hyphen is (Nebuchad-nezzar, ui.ts breakable). */
+/* The Hall of Fame wraps long results below the names on narrow screens. */
 @media (max-width: 600px) {
   .hf-row { grid-template-columns: auto auto minmax(0, 1fr) auto !important; row-gap: 2px; }
   .hf-row:not(:has(.hf-rank)) { grid-template-columns: auto minmax(0, 1fr) auto !important; }
   .hf-score { grid-row: 1; grid-column: -2 / -1; }
   .hf-res { grid-row: 2; grid-column: -3 / -1; white-space: normal !important; }
-  .cv-civ { gap: 8px !important; padding: 6px !important; }
-  .cv-civ .cv-portrait { width: 44px !important; height: 44px !important; }
-  .cv-civ .txt { min-width: 0; overflow-wrap: break-word; }
-  .cv-civ .txt small:first-of-type { font-size: 12.5px !important; }
+
 }
 
 /* ---- Held upright: the top bar in two rows (the civ and the menu, then the numbers), nothing scrolling under anything. */
 @media (orientation: portrait) and (max-width: 600px) {
   ${twoRows('')}
-  /* The advisor: under the research, the width of the screen but for the icons at the right. */
-  .cv-advisor:not(.open), .cv-advisor.open { left: 4px !important; right: 54px !important; top: calc(var(--bar-bottom, 48px) + 84px) !important; max-width: none !important; width: auto !important; }
-  .cv-root.ribbon-on .cv-advisor:not(.open), .cv-root.ribbon-on .cv-advisor.open { right: 100px !important; }
-  .nt-digest { left: 4px !important; top: calc(var(--bar-bottom, 48px) + 84px) !important; }
+  .cv-root .cv-toast { top: calc(var(--bar-bottom, 48px) + 12px); width: max-content; max-width: calc(100vw - 36px); }
+  /* The advisor leaves a spot for chat just under the research badge. */
+
+  .cv-advisor:not(.open), .cv-advisor.open { left: 58px !important; right: 54px !important; top: calc(var(--bar-bottom, 48px) + 84px) !important; max-width: none !important; width: auto !important; }
+  .cv-root.ribbon-on .cv-advisor:not(.open), .cv-root.ribbon-on .cv-advisor.open { right: 58px !important; }
+  .cv-advisor.open { z-index: 5; }
+  .cv-root:has(.ch-dock.open) :is(.cv-advisor, .nt-digest), .cv-root:has(.nt-digest) .cv-advisor { visibility: hidden; }
+  .nt-digest { left: 54px !important; right: 54px !important; top: calc(var(--bar-bottom, 48px) + 84px) !important; max-height: min(44vh, calc(100vh - var(--bar-bottom, 48px) - 170px)) !important; }
+  .nt-digest > * { flex: none; }
+  .nt-digest .nt-dhead { position: sticky; top: -8px; padding: 4px 0; background: #102530; z-index: 1; }
   /* A city's screen the width of the screen (a strip of map beside it would be no use). */
   .cv-city { left: 4px !important; width: auto !important; }
+}
+
+@media (max-width: 355px) {
+  .cv-top .civ { padding-right: 1px; margin: 0; border: 0; gap: 4px; }
+  .cv-root .cv-top .menu button { width: 37px !important; }
 }
 
 /* ---- Upright on a bigger screen (a tablet held upright): a bar too full for one row takes two, and what hangs under it starts where it ends. */

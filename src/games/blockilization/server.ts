@@ -411,17 +411,21 @@ function setBots(count: number) {
   const people = seats.filter((s) => !s.bot);
   if (autoBots) count = max;
   const want = Math.max(0, Math.min(count, max - people.length));
-  // Bots keep their civs while no person takes them (the lobby doesn't reshuffle at every change);
-  // a new bot gets a civ nobody has, at random, so it isn't the same rivals every game.
-  const bots = seats.filter((s) => s.bot && !people.some((p) => p.civ === s.civ)).slice(0, want);
+  // A seat keeps its identity and team even if a person takes its civilization.
+  const bots = seats.filter((s) => s.bot).slice(0, want);
   seats = [...people, ...bots];
-  while (bots.length < want) {
+  for (let i = 0; i < want; i++) {
+    const bot = bots[i];
+    if (bot && !people.some((s) => s.civ === bot.civ)) continue;
     const free = CIV_LIST.filter((c) => !seats.some((s) => s.civ === c.id));
     if (!free.length) break;
     const civ = free[Math.floor(Math.random() * free.length)];
-    const seat: LobbySeat = { key: `bot:${civ.id}`, name: civ.leader, civ: civ.id, bot: true, here: true };
-    bots.push(seat);
-    seats.push(seat);
+    if (bot) {
+      bot.civ = civ.id;
+      bot.name = civ.leader;
+    } else {
+      seats.push({ key: `bot:${i}`, name: civ.leader, civ: civ.id, bot: true, here: true });
+    }
   }
 }
 
@@ -728,12 +732,21 @@ function lobbyAction(game: GameContext, p: Player, a: LobbyAction) {
     case 'civ':
       // (Only the playable civs: not the barbarians, not a city-state's.)
       // A person may take a bot's civ (the bot picks another), not another person's.
-      if (seat && CIV_LIST.some((c) => c.id === a.civ) && !seats.some((s) => s !== seat && !s.bot && s.civ === a.civ)) {
+      if (seat && (a.civ === null || (CIV_LIST.some((c) => c.id === a.civ) && !seats.some((s) => s !== seat && !s.bot && s.civ === a.civ)))) {
         seat.civ = a.civ;
         // A bot that had it picks another.
         setBots(seats.filter((s) => s.bot).length);
       }
       break;
+    case 'botCiv': {
+      if (!isHost) return;
+      const bot = seats.find((s) => s.bot && s.key === a.seat);
+      const civ = CIV_LIST.find((c) => c.id === a.civ);
+      if (!bot || !civ || seats.some((s) => s.civ === civ.id)) return;
+      bot.civ = civ.id;
+      bot.name = civ.leader;
+      break;
+    }
     case 'settings':
       if (!isHost) return;
       // (Not a map too small for the people seated.)
@@ -758,7 +771,7 @@ function lobbyAction(game: GameContext, p: Player, a: LobbyAction) {
       if (typeof a.barbarians === 'boolean') settings.barbarians = a.barbarians;
       if (typeof a.wrap === 'boolean') settings.wrap = a.wrap;
       if (typeof a.disasters === 'boolean') settings.disasters = a.disasters;
-      if (a.cityStates !== undefined && [0, 2, 4, 6, 8, 12].includes(a.cityStates)) settings.cityStates = a.cityStates;
+      if (a.cityStates !== undefined && [0, 2, 4, 6, 8, 10, 12].includes(a.cityStates)) settings.cityStates = a.cityStates;
       if (typeof a.difficulty === 'string' && Object.hasOwn(DIFFICULTIES, a.difficulty)) settings.difficulty = a.difficulty;
       seatPeople(game);
       setBots(seats.filter((s) => s.bot).length);
@@ -790,7 +803,7 @@ function lobbyAction(game: GameContext, p: Player, a: LobbyAction) {
     case 'bots':
       if (!isHost || !Number.isFinite(a.count)) return;
       autoBots = false;
-      setBots(Math.max(0, Math.min(7, Math.floor(a.count))));
+      setBots(Math.floor(a.count));
       break;
     case 'teams':
       if (!isHost || typeof a.on !== 'boolean') return;

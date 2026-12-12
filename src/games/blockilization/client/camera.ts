@@ -2,6 +2,7 @@ import type { Client } from '@platform/client';
 import { baseX, centre, centreNear, extent, period, SEA_Y, tileAt } from '../geometry';
 import type { Grid } from '../rules/hex';
 import { EVERGREEN } from '../terrain';
+import { FOV, groundOffset, PITCH } from './mapmath';
 import { jolt } from './combatfx';
 import { store } from './store';
 
@@ -18,8 +19,6 @@ import { store } from './store';
  * is wider than the world (a copy would show twice).
  */
 
-const PITCH = (58 * Math.PI) / 180;
-const FOV = 45;
 const MIN = 18;
 const MAX = 150;
 /** How far off the camera looks while the world's being built (blocks). */
@@ -28,8 +27,7 @@ const AWAY = 4000;
 export const cam = {
   x: 100,
   z: 80,
-  // (Closer on a phone: its screen is small, and the world far off would be tiny on it.)
-  dist: typeof window !== 'undefined' && Math.min(window.innerWidth, window.innerHeight) < 520 ? 44 : 70,
+  dist: 46,
   /** Easing toward a spot (a unit, a notification's tile). */
   goal: null as null | { x: number; z: number },
   keys: new Set<string>(),
@@ -77,7 +75,11 @@ export function frameCamera(client: Client, dt: number) {
     const k = 1 - Math.exp(-dt * 6);
     cam.x += (cam.goal.x - cam.x) * k;
     cam.z += (cam.goal.z - cam.z) * k;
-    if (Math.hypot(cam.goal.x - cam.x, cam.goal.z - cam.z) < 0.3) cam.goal = null;
+    if (Math.hypot(cam.goal.x - cam.x, cam.goal.z - cam.z) < 0.15) {
+      cam.x = cam.goal.x;
+      cam.z = cam.goal.z;
+      cam.goal = null;
+    }
   }
   if (store.grid) {
     const size = extent(store.grid);
@@ -215,8 +217,51 @@ function farthest(g: Grid | null): number {
   return Math.max(MIN, Math.min(MAX, d / Math.sin(PITCH)));
 }
 
+export function dragMap(from: { x: number; y: number }, to: { x: number; y: number }, by = 1) {
+  const { innerWidth: w, innerHeight: h } = window;
+  const anchor = groundOffset(from.x, from.y, w, h, cam.dist);
+  zoom(by);
+  const next = groundOffset(to.x, to.y, w, h, cam.dist);
+  cam.x += anchor.x - next.x;
+  cam.z += anchor.z - next.z;
+  cam.goal = null;
+}
+
 export function zoom(by: number) {
   cam.dist = Math.max(MIN, Math.min(farthest(store.grid), cam.dist * by));
+}
+
+export function homeTile() {
+  const v = store.view;
+  if (!v) return;
+  return v.cities.find((c) => c.owner === v.you && c.capital)?.tile
+    ?? v.cities.find((c) => c.owner === v.you)?.tile
+    ?? v.units.find((u) => u.owner === v.you && u.type === 'settler')?.tile
+    ?? v.units.find((u) => u.owner === v.you)?.tile
+    ?? (v.spectator ? v.cities[0]?.tile ?? v.units[0]?.tile : undefined);
+}
+
+/** Start a fresh camera for each world. On a return visit, give the capital and its borders room. */
+export function centreEmpire(first = false) {
+  const g = store.grid;
+  const v = store.view;
+  if (!g || !v) return false;
+  const tile = v.units.find((u) => u.id === store.selectedUnit)?.tile
+    ?? v.cities.find((c) => c.id === store.selectedCity)?.tile
+    ?? homeTile();
+  if (tile === undefined) return false;
+  const c = centre(g, tile);
+  if (first) {
+    const early = !v.spectator && v.turn <= 8;
+    const portrait = window.innerWidth < window.innerHeight;
+    const short = window.innerHeight < 520;
+    cam.dist = Math.min(farthest(g), (early ? 47 : 64) * (portrait ? 1.26 : short ? .79 : 1));
+    cam.x = c.x;
+    cam.z = c.z;
+    cam.goal = null;
+    cam.keys.clear();
+  } else lookAt(c.x, c.z);
+  return true;
 }
 
 /** The camera eased to a point (on a world that wraps, the copy of it nearest the camera). */

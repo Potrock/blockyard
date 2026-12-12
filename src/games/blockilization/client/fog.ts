@@ -148,11 +148,19 @@ void main() {
   float cover = (1.0 - known(at)) * (0.62 + 0.55 * n + 0.3 * fine);
   float alpha = smoothstep(0.22, 0.72, cover);
 
-  // White on top, blue-grey in its folds, a little brighter at its frayed edges; paler far off.
-  float lit = smoothstep(0.32, 0.78, n * 0.8 + fine * 0.35);
-  vec3 cloud = mix(vec3(0.70, 0.75, 0.84), vec3(0.97, 0.98, 1.0), lit);
-  cloud = mix(cloud, vec3(1.0), (1.0 - smoothstep(0.55, 0.95, alpha)) * 0.25);
-  cloud = mix(cloud, vec3(0.86, 0.87, 0.88), smoothstep(110.0, 260.0, far) * 0.6);
+  // Uncharted sea ink. The fine contour lines move with the cloud, never with the hidden
+  // terrain. A lighter band at the frontier gives the last explored tiles a distinct edge.
+  float relief = n * 0.78 + fine * 0.32;
+  float lit = smoothstep(0.23, 0.87, relief);
+  vec3 cloud = mix(vec3(0.025, 0.089, 0.143), vec3(0.135, 0.325, 0.395), lit);
+  float level = relief * 10.0;
+  float width = max(0.012, fwidth(level));
+  float line = 1.0 - smoothstep(0.0, width, abs(fract(level + 0.5) - 0.5));
+  cloud += vec3(0.045, 0.068, 0.07) * line * (1.0 - smoothstep(0.09, 0.33, width));
+  float nearby = textureLod(uMask, (at - uMaskRect.xy) * uMaskRect.zw, 4.1).r;
+  cloud = mix(cloud, vec3(0.44, 0.66, 0.70), nearby * (0.32 + lit * 0.66));
+  cloud += vec3(0.12, 0.15, 0.16) * (1.0 - alpha);
+  cloud = mix(cloud, vec3(0.15, 0.27, 0.34), smoothstep(120.0, 260.0, far) * 0.52);
 
   // The ground in its shadow: under it (seen under its far edges), and spilling softly a block or
   // two onto known land toward the camera, where the light falls past its edge.
@@ -248,7 +256,7 @@ function drawMask(): HTMLCanvasElement {
   sharp.fill(path);
   sharp.setTransform(1, 0, 0, 1, 0, 0);
   const soft = maskSoft.getContext('2d')!;
-  soft.filter = `blur(${MASK_RES * 1.2}px)`;
+  soft.filter = `blur(${MASK_RES * 0.94}px)`;
   soft.drawImage(maskSharp, 0, 0);
   soft.filter = 'none';
   if (!round) return maskSoft;

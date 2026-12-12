@@ -353,13 +353,13 @@ export function renderCongress(): El[] {
 
 export const CONGRESS_CSS = `
 .cg-head { display: flex; align-items: center; gap: 10px; }
-.cg-title { display: block; font: 400 24px/1 'Jersey 10', monospace; color: #fff; text-shadow: 2px 2px 0 #0b0d12; }
+.cg-title { display: block; font: 650 18px/1.16 Inter, system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #05151c80; }
 .cg-block { display: flex; flex-direction: column; gap: 6px; }
-.cg-block > small, .cg-text small, .cg-law small { font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 13.5px; }
+.cg-block > small, .cg-text small, .cg-law small { font-family: Inter, system-ui, sans-serif; font-size: 13.5px; }
 .cg-prop { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: rgba(255,255,255,.035); box-shadow: inset 0 0 0 2px #11141a, inset 4px 0 0 #5d6884; }
 .cg-prop.open { box-shadow: inset 0 0 0 2px #11141a, inset 4px 0 0 #f2c14e; }
 .cg-text { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.cg-text b, .cg-law b { display: block; font: 400 20px/1.1 'Jersey 10', monospace; color: #fff; }
+.cg-text b, .cg-law b { display: block; font: 650 15px/1.16 Inter, system-ui, sans-serif; color: #fff; }
 .cg-text small { display: block; margin-top: 2px; }
 .cg-forecast { display: flex; flex-direction: column; gap: 4px; }
 .cg-tally { display: flex; height: 12px; background: #0f1218; box-shadow: inset 0 0 0 2px #07090c; }
@@ -367,7 +367,7 @@ export const CONGRESS_CSS = `
 .cg-tally .yes { background: repeating-linear-gradient(90deg, transparent 0 8px, #0f1218 8px 10px), linear-gradient(180deg, #b4f08c 0 2px, #5cc040 2px calc(100% - 2px), #2e7a20 calc(100% - 2px)); }
 .cg-tally .no { margin-left: auto; background: repeating-linear-gradient(90deg, transparent 0 8px, #0f1218 8px 10px), linear-gradient(180deg, #ff9a8a 0 2px, #e04a34 2px calc(100% - 2px), #8a2014 calc(100% - 2px)); }
 .cg-ways { display: flex; flex-wrap: wrap; gap: 4px; }
-.cg-way { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px 1px 3px; background: #343b4a; box-shadow: inset 0 0 0 2px #07090c; font: 400 16px/1 'Jersey 10', monospace; color: var(--muted); }
+.cg-way { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px 1px 3px; background: #343b4a; box-shadow: inset 0 0 0 2px #07090c; font: 650 12px/1.16 Inter, system-ui, sans-serif; color: var(--muted); }
 .cg-way.yes { background: #24402a; color: #b8f09c; } .cg-way.no { background: #4a2420; color: #ffb4a6; }
 .cg-way.unmet { padding-left: 6px; font: 400 14px/1.1 'Tiny5', monospace; }
 .cg-vote { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
@@ -377,8 +377,8 @@ export const CONGRESS_CSS = `
 .cg-kind { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; text-align: left; background: rgba(255,255,255,.04); box-shadow: inset 0 0 0 2px #11141a; }
 .cg-kind:hover { background: rgba(255,255,255,.08); }
 .cg-kind.on { background: rgba(242,193,78,.14); box-shadow: inset 0 0 0 2px #f2c14e; }
-.cg-kind b { display: block; font: 400 19px/1 'Jersey 10', monospace; color: #fff; }
-.cg-kind small { display: block; font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 12.5px; line-height: 1.3; color: var(--muted); margin-top: 2px; }
+.cg-kind b { display: block; font: 650 14px/1.16 Inter, system-ui, sans-serif; color: #fff; }
+.cg-kind small { display: block; font-family: Inter, system-ui, sans-serif; font-size: 12.5px; line-height: 1.3; color: var(--muted); margin-top: 2px; }
 .cg-chosen { display: none; }
 .cg-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cg-propose > .cv-btn { align-self: flex-start; }
@@ -386,17 +386,17 @@ export const CONGRESS_CSS = `
 .cg-law b { font-size: 18px; }
 .cg-law.failed b { color: var(--muted); }
 .cg-tiers { display: flex; flex-direction: column; gap: 1px; }
-.cg-tiers small { font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 13px; color: var(--muted); }
-.cg-tiers b { font: 400 16px/1 'Jersey 10', monospace; }
+.cg-tiers small { font-family: Inter, system-ui, sans-serif; font-size: 13px; color: var(--muted); }
+.cg-tiers b { font: 650 12px/1.16 Inter, system-ui, sans-serif; }
 .cg-shares { display: flex; flex-direction: column; gap: 3px; }
 .cg-share { display: flex; align-items: center; gap: 7px; padding: 3px 8px; background: rgba(255,255,255,.035); font-size: 14px; }
 .cg-share i { display: block; height: 8px; background: linear-gradient(180deg, #ffd08a 0 2px, #e0902a 2px calc(100% - 2px), #8a5014 calc(100% - 2px)); box-shadow: 0 0 0 2px #07090c; }
 .cg-share .cg-none { width: 13px; }
-.cg-share b { min-width: 40px; text-align: right; font: 400 18px/1 'Jersey 10', monospace; }
+.cg-share b { min-width: 40px; text-align: right; font: 650 14px/1.16 Inter, system-ui, sans-serif; }
 .cg-share.mine { background: rgba(242,193,78,.14); box-shadow: inset 0 0 0 2px #f2c14e; }
 .cg-dels { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px; }
 .cg-del { display: flex; align-items: center; gap: 7px; padding: 4px 8px; background: rgba(255,255,255,.035); font-size: 14px; }
-.cg-del b { font: 400 20px/1 'Jersey 10', monospace; }
+.cg-del b { font: 650 15px/1.16 Inter, system-ui, sans-serif; }
 .cg-del.mine { background: rgba(242,193,78,.14); box-shadow: inset 0 0 0 2px #f2c14e; }
 /* The colour-blind palette (the tally and the ways are pixel.ts's): the vote cast in blue. */
 .cv-root.cb .cg-vote .cv-btn.on { background: #3f80c8 !important; box-shadow: 0 0 0 2px #07090c, inset 2px 2px 0 #a8dcff, inset -2px -2px 0 #1e4a80 !important; }

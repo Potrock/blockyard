@@ -260,13 +260,13 @@ export const expired = (p: Player, id: string, turn: number, speed: number) => {
 export const policyEffects = (p: Player, game: Game): Effects[] => p.policies.filter((id) => !expired(p, id, game.turn, SPEEDS[game.settings.speed])).map((id) => ALL_POLICIES[id]?.effects).filter((e): e is Effects => !!e);
 
 /** Whether a tree's opened, finished. */
-export const treeOpen = (p: Player, tree: string) => p.policies.includes(tree);
+export const treeOpen = (p: Pick<Player, 'policies'>, tree: string) => p.policies.includes(tree);
 /** Whether a civ has a policy tree open or an ideology adopted (what a wonder like the Pyramids or the Kremlin needs). */
 export const policyMet = (p: Player, id: string) => treeOpen(p, id) || p.ideology === id;
 export const treeDone = (p: Player, tree: PolicyTree) => tree.policies.every((x) => p.policies.includes(x.id));
 
 /** The policies a player could adopt now (their era permitting, given what they have). */
-export function adoptable(p: Player, era: number): Policy[] {
+export function adoptable(p: Pick<Player, 'policies' | 'ideology'>, era: number): Policy[] {
   const out: Policy[] = [];
   const eras: Era[] = ['ancient', 'classical', 'medieval', 'renaissance', 'industrial', 'modern', 'atomic', 'information'];
   for (const t of TREES) {

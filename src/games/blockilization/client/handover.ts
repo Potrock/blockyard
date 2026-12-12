@@ -144,10 +144,10 @@ export function frameHandover(now: number, show: (fights: FightWire[], now: numb
 export const HANDOVER_CSS = `
 .ho-moves { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 12px 5px !important; opacity: 0; visibility: hidden; transition: opacity .3s steps(3, end), visibility 0s .3s; pointer-events: none; }
 .ho-moves.on { opacity: 1; visibility: visible; transition: opacity .3s steps(3, end); }
-.ho-moves b { font: 400 20px/1 'Jersey 10', 'Tiny5', monospace; letter-spacing: .03em; color: #eef1f5; text-shadow: 2px 2px 0 #0b0d12; }
+.ho-moves b { font: 650 15px/1.16 Inter, system-ui, sans-serif; letter-spacing: .03em; color: #eef1f5; text-shadow: 0 1px 3px #05151c80; }
 .ho-moves .cv-i { color: #9fd0ff; }
 .ho-moves .dots { display: flex; width: 18px; margin-left: -6px; }
-.ho-moves .dots i { width: 6px; font: 400 20px/1 'Jersey 10', monospace; font-style: normal; color: #eef1f5; text-shadow: 2px 2px 0 #0b0d12; visibility: hidden; animation: hoDot 1.6s steps(1, end) infinite; }
+.ho-moves .dots i { width: 6px; font: 650 15px/1.16 Inter, system-ui, sans-serif; font-style: normal; color: #eef1f5; text-shadow: 0 1px 3px #05151c80; visibility: hidden; animation: hoDot 1.6s steps(1, end) infinite; }
 .ho-moves .dots i:nth-child(2) { animation-name: hoDot2; } .ho-moves .dots i:nth-child(3) { animation-name: hoDot3; }
 @keyframes hoDot { 25% { visibility: visible; } }
 @keyframes hoDot2 { 50% { visibility: visible; } }

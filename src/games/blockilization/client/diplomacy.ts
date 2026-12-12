@@ -536,7 +536,7 @@ export function renderOffer(): El | null {
       : `Accept, and the war ends: ${from.name} serves you as your vassal, paying you a quarter of its gold income, going to war and making peace with you; its cities count as yours toward a domination victory.`;
   return h(
     'div.cv-confirm',
-    {},
+    { role: 'dialog', 'aria-label': title, 'aria-modal': 'true', tabindex: -1 },
     h(
       'div.cv-panel.box.cv-offer',
       {},
@@ -548,11 +548,12 @@ export function renderOffer(): El | null {
       h(
         'div.acts',
         {},
-        h('button.cv-btn', { onclick: putOffOffer, title: 'Answer it later, in Diplomacy (Esc)' }, 'Later'),
-        h('button.cv-btn.danger', { onclick: () => send({ t: 'answer', offer: offer.id, accept: false }) }, 'Decline'),
+        h('button.cv-btn', { onclick: putOffOffer, 'data-focus': 'later', title: 'Answer later in Diplomacy (Esc)' }, 'Later'),
+        h('button.cv-btn.danger', { onclick: () => send({ t: 'answer', offer: offer.id, accept: false }), 'data-focus': 'decline' }, 'Decline'),
         h(
           'button.cv-btn.gold',
           {
+            'data-focus': 'accept',
             onclick: () => {
               send({ t: 'answer', offer: offer.id, accept: true });
               play('deal');

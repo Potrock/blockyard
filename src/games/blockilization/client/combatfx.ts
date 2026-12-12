@@ -1,10 +1,9 @@
 import type { Client } from '@platform/client';
 import { centreNear } from '../geometry';
 import { centreHere, toScreen } from './camera';
-import { iconBitmap } from './icons';
+import { mapFont, iconBitmap } from './icons';
 import { tileY } from './overlay';
 import { combatSpeed } from './pace';
-import { mapFont } from './pixel';
 import { store } from './store';
 
 /**

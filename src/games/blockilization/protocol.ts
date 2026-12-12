@@ -58,7 +58,8 @@ export interface LobbyView {
 }
 
 export type LobbyAction =
-  | { a: 'civ'; civ: string }
+  | { a: 'civ'; civ: string | null }
+  | { a: 'botCiv'; seat: string; civ: string }
   | { a: 'settings'; size?: MapSize; type?: MapType; speed?: Speed; timer?: number; dynamicTimer?: boolean; hybridTurns?: boolean; barbarians?: boolean; wrap?: boolean; trueStarts?: boolean; cityStates?: number; turnLimit?: number; difficulty?: Difficulty; disasters?: boolean; startEra?: number }
   /** A scenario set up at once (`rules/starts.ts`), or none (null: the settings as they are, without its twist). */
   | { a: 'scenario'; id: string | null }

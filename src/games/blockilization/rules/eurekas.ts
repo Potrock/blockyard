@@ -243,5 +243,5 @@ export function boost(game: Game, p: Player, id: string) {
   for (const m of team) (m.eurekas ??= []).push(id);
   p.research[id] = (p.research[id] ?? 0) + Math.round(techCost(game, p, id) * EUREKA_SHARE);
   const goal = EUREKAS[id].goal;
-  for (const m of team) note(game, m.index, { text: `Eureka! ${eurekaDone(goal, m === p ? undefined : p.name)}: ${TECHS[id].name} is a third of the way researched.`, kind: 'tech' });
+  for (const m of team) note(game, m.index, { text: `Eureka! ${eurekaDone(goal, m === p ? undefined : p.name)}: ${TECHS[id].name} is a third of the way researched.`, kind: 'tech', announced: true });
 }

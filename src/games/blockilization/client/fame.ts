@@ -54,8 +54,11 @@ export function renderFame(): El {
   const L = store.lobby;
   const guest = !!L && !L.you.startsWith('acct:');
   const head = (extra: El | null) => h('div.hf-head', {}, icon('golden', 15, '#f2c14e'), h('b', {}, 'Hall of Fame'), extra);
-  if (!fame.length)
-    return h('div.hf', {}, head(null), h('small.cv-muted', {}, `Each game you finish is kept here: your best scores, and your wins by kind and by civilization${guest ? ' (as a guest, for this visit: sign in to keep them)' : ''}.`));
+  if (!fame.length) return h('div.lb-empty', {},
+    icon('trophy', 44), h('b', {}, 'No finished games yet'),
+    'Finish a game to see your best scores and victories here.',
+    guest && h('small.cv-muted', {}, 'Sign in to keep your record across visits.'),
+  );
   const wins = fame.filter((e) => e.won);
   const byHow = Object.entries(HOW)
     .map(([k, name]) => [name, wins.filter((e) => e.how === k).length] as const)

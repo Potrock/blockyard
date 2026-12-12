@@ -4,30 +4,33 @@ import cover from './cover.webp?url';
 /**
  * Blockilization: a turn-based game of empires on a voxel world, in the way of Civilization V.
  * Found cities, research from Agriculture to the Information Era, raise wonders, spread a religion,
- * and win by conquest, science, culture, diplomacy or score. Up to eight players, people and bots,
+ * and win by conquest, science, culture, diplomacy or score. Up to ten players, people and bots,
  * taking their turns at the same time.
  */
 export default defineMeta({
   id: 'blockilization',
   title: 'Blockilization',
-  tagline: 'Build an empire to stand the test of time, one block at a time.',
-  accent: '#e8b84a',
+  tagline: 'Lead one of 30 civilizations from a single settlement to the space age. Play solo or with friends.',
+  tags: ['Strategy', 'Turn-based'],
+  accent: '#f4c879',
   cover,
   controls: [
-    ['Left click', 'select a unit or city; click a tile to move or attack'],
+    ['Left click', 'select a unit or city, then click a destination'],
     ['Right click', 'move or attack with the selected unit'],
     ['Shift + click', 'gather more units with it, to send them together'],
     ['WASD / arrows / drag', 'move the view'],
-    ['Wheel', 'zoom'],
+    ['Wheel / pinch', 'zoom towards the pointer or fingers'],
+    ['G / C', 'world map / centre on your selection or capital'],
     ['Enter', 'end the turn'],
     ['Space', 'next unit that needs orders'],
     ['F', 'fortify · Z sleep · X skip · B found a city'],
     ['T', 'technology tree · P social policies · R religion'],
-    ['Y', 'the yields lens: what every tile yields'],
-    ['H', 'hide the interface, to look at your empire (again to bring it back)'],
-    ['O', 'overview · N notifications · V victory'],
+    ['Y', 'see what each tile yields'],
+    ['H', 'hide or show the interface'],
+    ['O', 'empire report · F2 cities · F3 units'],
+    ['N', 'notifications · V victory · M chat'],
     ['F1', 'the Civilopedia · ? every shortcut'],
-    ['Esc', 'close a panel (with nothing open: the menu)'],
+    ['Esc', 'close a panel or open the menu'],
   ],
   instances: true,
   // (Awarded by the server, `server.ts` `feats` and `victories`.)

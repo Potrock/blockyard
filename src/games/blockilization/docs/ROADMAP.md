@@ -9,7 +9,26 @@ How we work: the rules stay pure (`rules/`, no platform imports) so they can be 
 the server only routes orders through `apply()`; each screen draws its own view. Each milestone is
 uploaded once it's verified (bot-only simulations for the rules, the game played in Chrome for the rest).
 
-## Status (2026-10-13, morning)
+## Local update (2026-12-12)
+
+The title screen resumes the last game. Setup groups the 30 civilizations, terrain presets,
+rules and players into four tabs. Hosts can choose individual bot leaders and fill up to ten
+seats on a Huge map. The [title illustration](ART.md) is separate from the shelf cover, which
+shows the game with the interface hidden.
+
+- **First turn.** Compare settlement sites, then choose a build and a research goal from the map.
+  The technology tree counts prerequisite costs, research boosts, overflow and help from teammates.
+- **Managing cities.** Search a large production list by name or benefit. Select a queued building
+  to move it to the front. Press **O** to see outstanding decisions and forecast upcoming events.
+- **Exploring.** Drag the minimap, open the world map with **G** or press **C** to centre the camera
+  on the selection or capital. On phones, pinch to zoom and hold an item to open the Civilopedia.
+- **Comparing empires.** Press **F9** and move along the history graph to compare scores on a given turn.
+
+Run `npm run test:headless -- tests/headless/blockilization-*.ts` from the repository root to check
+the packaged game, lobby, chat, multiplayer and saves. The separate [behaviour tests](../tests/effects.ts)
+cover the simulation, research estimates, camera and map coordinates.
+
+## Previous status (2026-10-13, morning)
 
 Live on blockyard.gg: version 4d183d4d7bdf (main 787b720). Main now holds the overnight work, waiting
 for the owner's go-ahead to upload:

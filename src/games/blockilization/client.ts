@@ -1,7 +1,7 @@
 import { defineClient, type Client, type ClientKit } from '@platform/client';
-import { centre, period, type CityInfo, type DealCheck, type FightWire, type LobbyView, type MapWire, type OrderResult, type ReshapeWire, type PreviewReply, type ResearchAdvice, type StatsInfo, type View, type WorkAdvice, type FameEntry, type DealHelp } from './client/wire';
+import { period, type CityInfo, type DealCheck, type FightWire, type LobbyView, type MapWire, type OrderResult, type ReshapeWire, type PreviewReply, type ResearchAdvice, type StatsInfo, type View, type WorkAdvice, type FameEntry, type DealHelp } from './client/wire';
 import { setAdvice } from './client/advice';
-import { cam, frameCamera } from './client/camera';
+import { cam, centreEmpire, frameCamera } from './client/camera';
 import { drawFog, mountFog } from './client/fog';
 import { frameHandover, handoverView, holdFights, mountHandover, resetHandover } from './client/handover';
 import { bindInput, previewAsk } from './client/input';
@@ -84,9 +84,10 @@ function board(): ClientKit {
       mountHandover(client, ui);
       bindInput(life.signal);
       client.on('lobby', (d) => {
+        const previous = store.lobby?.phase;
         store.lobby = d as LobbyView;
         // Back to the lobby (a new game) or building one: the last game's drawing goes.
-        if (store.lobby.phase === 'lobby' || store.lobby.phase === 'building') {
+        if (previous !== store.lobby.phase && (store.lobby.phase === 'lobby' || store.lobby.phase === 'building')) {
           if (store.view) {
             resetModels(client);
             resetLife(client);
@@ -141,16 +142,7 @@ function board(): ClientKit {
           const now = store.view!.cities.find((c) => c.id === open);
           if (now && (prev?.turn !== store.view!.turn || JSON.stringify(was) !== JSON.stringify(now) || prev?.self.gold !== store.view!.self.gold)) client.send('city', { id: open });
         }
-        // First look: at your own start.
-        if (first && store.grid && store.view) {
-          const mine = store.view.units.find((u) => u.owner === me()) ?? store.view.cities.find((c) => c.owner === me());
-          if (mine) {
-            const c = centre(store.grid, mine.tile);
-            cam.x = c.x;
-            cam.z = c.z;
-            first = false;
-          }
-        }
+        if (first && centreEmpire(true)) first = false;
       };
       // A big view comes in parts (`server.ts`, `sendLarge`): put back together, it's a view like any other.
       let parts: string[] = [];

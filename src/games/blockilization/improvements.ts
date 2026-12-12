@@ -459,14 +459,17 @@ function hall(look: Look, wall: string, roof: string, ruined: boolean) {
 
 const LOOKS: Partial<Record<string, (look: Look, at: Where) => void>> = {
   farm(look, { ruined }) {
+    // Rotate rows per field, keeping their direction through repairs and saved games.
+    const north = look.rand(99) < .5;
     for (const c of look.columns) {
       if (c.d > 0.92) continue;
       const g = look.land(c.x, c.z);
       if (!g || !SURFACE_BLOCKS.has(g.block) || g.block === 'civ_marsh' || look.road.has(key(c.x, c.z))) continue;
       const burnt = ruined && look.rand(c.x * 7 + c.z * 13) < 0.5;
       look.surface(c.x, c.z, burnt ? 'civ_ash' : 'civ_farmland');
-      if (c.z % 2 === 0 && c.d <= 0.84 && !ruined) look.on(c.x, c.z, 'civ_wheat');
-      else if (c.z % 2 === 0 && c.d <= 0.84 && !burnt && look.rand(c.x + c.z * 5) < 0.4) look.on(c.x, c.z, 'dead_bush');
+      const planted = (north ? c.x : c.z) % 2 === 0 && c.d <= 0.84;
+      if (planted && !ruined) look.on(c.x, c.z, 'civ_wheat');
+      else if (planted && !burnt && look.rand(c.x + c.z * 5) < 0.4) look.on(c.x, c.z, 'dead_bush');
       else look.clear(c.x, c.z);
     }
   },

@@ -19,13 +19,19 @@ function speck(x: number, y: number, k = 0): number {
 }
 /** Ploughed earth: furrows across, dark and light. */
 const furrows = (x: number, y: number) => (y % 4 < 2 ? (speck(x, y) < 0.3 ? '#4f3620' : '#5e4126') : speck(x, y) < 0.3 ? '#83603b' : '#7a5634');
-/** Ripe wheat: stalks with ears at the top (crossed planes). */
-const wheat = (x: number, y: number) => {
-  const stalk = (x + (y >> 3)) % 3 !== 2 && y > 1;
-  if (!stalk) return null;
-  if (y < 6) return speck(x, y) < 0.5 ? '#e8c45a' : '#d4a83e';
-  return speck(x, y) < 0.4 ? '#b8a248' : '#a8963e';
-};
+// Individual clumps read as rows seen from above. Their tips are deliberately lighter than
+// the stalks so even a short field stays visible next to a road or a building's shadow.
+const grain = (ears: string[], stalks: string[]) => ({
+  top: mottled(ears, 2),
+  side: { paint: (x: number, y: number) => {
+    const palette = y <= 6 + (x % 3) ? ears : stalks;
+    return palette[Math.floor(speck(x, y >> 2, 11) * palette.length)];
+  } },
+  bottom: mottled(stalks),
+});
+const shoots = (x: number, y: number) => y % 4 === 1
+  ? (speck(x, y) > .35 ? '#6f8c3e' : '#95ab48')
+  : furrows(x, y);
 /** A railway seen from above: two iron rails on wooden sleepers in grey ballast, along x (else z). */
 const rails = (alongX: boolean) => (x: number, y: number) => {
   const [across, along] = alongX ? [y, x] : [x, y];
@@ -95,7 +101,8 @@ export const shared = defineShared({
     // (Far enough that zoomed out the haze only touches the top of the view: the fog beyond fades into it there.)
     viewDistance: 16,
     spawn: { x: 130, y: SEA_Y + 70, z: 120 },
-    time: 0.47,
+    // A little before noon, buildings cast short shadows within their own hex.
+    time: 0.4,
     freezeTime: true,
   },
   blocks: {
@@ -133,8 +140,22 @@ export const shared = defineShared({
     civ_loam: { texture: sides(['#3e3424', '#4a4028', '#56682e', '#3a3020']), label: 'Rich Soil' },
     civ_silt: { texture: sides(['#7a7458', '#6c664c', '#857e60']), label: 'Flooded Land' },
     // The land's improvements and roads (`improvements.ts`).
-    civ_farmland: { texture: { top: { paint: furrows }, side: mottled(['#6e5434', '#77593a', '#684f30']), bottom: mottled(['#6e5434', '#77593a', '#684f30']) }, label: 'Farmland' },
-    civ_wheat: { texture: { paint: wheat }, shape: 'cross', label: 'Wheat' },
+    civ_farmland: {
+      texture: { top: { paint: furrows }, side: mottled(['#6e5434', '#77593a', '#684f30']), bottom: mottled(['#6e5434', '#77593a', '#684f30']) },
+      looks: { spring: { top: { paint: shoots } } },
+      label: 'Farmland',
+    },
+    civ_wheat: {
+      boxes: [[1, 0, 2, 6, 10, 8], [7, 0, 4, 11, 13, 11], [11, 0, 7, 15, 9, 13], [2, 0, 10, 6, 8, 15]],
+      solid: false,
+      texture: grain(['#ffdf7b', '#f7cb52', '#ffdd65'], ['#a39d39', '#c4aa43', '#dcbb4d']),
+      looks: {
+        spring: grain(['#c0dc53', '#97c843', '#b6d845'], ['#539038', '#73ab30', '#83b342']),
+        autumn: grain(['#e6a548', '#f8bb4d', '#ffc661'], ['#c27e30', '#ca8b33', '#d4983b']),
+        winter: grain(['#d1be8d', '#c7ac71', '#e1cd99'], ['#8c6a39', '#ac854a', '#ad9552']),
+      },
+      label: 'Wheat',
+    },
     civ_road: { texture: { top: mottled(['#8b7354', '#7e6749', '#958060', '#6f5a40', '#9a9488'], 2), side: mottled(['#6e5434', '#77593a', '#684f30']), bottom: mottled(['#6e5434', '#77593a', '#684f30']) }, label: 'Road' },
     civ_rail_x: { texture: { top: { paint: rails(true) }, side: mottled(['#7d7a74', '#6f6c66', '#86837c'], 2), bottom: mottled(['#6e5434', '#77593a']) }, label: 'Railroad' },
     civ_rail_z: { texture: { top: { paint: rails(false) }, side: mottled(['#7d7a74', '#6f6c66', '#86837c'], 2), bottom: mottled(['#6e5434', '#77593a']) }, label: 'Railroad' },
@@ -183,11 +204,10 @@ export const shared = defineShared({
   hud: {
     health: 'bar',
     theme: {
-      // Pixel type (client/pixel.ts): Jersey 10 for names, numbers and buttons, Tiny5 for short text, Chakra Petch to read at length.
-      display: "'Jersey 10', 'Tiny5', monospace",
-      text: "'Tiny5', 'Jersey 10', monospace",
-      fonts: ['Jersey 10:400', 'Tiny5:400', 'Chakra Petch:400;600'],
-      colors: { accent: '#f2c14e', ink: '#0d131b', paper: '#161f2b', text: '#eef2f4', danger: '#e8543a', good: '#6ad06a' },
+      display: "'Cinzel', Georgia, serif",
+      text: "'Inter', system-ui, sans-serif",
+      fonts: ['Cinzel:600;700'],
+      colors: { accent: '#f4c879', ink: '#071721', paper: '#102732', text: '#f6f4ed', danger: '#ff8c7d', good: '#76dfb8' },
       // The board (a modal widget that frees the mouse) lies over everything without dimming it or catching clicks
       // (`!important`: the platform's own `#ui .screen` rule outranks a plain one).
       css: '.widget-screen { background: none; pointer-events: none !important; backdrop-filter: none; } .gw-board { pointer-events: none !important; }',

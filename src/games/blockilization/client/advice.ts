@@ -37,12 +37,6 @@ export const techAdvice = (id: string) => researchAdvice().find((a) => a.id === 
 /** The advisor's mark: a small tag saying it's recommended (and why, on hover). */
 export const adviceTag = (a: Advice, short = false) => h('span.adv-tag', { title: `The advisor recommends it: ${a.why}` }, icon('lightbulb', 12), short ? null : 'Advised');
 
-/** A line naming the advisor's choice of research, for the research box and decisions. */
-export function researchHint(): string | null {
-  const a = researchAdvice()[0];
-  return a ? `Advisor: ${TECHS[a.id]?.name ?? a.id}` : null;
-}
-
 /** The tech that hint names (pressing the hint researches it), and why it's advised. */
 export const researchPick = (): { id: string; why: string } | null => researchAdvice()[0] ?? null;
 
@@ -57,14 +51,10 @@ export const ADVICE_CSS = `
 .adv-tag { display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px 1px 3px; background: #24486e; color: #cfe6ff; font-size: 13px; line-height: 1.1; white-space: nowrap; box-shadow: 0 0 0 2px #07090c; }
 .adv-tag .cv-i { color: #ffe48a; }
 .tt-card .meta .adv-tag { margin-left: 6px; padding: 0 4px 0 2px; font-size: 12px; }
-.tt-card.advised { box-shadow: 0 0 0 2px #5ab4ff, 4px 4px 0 rgba(4,6,10,.5) !important; }
+.tt-card.advised { box-shadow: 0 0 0 1px #79cddd, 0 4px 10px #04161d6b !important; }
 .adv-chip { cursor: pointer; gap: 5px !important; }
 .adv-chip small { font-size: 13px; }
 .cv-opt.advised { box-shadow: inset 3px 0 0 #5ab4ff; }
 .cv-opt .adv-why { color: #9fd0ff; font-size: 13px; }
 .cv-tip .ln.f1 { color: var(--dim); font-size: 12px; margin-top: 2px; }
-.cv-research .adv-hint { display: flex; align-items: center; gap: 4px; color: #9fd0ff; font-size: 13px; }
-.cv-research button.adv-hint { margin-top: 3px; padding: 2px 7px 2px 4px; border: 0; background: #24486e; color: #cfe6ff; font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 0 0 2px #07090c; }
-.cv-research button.adv-hint:hover { background: #2f5c8c; color: #fff; }
-@media (max-width: 760px), (max-height: 520px) { .cv-research .adv-hint { display: none; } }
 `;

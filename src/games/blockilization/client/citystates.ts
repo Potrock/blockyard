@@ -291,52 +291,52 @@ export function renderCityStates(): El[] {
 
 export const CITYSTATES_CSS = `
 .cs-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
-.cs-sum b { font: 400 22px/1 'Jersey 10', monospace; color: #fff; }
+.cs-sum b { font: 650 17px/1.16 Inter, system-ui, sans-serif; color: #fff; }
 .cs-sum small { flex-basis: 100%; }
 .cs-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: rgba(255,255,255,.035); box-shadow: inset 0 0 0 2px #11141a, inset 4px 0 0 #5d6884; }
 .cs-card.ally { box-shadow: inset 0 0 0 2px #11141a, inset 4px 0 0 #f2c14e; }
 .cs-card.friend { box-shadow: inset 0 0 0 2px #11141a, inset 4px 0 0 #6fd27a; }
 .cs-card.war { box-shadow: inset 0 0 0 2px #11141a, inset 4px 0 0 #ff6b5e; }
 .cs-head { display: flex; align-items: center; gap: 10px; }
-.cs-name { display: block; font: 400 24px/1 'Jersey 10', monospace; color: #fff; text-shadow: 2px 2px 0 #0b0d12; }
+.cs-name { display: block; font: 650 18px/1.16 Inter, system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #05151c80; }
 /* (On the list a city-state's name is a button, to speak to it: in the name's look, not a button's.) */
-.cs-head .cs-open { padding: 0; font: 400 24px/1 'Jersey 10', monospace; color: #fff; text-align: left; }
+.cs-head .cs-open { padding: 0; font: 650 18px/1.16 Inter, system-ui, sans-serif; color: #fff; text-align: left; }
 .cs-head .cs-open:hover { color: #ffe3a1; text-decoration: underline; text-underline-offset: 3px; }
 .cs-card.alone { gap: 10px; padding: 14px 16px; }
 .cs-card.alone .cs-name { font-size: 32px; }
-.cs-said { padding: 6px 10px; background: rgba(13,19,27,0.75); border: 2px solid #07090c; font-family: 'Chakra Petch', system-ui, sans-serif; font-style: italic; font-size: 14px; color: #f1e6c8; animation: cvIn .25s; }
-.cs-hint { font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 13px; }
+.cs-said { padding: 6px 10px; background: rgba(13,19,27,0.75); border: 2px solid #07090c; font-family: Inter, system-ui, sans-serif; font-style: italic; font-size: 14px; color: #f1e6c8; animation: cvIn .25s; }
+.cs-hint { font-family: Inter, system-ui, sans-serif; font-size: 13px; }
 .cs-back { align-self: flex-start; }
 .cs-kind { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--muted); font-size: 14px; }
 .cs-row { display: flex; align-items: center; gap: 10px; }
 .cs-inf { position: relative; flex: 1; padding-bottom: 12px; }
 .cs-inf .mark { position: absolute; top: -3px; bottom: 10px; width: 2px; background: #eef1f5; box-shadow: 0 0 0 1px #07090c; }
 .cs-inf .mark.rest { background: #6c7688; top: 0; bottom: 12px; width: 2px; }
-.cs-inf .mark small { position: absolute; top: 100%; left: -8px; font: 400 13px/12px 'Jersey 10', monospace; color: var(--muted); }
-.cs-num { font: 400 24px/1 'Jersey 10', monospace; min-width: 34px; text-align: right; }
+.cs-inf .mark small { position: absolute; top: 100%; left: -8px; font: 650 11px/12px Inter, system-ui, sans-serif; color: var(--muted); }
+.cs-num { font: 650 18px/1.16 Inter, system-ui, sans-serif; min-width: 34px; text-align: right; }
 .cs-facts { flex-wrap: wrap; gap: 4px 12px; font-size: 14px; }
 .cs-facts > span { display: inline-flex; align-items: center; gap: 5px; }
 .cs-facts .cs-drift { margin-left: auto; color: var(--muted); }
-.cs-gives { display: flex; flex-direction: column; gap: 2px; font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 13.5px; }
+.cs-gives { display: flex; flex-direction: column; gap: 2px; font-family: Inter, system-ui, sans-serif; font-size: 13.5px; }
 .cs-give { display: flex; gap: 8px; align-items: baseline; color: var(--muted); }
-.cs-give b { flex: none; width: 92px; font: 400 16px/1 'Jersey 10', monospace; color: var(--muted); }
+.cs-give b { flex: none; width: 92px; font: 650 12px/1.16 Inter, system-ui, sans-serif; color: var(--muted); }
 .cs-give.now { color: #e8f6dc; } .cs-give.now b { color: #b8f09c; }
 .cs-quests { display: flex; flex-direction: column; gap: 4px; }
 .cs-quest { display: flex; align-items: center; gap: 8px; padding: 3px 6px 3px 3px; background: rgba(242,193,78,.07); box-shadow: inset 0 0 0 2px #11141a; font-size: 14px; }
 .cs-quest .first { margin-left: 6px; color: #ffcf9a; font-size: 12px; }
-.cs-quest .reward { font: 400 20px/1 'Jersey 10', monospace; color: #b8f09c; }
+.cs-quest .reward { font: 650 15px/1.16 Inter, system-ui, sans-serif; color: #b8f09c; }
 .cs-quest small { min-width: 52px; text-align: right; }
 .cs-quest.done { background: rgba(111,210,122,.07); color: var(--muted); }
 .cs-quest.done .cv-grow { text-decoration: line-through; }
 .cs-tribute { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.cs-tribute .why { display: none; flex-basis: 100%; font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 13px; }
+.cs-tribute .why { display: none; flex-basis: 100%; font-family: Inter, system-ui, sans-serif; font-size: 13px; }
 @media (hover: none) { .cs-tribute .why { display: block; } }
-.cs-tribute .loss { font: 400 15px/1 'Jersey 10', monospace; color: #ffb4a6; margin-left: 2px; }
+.cs-tribute .loss { font: 650 11px/1.16 Inter, system-ui, sans-serif; color: #ffb4a6; margin-left: 2px; }
 .cs-pledge { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; }
-.cs-pledge .why { display: none; flex-basis: 100%; font-family: 'Chakra Petch', system-ui, sans-serif; font-size: 13px; }
+.cs-pledge .why { display: none; flex-basis: 100%; font-family: Inter, system-ui, sans-serif; font-size: 13px; }
 @media (hover: none) { .cs-pledge .why { display: block; } }
 .cs-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.cs-acts .gain { font: 400 15px/1 'Jersey 10', monospace; color: #b8f09c; margin-left: 2px; }
+.cs-acts .gain { font: 650 11px/1.16 Inter, system-ui, sans-serif; color: #b8f09c; margin-left: 2px; }
 /* The colour-blind palette (the rest is pixel.ts's): a request done in blue. */
 .cv-root.cb .cs-quest.done { background: rgba(90,174,255,.07); }
 @media (max-width: 760px), (max-height: 520px) {

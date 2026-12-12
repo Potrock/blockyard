@@ -1,3 +1,4 @@
+import { showPolicies } from './policies';
 import { centre } from '../geometry';
 import { IDEOLOGIES } from '../rules/policies';
 import { unitName } from '../rules/armies';
@@ -90,7 +91,7 @@ export function decisions(): Decision[] {
   for (const b of s.blockers) {
     const city = b.at !== undefined ? cityAt(b.at) : undefined;
     if (b.text.startsWith('Choose research')) out.push({ key: 'research', text: 'Choose research', glyph: 'science', color: '#2f6fc0', needed: true, act: open('tech') });
-    else if (b.text.startsWith('Choose a policy')) out.push({ key: 'policy', text: 'Choose a social policy', glyph: 'crown', color: '#b8892a', needed: true, act: open('policies') });
+    else if (b.text.startsWith('Choose a policy')) out.push({ key: 'policy', text: 'Choose a social policy', glyph: 'crown', color: '#b8892a', needed: true, act: () => showPolicies('branches') });
     else if (b.text.startsWith('Choose a free great person')) out.push({ key: 'great', text: b.text, glyph: 'xp', color: '#b8892a', needed: true, act: open('great') });
     else if (b.text.startsWith('Choose a Reformation')) out.push({ key: 'reformation', text: b.text, glyph: 'faith', color: '#3f8f6f', needed: true, act: open('religion') });
     else if (city?.owner === v.you) out.push({ key: `city${city.id}`, text: b.text, glyph: 'hammer', color: '#a8702a', needed: true, act: () => openCity(city.id) });
@@ -115,12 +116,12 @@ export function decisions(): Decision[] {
         openCity(w.city.id);
       },
     });
-  if (s.ideologyOpen && !s.ideology) out.push({ key: 'ideology', text: 'Choose an ideology', glyph: 'vote', color: '#3a7ac0', needed: false, act: open('policies') });
+  if (s.ideologyOpen && !s.ideology) out.push({ key: 'ideology', text: 'Choose an ideology', glyph: 'vote', color: '#3a7ac0', needed: false, act: () => showPolicies('ideology') });
   // A revolution the people would have (their dissent from a rival ideology); the tenets one left free.
   const sw = s.ideologySwitch;
   const to = sw && IDEOLOGIES.find((i) => i.id === sw.to);
-  if (to) out.push({ key: `revolution${to.id}`, text: `Your people lean to ${to.name}: a revolution?`, glyph: 'war', color: '#a03a2a', needed: false, act: open('policies') });
-  if (s.freeTenets > 0) out.push({ key: 'tenets', text: `${s.freeTenets} free tenet${s.freeTenets === 1 ? '' : 's'} to take`, glyph: 'crown', color: '#b8892a', needed: false, act: open('policies') });
+  if (to) out.push({ key: `revolution${to.id}`, text: `Your people lean to ${to.name}: a revolution?`, glyph: 'war', color: '#a03a2a', needed: false, act: () => showPolicies('ideology') });
+  if (s.freeTenets > 0) out.push({ key: 'tenets', text: `${s.freeTenets} free tenet${s.freeTenets === 1 ? '' : 's'} to take`, glyph: 'crown', color: '#b8892a', needed: false, act: () => showPolicies('ideology') });
   for (const u of v.units)
     if (u.owner === v.you && (u.promotionsDue ?? 0) > 0 && u.promotionOptions?.length)
       out.push({ key: `promote${u.id}`, text: `${unitName(u)} can be promoted`, glyph: 'xp', color: '#b8892a', needed: false, act: () => goTo(u.tile, u.id) });
@@ -155,7 +156,10 @@ const dismissed = new WeakSet<object>();
 
 /** The top right: what needs deciding, then the latest news (each for a little while, or until dismissed). */
 export function renderNoteStack(now: number): El {
-  const list = decisions();
+  // The capital and research have their own controls. Keep them in the full log.
+  const primary = store.view?.self.blockers[0];
+  const city = primary?.at === undefined ? undefined : cityAt(primary.at);
+  const list = decisions().filter((d) => d.key !== 'found' && d.key !== 'research' && d.key !== `city${store.selectedCity}` && d.key !== `city${city?.id}`);
   const news = store.notes.filter((n) => now - n.t < 20 && !dismissed.has(n)).slice(0, 4);
   const older = store.log.length - news.length;
   return h(
@@ -322,7 +326,7 @@ export const NOTES_CSS = `
 .nt-decide.needed:hover { border-color: var(--gold) !important; }
 .nt-decide.urgent { position: relative; overflow: visible !important; }
 .nt-decide.urgent .ico { position: relative; overflow: visible; }
-.nt-decide.urgent .ico::after { content: '!'; position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; background: #f2c14e; color: #1b1407; font: 400 16px/16px 'Jersey 10', monospace; text-align: center; box-shadow: 0 0 0 2px #07090c; }
+.nt-decide.urgent .ico::after { content: '!'; position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; background: #f2c14e; color: #1b1407; font: 650 12px/16px Inter, system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px #07090c; }
 .nt-decide .ico { width: 26px; height: 26px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex: none; }
 .nt-decide > span:nth-child(2) { flex: 1; min-width: 0; }
 .nt-decide > .cv-i { color: var(--muted); }
