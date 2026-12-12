@@ -28,9 +28,17 @@ export function cardKeys(list: HTMLElement, search?: HTMLInputElement) {
     else if (e.key === 'ArrowLeft') next = at - 1;
     else if (e.key === 'ArrowRight') next = at + 1;
     else if (search && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      const row = cards.findIndex((card) => card.offsetTop !== cards[0].offsetTop);
-      const columns = row < 0 ? cards.length : row;
-      next = at + (e.key === 'ArrowUp' ? -columns : columns);
+      // The recent, catalog and community sections may all have short last rows.
+      // Aim for the closest column in the adjacent row instead of assuming a fixed grid.
+      const step = e.key === 'ArrowUp' ? -1 : 1;
+      const current = cards[at];
+      let i = at + step;
+      while (cards[i] && cards[i].offsetTop === current.offsetTop) i += step;
+      next = i;
+      while (cards[i] && cards[i].offsetTop === cards[next].offsetTop) {
+        if (Math.abs(cards[i].offsetLeft - current.offsetLeft) < Math.abs(cards[next].offsetLeft - current.offsetLeft)) next = i;
+        i += step;
+      }
       if (next < 0) search.focus();
     } else return;
     e.preventDefault();

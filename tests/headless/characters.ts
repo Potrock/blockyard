@@ -30,7 +30,7 @@ export default function characters() {
     check(tris > 2000 && tris <= 25000, `${what}: ${tris} triangles`);
     check(Math.abs(lo) < 1e-6 && hi > 1.7 && hi < 2.3, `${what}: ${lo.toFixed(2)}..${hi.toFixed(2)} m tall`);
     check(bones.size === BONES.length, `${what}: every bone has a part (${bones.size} of ${BONES.length})`);
-    check(m.atlas.height <= 256 && m.atlas.albedo.length === m.atlas.width * m.atlas.height * 4, `${what}: its atlas`);
+    check(m.atlas.width <= 256 && m.atlas.height <= 256 && m.atlas.albedo.length === m.atlas.width * m.atlas.height * 4, `${what}: its atlas`);
     check(m.joints.head[1] > 1.3 && m.joints.gripR[1] < m.joints.handR[1], `${what}: its joints`);
   }
   const each = (performance.now() - t0) / looks.length;

@@ -390,6 +390,7 @@ export class EntityView {
     }
     const { geometry, model } = look;
     const mesh = new THREE.Mesh(geometry, this.graphics.materialFor(look.albedo, look.emissive, look.surface));
+    // (What's in a figure's hand casts a shadow with it.)
     mesh.customDepthMaterial = this.graphics.gltf.shadow(look.albedo);
     if (look.points?.muzzle) mesh.userData.muzzle = look.points.muzzle.clone();
     else if (model?.muzzle) mesh.userData.muzzle = new THREE.Vector3(...model.muzzle).divideScalar(16);

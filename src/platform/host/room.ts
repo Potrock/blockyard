@@ -141,7 +141,7 @@ export class RoomCore {
       const now = performance.now();
       const elapsed = (now - last) / 1000;
       last = now;
-      this.step(Math.min(MAX_STEP, elapsed));
+      this.step(Math.min(MAX_STEP, elapsed), elapsed);
     }, 1000 * dt);
   }
 
@@ -163,7 +163,11 @@ export class RoomCore {
 
   command(client: string, cmd: ClientCommand) {
     const id = this.ids.get(client);
-    if (id) this.host.command(id, cmd);
+    if (!id) return;
+    // Joining: with the game's data as its other rooms have left it (see `disconnect`), not as it
+    // was at this room's last save.
+    if (cmd.t === 'start') this.store?.flush();
+    this.host.command(id, cmd);
   }
 
   /** Who a watching client is, again (see `GameHost.identify`). */
@@ -177,6 +181,11 @@ export class RoomCore {
     this.ids.delete(client);
     this.had.delete(client);
     if (id) this.host.disconnect(id);
+    // What the game kept as they left is written out now, for its other rooms to read as someone
+    // joins them: not at the next save, which a room they've left empty doesn't come to until it
+    // stops. (A game that lists what its rooms hold, each saved game at its own address, would
+    // otherwise not list for a minute or more the one its player has just come from.)
+    this.store?.flush();
     this.count();
   }
 
@@ -188,10 +197,11 @@ export class RoomCore {
     this.host.dispose();
   }
 
-  private step(dt: number) {
+  /** A step of `dt` seconds, `elapsed` since the last (more, after a stall: clients walked on through it). */
+  private step(dt: number, elapsed: number) {
     if (!this.ids.size) return;
     this.time += dt;
-    const batches = this.host.step(dt);
+    const batches = this.host.step(dt, true, elapsed);
     // (The host rounded the step's frame and worked out its patch once: `host.frames`.)
     const frames = this.host.frames;
     for (const [client, id] of this.ids) {

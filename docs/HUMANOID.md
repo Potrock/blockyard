@@ -76,6 +76,14 @@ Generated hands have four fingers and an opposed thumb, with a relaxed pose for 
 
 The generated rig includes `wave`, `nod`, `tip_hat`, `standoff`, `victory`, `point`, `push` and `collect`. The nearby figure uses small leg adjustments for uneven ground and blends back to its gait when it leaves the surface. Eyelids and brows move on the detailed rig. Use `player.animate('point', { layer: 'upper', fade: 0.12 })` to keep walking while gesturing. Trigger a gesture with `player.animate('wave')`. Use `player.avatarStyle.poses` in the shared game definition to tune posture without changing the player's look.
 
+A model may turn its grips to say how its hands close on a gun. The platform's characters do
+(`GRIPS` in `src/platform/character/build.ts`): the right grip is tipped so the forearm comes up
+behind a pistol grip instead of dropping straight down from it, and the left is rolled so the hand
+cups a handguard from underneath. The kits read a grip's turn wherever they place a fist (third
+person and first), so a gun sits the same in the hands whichever way they're turned. Anything
+that isn't a gun (a tool, a block, a sprite) is held across the hand, whatever the grip's turn:
+carried upright in front of the body with the forearm raised, and chopped down on an attack.
+
 ## Materials
 
 Materials use glTF's PBR metallic-roughness model: `baseColorFactor`, `metallicFactor` and

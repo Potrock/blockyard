@@ -21,6 +21,7 @@ import type { Stats } from './stats';
 import { gameFiles, type SandboxLink } from './sandbox-link';
 import type { StoreSnapshot } from '../sandbox/protocol';
 import { Uploads, type UploadLimits, type UploadTerms } from './uploads';
+import { frameRoute, type FrameFiles } from './frame';
 
 /** Seconds a room's thread may go without a word (it says it's alive every 2) before it's stopped as stuck. */
 const STUCK = 30;
@@ -118,6 +119,8 @@ export interface ServeOptions {
   discord?: DiscordApp | null;
   /** The site's addresses: the only pages that may use a player's sign-in (see `AuthOptions.sites`). */
   sites?: string[];
+  /** The uploaded games' frame (host/frame.ts): its page and files, served from here. */
+  frame?: FrameFiles | null;
 }
 
 export interface Limits {
@@ -129,7 +132,7 @@ export interface Limits {
   playersPerGame: number;
   /** Open connections from one address. */
   perAddress: number;
-  /** Messages a connection may send each second (a browser sends one per frame). */
+  /** Messages a connection may send each second (a browser sends its controls every frame: 480 a second on the fastest screens). */
   messagesPerSecond: number;
   /** Largest message, in bytes. */
   maxMessage: number;
@@ -147,7 +150,7 @@ export interface Limits {
 /** Turned away when the server runs as many rooms as it may. */
 const BUSY = { code: CLOSE_FULL, reason: 'The server is busy right now' };
 
-const LIMITS: Limits = { playersPerGame: 16, perAddress: 6, messagesPerSecond: 300, maxMessage: 16 * 1024, rooms: 12, roomsPerAddress: 3, uploadedRooms: 8 };
+const LIMITS: Limits = { playersPerGame: 16, perAddress: 6, messagesPerSecond: 600, maxMessage: 16 * 1024, rooms: 12, roomsPerAddress: 3, uploadedRooms: 8 };
 
 /** Turned away when uploaded games' rooms are as many as may run. */
 const UPLOADED_BUSY = { code: CLOSE_FULL, reason: 'Uploaded games are full right now' };
@@ -711,6 +714,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     if (path === '/tickets' && auth) return void ticketRoute(req, res);
     if (path === '/errors') return void errorRoute(req, res);
     if (path.startsWith('/avatars/')) return void avatarRoute(res, path.slice('/avatars/'.length));
+    if (frameRoute(req, res, path, o.frame ?? null)) return;
     if (auth?.handle(req, res, path)) return;
     if (path === '/health') {
       res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');

@@ -8,7 +8,9 @@ import { WearCatalog, cosmeticGame } from '../client/wear';
 import type { GameMeta } from '../api/types';
 import { hintChips, keyHints, type GameControls } from './controls';
 import { MyGamesPanel } from './mygames';
-import { DirectoryPanel } from './directory';
+import { tags } from './directory';
+import { LibraryPanel, type LibraryState } from './library';
+import { notePlayed, recentGames } from './recent';
 import { GameShelf } from './shelf';
 import { PREVIEW_ID, type PackageEntry } from '../package/link';
 
@@ -30,6 +32,27 @@ export const MARK = '<svg aria-hidden="true" viewBox="15.8 -1.9 168.5 168.5"><de
 /** How many of the game's control hints the home page shows before "more". */
 const HINTS = 6;
 
+const INK = '#0b0d10';
+
+/**
+ * What's written on a game's colour (its Play button and room tag): near black on the light
+ * ones (nearly all of them), white on a dark one. The colour is any CSS colour, read as a canvas
+ * reads it; one that can't be read counts as light.
+ */
+function inkOn(color: string): string {
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (!ctx) return INK;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = color;
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(ctx.fillStyle));
+  if (!m) return INK;
+  const [r, g, b] = m.slice(1).map((x) => {
+    const c = parseInt(x, 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3 ? INK : '#ffffff';
+}
+
 /** What the home page shows for one game (and does when played or another game is picked). */
 export interface HomeGame extends GameControls {
   current: string;
@@ -40,6 +63,12 @@ export interface HomeGame extends GameControls {
   online?: OnlineOptions | null;
   /** Uploaded by a player (not built into the site): it may be reported. */
   uploaded?: boolean;
+  /**
+   * Shown without bringing the page up: the player is already in the game, on the way to another
+   * of its rooms (`client.rooms.go`), and play carries on there. The page is ready behind for when
+   * they leave the game.
+   */
+  quiet?: boolean;
 }
 
 /**
@@ -53,7 +82,7 @@ export interface HomeScreen {
   readonly covered: boolean;
   onListed: ((entries: PackageEntry[]) => void) | null;
   show(g: HomeGame): void;
-  select(id: string, title?: string): void;
+  select(id: string, title?: string, quiet?: boolean): void;
   progress(fraction: number, text: string): void;
   setReady(): void;
   present(names: string[]): void;
@@ -84,6 +113,7 @@ export class TitleScreen implements HomeScreen {
   private rooms: HTMLElement;
   private hints: HTMLElement;
   private shelf: GameShelf;
+  private hero: HTMLElement;
   private online: HTMLElement;
   /** Who you are: sign in, or your account. */
   private account: AccountCorner;
@@ -101,10 +131,10 @@ export class TitleScreen implements HomeScreen {
   }
   /** An uploader's games (the account menu's "Your games"). */
   private mygames = new MyGamesPanel();
-  private directory: DirectoryPanel;
+  private library = new LibraryPanel();
+  private players: ReadonlyMap<string, number> | null = null;
   /** Under an uploaded game: report it. */
   private report = h('div.home-report');
-  /** `?directory` opens the directory, once. */
   private createButton: HTMLButtonElement;
   private studioTarget = new URL(location.href).searchParams.get('studio') ?? '';
   private askedDirectory = new URL(location.href).searchParams.has('directory');
@@ -195,16 +225,19 @@ export class TitleScreen implements HomeScreen {
     this.account.onLocker = () => this.openLocker();
     this.account.onGames = () => this.account.server && this.mygames.show(this.account.server);
     this.mygames.onOpen = (id) => this.game?.onPick(id);
-    this.directory = new DirectoryPanel(games, (id, publicGame) => {
+    this.library.onPick = (id, publicGame) => {
       const online = this.game?.online;
       if (publicGame && online?.room && online.game === id) online.onRoom?.(false);
       else this.pick(id);
-    });
+    };
     const signIn = h('button.home-guest-signin', { onclick: () => this.account.signIn() }, 'Sign in with Discord');
     this.guest = h('div.home-guest.hidden', {}, 'Playing as a guest: what you earn lasts this visit. ', signIn, ' to keep it. ', h('a.home-guest-privacy', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy'));
     const faceButton = h('button.home-face-button', { onclick: () => this.openLocker(), title: 'Your look', 'aria-label': 'Your look' }, this.face);
     this.actions = h('div.home-actions', {}, faceButton, h('label.home-name', {}, h('span', {}, 'Playing as'), this.nameInput), this.button);
-    this.drawFace();
+    // The face once the page is up: its renderer (a WebGL context of its own, a room's light, its
+    // shaders) takes a moment to make, which the page and the game loading behind it don't wait for.
+    const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 80));
+    idle(() => this.drawFace(), { timeout: 2000 });
     this.rooms = h('div.home-rooms');
     this.hints = h('div.home-hints');
     this.shelf = new GameShelf((id) => this.pick(id), () => this.openDirectory('community'));
@@ -237,22 +270,23 @@ export class TitleScreen implements HomeScreen {
     this.createButton = create;
     const browse = h('button.home-browse', { onclick: () => this.openDirectory(), 'aria-label': 'Browse games', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': '/', title: 'Browse games (/)' },
       h('span.browse-icon', { 'aria-hidden': 'true' }), h('span', {}, 'Browse games'), h('kbd', {}, '/'));
+    this.hero = h('main.home-hero', {}, this.kicker, this.heading, this.tagline, this.feats, this.status, this.actions, this.guest, homeScreenTip(), this.rooms, this.hints, this.report);
     this.root = h(
       'div.screen.title-screen.home',
       {},
       this.cover,
       h('div.home-scrim'),
       h('header.home-top', {}, h('div.home-brand', {}, mark, h('span.home-logo', {}, 'Blockyard'), h('span.home-pitch', {}, 'Block games anyone can build, played together')), h('div.home-top-right', {}, this.online, browse, create, this.account.root)),
-      h('main.home-hero', {}, this.kicker, this.heading, this.tagline, this.feats, this.status, this.actions, this.guest, homeScreenTip(), this.rooms, this.hints, this.report),
+      this.hero,
       this.shelf.root,
       this.profile.root,
       this.locker.root,
       this.mygames.root,
-      this.directory.root,
+      this.library.root,
     );
     window.addEventListener('keydown', (e) => {
       if (e.key !== '/' || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (this.root.classList.contains('hidden') || this.profile.open || this.community?.root.open || this.locker.open || this.mygames.open || this.studio?.root.open || this.directory.root.open) return;
+      if (this.root.classList.contains('hidden') || this.profile.open || this.community?.root.open || this.locker.open || this.mygames.open || this.studio?.root.open || this.library.root.open) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       e.preventDefault();
       this.openDirectory();
@@ -274,11 +308,11 @@ export class TitleScreen implements HomeScreen {
     this.pending = null;
     if (next && next !== g.current) return g.onPick(next);
     this.game = g;
-    this.feature(g.current, g.title);
+    this.feature(g.current, g.title, g.quiet);
     this.actions.querySelector('.home-name')?.classList.toggle('hidden', !g.online);
     if (this.http) {
       this.account.use(this.http);
-      this.directory.connected(this.http);
+      this.library.connected(this.http);
     }
     // Back from a game, include both achievements and any new wearable rewards.
     void this.refreshEarned();
@@ -291,9 +325,9 @@ export class TitleScreen implements HomeScreen {
     if (g.online) this.watchCounts(g.online);
     this.renderReport(g);
     if (this.studioTarget !== 'connect' && !PREVIEW_ID.test(this.studioTarget)) this.studioTarget = '';
-    if (g.online && this.studioTarget) {
+    if (!g.quiet && g.online && this.studioTarget) {
       this.createButton.click();
-    } else if (this.askedDirectory && g.online) {
+    } else if (!g.quiet && this.askedDirectory && g.online) {
       this.askedDirectory = false;
       // A link shared after choosing a game should open that game directly.
       const url = new URL(location.href);
@@ -308,8 +342,12 @@ export class TitleScreen implements HomeScreen {
     return this.game?.online ? this.game.online.server.replace(/^ws/, 'http').replace(/\/+$/, '') : null;
   }
 
+  private libraryState(): LibraryState {
+    return { games: this.games, current: this.selected, players: this.players, recent: recentGames(), earned: this.earned };
+  }
+
   private openDirectory(view: 'all' | 'live' | 'community' = 'all') {
-    this.directory.show(view, this.selected, this.http ?? this.account.server);
+    this.library.show(this.http ?? this.account.server, this.libraryState(), view);
   }
 
   /** Under an uploaded game: "Report this game", which opens a line to say what's wrong. */
@@ -347,6 +385,7 @@ export class TitleScreen implements HomeScreen {
   private async refreshEarned() {
     this.earned = await this.account.earned();
     if (this.game) this.renderFeats(this.game.current);
+    if (this.library.open) this.library.update(this.libraryState());
   }
 
   /** The line under the game's name: its achievements, and how many are earned. */
@@ -410,29 +449,38 @@ export class TitleScreen implements HomeScreen {
   }
 
   /** Picked another game: show it chosen at once, while the switch happens behind. */
-  select(id: string, title?: string) {
+  select(id: string, title?: string, quiet = false) {
     this.poll?.abort();
     this.game = null;
-    this.feature(this.pending ?? id, this.pending ? undefined : title);
+    this.feature(this.pending ?? id, this.pending ? undefined : title, quiet);
     this.rooms.replaceChildren();
     this.hints.replaceChildren();
     this.report.replaceChildren();
   }
 
   /** The game on show, loading: its name, pitch, colour and cover, and its card picked on the shelf. */
-  private feature(id: string, title?: string) {
+  private feature(id: string, title?: string, quiet = false) {
+    const changed = this.selected !== id;
     this.selected = id;
     const entry = this.lookup(id);
     this.title = entry?.title ?? title ?? 'the game';
     this.root.style.setProperty('--game', entry?.accent ?? '#7fd46b');
-    this.root.classList.remove('hidden', 'ready');
+    this.root.style.setProperty('--on-game', inkOn(entry?.accent ?? '#7fd46b'));
+    if (!quiet) this.root.classList.remove('hidden');
+    this.root.classList.remove('ready');
+    if (changed && !quiet) {
+      this.hero.classList.remove('swap');
+      void this.hero.offsetWidth;
+      this.hero.classList.add('swap');
+    }
     this.ready = false;
     this.cover.style.backgroundImage = entry?.cover ? `url("${entry.cover}")` : '';
     this.heading.textContent = this.title;
     this.tagline.textContent = entry?.tagline ?? '';
     this.renderFeats(id);
     this.kicker.replaceChildren();
-    if (entry?.tags?.length) this.kicker.append(h('span.home-genres', {}, entry.tags.slice(0, 3).join('  /  ')));
+    const genres = entry && tags(entry).slice(0, 3);
+    if (genres?.length) this.kicker.append(h('span.home-genres', {}, genres.join('  /  ')));
     this.status.replaceChildren();
     this.status.classList.remove('error');
     this.shelf.select(this.selected);
@@ -526,7 +574,7 @@ export class TitleScreen implements HomeScreen {
         return;
       }
     }
-    if (game === this.game && !this.directory.root.open) game.onPlay();
+    if (game === this.game && !this.library.root.open) game.onPlay();
   }
 
   /** Who's in the room on show (a room of a player's own). */
@@ -570,7 +618,8 @@ export class TitleScreen implements HomeScreen {
       } catch {
         if (signal.aborted) return;
       }
-      this.directory.update(counts);
+      this.players = counts;
+      if (this.library.open) this.library.update(this.libraryState());
       this.shelf.update(counts);
       const total = counts ? [...counts.values()].reduce((sum, n) => sum + n, 0) : 0;
       this.online.replaceChildren(...(total ? [h('span.live-dot'), `${total} playing now`] : []));
@@ -631,6 +680,7 @@ export class TitleScreen implements HomeScreen {
     }
     // Any game may be picked again, this one included (its public game).
     this.game = { current: '', onPlay: () => {}, onPick };
+    this.root.classList.remove('hidden');
     this.label.textContent = `Couldn't load ${this.title}`;
     this.status.classList.add('error');
     this.setStatus(text);
@@ -647,6 +697,7 @@ export class TitleScreen implements HomeScreen {
       return Promise.resolve(next);
     }
     this.status.classList.remove('error');
+    this.root.classList.remove('hidden');
     this.loading(`Waiting for ${this.title}…`);
     const said = text.replace(/[.\s]+$/, '');
     return new Promise((done) => {
@@ -674,8 +725,9 @@ export class TitleScreen implements HomeScreen {
   /** Playing: the page fades away (it comes back with `show`). */
   hide() {
     this.poll?.abort();
-    this.directory.close();
+    this.library.close();
     this.root.classList.add('hidden');
+    if (this.game?.current && !PREVIEW_ID.test(this.game.current)) notePlayed(this.game.current);
   }
 }
 

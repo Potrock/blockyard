@@ -54,6 +54,11 @@ const WINDOW = 1.5;
 const SLOW = 22;
 /** ...and faster than this (about 57 fps) have room to spare. */
 const FAST = 17.5;
+/** A frame longer than this (ms) is a hitch, unless `CRAWL` of them come in a row... */
+const HITCH = 250;
+const CRAWL = 3;
+/** ...and one longer than this was the page away (asleep, behind a dialog). */
+const AWAY = 10_000;
 /** Seconds of room to spare before a notch back up is tried (doubling each time one fails). */
 const UP_WAIT = 12;
 const UP_WAIT_MAX = 240;
@@ -74,6 +79,8 @@ export class AutoQuality {
   private severe = 0;
   private samples: number[] = [];
   private span = 0;
+  /** Frames over `HITCH` in a row. */
+  private hitches = 0;
   /** Seconds still to wait after a change (new targets, shaders, the scene settling). */
   private settle = 3;
   private roomFor = 0;
@@ -121,6 +128,7 @@ export class AutoQuality {
     this.samples = [];
     this.severe = 0;
     this.span = 0;
+    this.hitches = 0;
     this.settle = 3;
     this.roomFor = 0;
     this.upWait = UP_WAIT;
@@ -132,10 +140,14 @@ export class AutoQuality {
 
   /**
    * One frame, `ms` after the last, while playing. Returns true when the level changed (the
-   * caller applies it). Ignore isolated stalls, but don't ignore a device stuck below 10 fps.
+   * caller applies it). Ignore isolated stalls, count sustained hitches in the rolling window
+   * and step down quickly when even five consecutive frames fail to exceed 10 fps.
    */
   frame(ms: number): boolean {
-    if (!this.enabled || ms <= 0 || ms > 2000) return false;
+    if (!this.enabled || ms <= 0 || ms > AWAY) {
+      this.hitches = this.severe = 0;
+      return false;
+    }
     this.severe = ms >= 100 ? this.severe + 1 : 0;
     if (this.severe >= 5 && this.level < this.limit) {
       this.severe = 0;
@@ -146,7 +158,8 @@ export class AutoQuality {
       this.trying = false;
       return this.change(Math.max(2, this.limit - 2 - this.level));
     }
-    if (ms > 250) return false;
+    if (ms <= HITCH) this.hitches = 0;
+    else if (++this.hitches < CRAWL) return false;
     this.samples.push(ms);
     this.span += ms / 1000;
     if (this.span < WINDOW) return false;

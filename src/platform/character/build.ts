@@ -1029,7 +1029,11 @@ export interface CharacterGeometry {
   motion: DetailJoint[];
 }
 
+/** Attachment rotations in the third-person rig. */
+const GRIPS: { gripL: P3; gripR: P3 } = { gripR: [1.2, 0, 0], gripL: [0, 0, 2.5] };
+
 export interface CharacterMesh extends CharacterGeometry {
+  grips: typeof GRIPS;
   /** Where each joint is (metres, the model's space: +x its left, +z ahead, y up from the soles). */
   joints: Record<CharacterJoint, P3>;
   /** Optional compact geometry for far-away players, sharing material and skeleton. */
@@ -1094,7 +1098,7 @@ export function buildCharacter(look: CharacterLook, includeDistance = false): Ch
   const distant = includeDistance ? make(faces(vox, null, true), true) : undefined;
   const glows = [...palette.colours.values()].some(c => c.glow > 0);
   const { width, height, albedo, mr, glow } = tiles;
-  return { ...make(list, false), joints, distant, atlas: { width, height, albedo, mr, glow }, glows, wear };
+  return { ...make(list, false), joints, grips: GRIPS, distant, atlas: { width, height, albedo, mr, glow }, glows, wear };
 }
 
 const boneOf = new Map<string, number>(BONES.map((j, i) => [j, i]));
