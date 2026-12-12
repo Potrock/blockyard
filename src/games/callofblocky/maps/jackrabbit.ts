@@ -953,6 +953,7 @@ export const JACKRABBIT: MapSpec = {
   id: 'jackrabbit',
   name: 'Jackrabbit Lane',
   blurb: 'A cul-de-sac with a burger truck in it',
+  time: 0.72,
   floorY: FLOOR,
   structures: [build(), hillSign(), waterTower()],
   // The lane is level with the plain; the hills around it are the backdrop: the one the sign's
@@ -1014,6 +1015,13 @@ export const JACKRABBIT: MapSpec = {
   // Down the street from the west end, toward the diner (the world's spawn: the home page's view).
   home: { x: -30.5, y: FLOOR + 0.05, z: 0.5, yaw: -Math.PI / 2 },
   overview: { position: { x: -18, y: FLOOR + 40, z: 62 }, target: { x: 2, y: FLOOR + 8, z: -30 } },
+  zones: [
+    { label: 'Main street', at: { x: -8.5, y: FLOOR, z: 0.5 } },
+    { label: 'Roundabout', at: { x: 17.5, y: FLOOR, z: 6.5 } },
+    { label: 'North garden', at: { x: -17.5, y: FLOOR, z: -27.5 } },
+    { label: 'Diner', at: { x: 36.5, y: FLOOR, z: -0.5 } },
+    { label: 'South garden', at: { x: -17.5, y: FLOOR, z: 28.5 } },
+  ],
   hotspots: [
     { x: -12, y: FLOOR, z: 0 },
     { x: -18, y: FLOOR, z: 3 },

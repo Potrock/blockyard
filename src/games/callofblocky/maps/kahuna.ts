@@ -672,6 +672,7 @@ export const KAHUNA: MapSpec = {
   id: 'kahuna',
   name: 'Big Kahuna Burger',
   blurb: 'A burger joint, its lot, and the motel next door',
+  time: 0.38,
   floorY: FLOOR,
   structures: [build()],
   // The lot is level with the plain; hills round it in the haze.
@@ -730,6 +731,12 @@ export const KAHUNA: MapSpec = {
   // Across the lot to the A-frame, the giant burger over it.
   home: { x: OX + 0.5, y: FLOOR + 0.05, z: 21.5, yaw: 0 },
   overview: { position: { x: OX - 10, y: FLOOR + 38, z: 62 }, target: { x: OX, y: FLOOR + 4, z: -10 } },
+  zones: [
+    { label: 'Parking lot', at: spot(-1, FLOOR, 8) },
+    { label: 'Kitchen', at: spot(-8, FLOOR, -19) },
+    { label: 'Pool', at: spot(24, SHALLOW, -10) },
+    { label: 'West court', at: spot(-30, FLOOR, -12) },
+  ],
   hotspots: [
     spot(-8, FLOOR, -18),
     spot(-6, FLOOR, -10),

@@ -1,0 +1,58 @@
+/* The platform scales an entire HUD. Here the radar lives inside a scaled widget, so it
+   needs just one scale. Preserve a thumb-sized hotbar and move feeds off the controls. */
+body.touch-mode .hud-themed { --hud-zoom: .82; }
+body.touch-mode .hud-themed .radar.in-slot { zoom: 1; width: 102px; height: 102px; }
+body.touch-mode .hud-themed .gw-top { zoom: .87; }
+body.touch-playing .hud-themed .hotbar { zoom: 1; bottom: max(8px, env(safe-area-inset-bottom)); }
+body.touch-playing .hud-themed .hotbar .slot { width: 46px; height: 40px; }
+body.touch-playing .hud-themed .feed { left: auto; right: calc(65px * var(--touch-zoom, 1) / var(--hud-zoom, 1)); }
+body.touch-playing .hud-themed .ammo { min-width: 82px; }
+body.touch-playing .hud-themed .throwables { right: calc((env(safe-area-inset-right) + 283px * var(--touch-zoom, 1)) / var(--hud-zoom, 1)); bottom: 18px; }
+body.touch-playing .hud-themed .xp-text { display: none; }
+body.touch-playing .hud-themed .xp-bar { bottom: 50px; }
+@media (min-width: 981px) {
+  body.touch-mode .hud-themed .radar.in-slot { width: 143px; height: 143px; }
+  body.touch-mode .hud-themed .hotbar .slot { width: 57px; height: 47px; }
+  body.touch-playing .hud-themed .throwables { right: calc((env(safe-area-inset-right) + 172px * var(--touch-zoom, 1)) / var(--hud-zoom, 1)); bottom: 124px; }
+}
+@media (max-width: 755px) {
+  body.touch-playing .hud-themed .throwables { right: 245px; bottom: 95px; }
+  body.touch-playing .hud-themed .feed { max-width: 25vw; }
+  body.touch-playing .hud-themed .hotbar { left: 42%; }
+}
+@media (max-width: 625px) {
+  body.touch-mode .hud-themed .gw-top { zoom: .73; }
+  body.touch-playing .hud-themed .hotbar { zoom: .87; left: 40%; }
+  body.touch-playing .hud-themed .healthbar-track { width: 94px; }
+  body.touch-playing .hud-themed .feed { top: 16px; right: 74px; max-width: 30vw; }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  body.touch-mode .hud-themed .gw-top { zoom: .8; }
+  body.touch-playing .hud-themed .hotbar { top: auto; bottom: 236px; left: 12px; zoom: 1; transform: none; }
+  body.touch-playing .hud-themed .gw-top-left { left: 12px; top: 104px; }
+  body.touch-playing .hud-themed .feed { top: 104px; right: 15px; max-width: 62vw; }
+  body.touch-playing .hud-themed .healthbar-track { width: 71px; }
+  body.touch-playing .hud-themed .ammo { left: 167px; right: auto; zoom: .72; }
+  body.touch-playing .hud-themed .throwables { left: 172px; right: auto; bottom: 84px; }
+}
+body.touch-mode .cob-xp :is(.xp-ticker, .xp-levelup, .xp-match, .xp-bar) { zoom: var(--hud-zoom, 1); }
+body.touch-playing:has(.xp-match) .touch :is(.touch-buttons,.touch-more,.touch-stick) { visibility: hidden; }
+/* During a replay a new tap skips it. Keep Pause available and clear the movement pads. */
+body.touch-playing:has(.pg.on,.cob-kc.on) .touch { pointer-events: none; }
+body.touch-playing:has(.pg.on,.cob-kc.on) .touch-pause { pointer-events: auto; }
+body.touch-playing:has(.pg.on,.cob-kc.on) .touch :is(.touch-buttons,.touch-more,.touch-stick) { visibility: hidden; }
+body.touch-playing :is(.pg.on,.cob-kc.on) { pointer-events: auto; touch-action: none; }
+body.touch-playing .cob-kc-stamp { left: 70px; }
+body.touch-playing .pg .pg-skip { left: 50%; right: auto; transform: translateX(-50%); bottom: 3vh; }
+@media (max-height: 355px) {
+  body.touch-playing .hud-themed .feed-line:nth-last-child(n+2) { display: none; }
+  body.touch-playing .hud-themed .gw-top-left { zoom: .72; }
+  body.touch-playing .hud-themed .hotbar { left: 40%; }
+}
+@media (max-width: 365px) and (orientation: portrait) {
+  body.touch-mode .hud-themed .gw-top { zoom: .64; }
+  body.touch-playing .hud-themed .hotbar { bottom: 230px; zoom: .88; }
+  body.touch-playing .hud-themed .healthbar-track { width: 57px; }
+  body.touch-playing .hud-themed .ammo { left: 153px; }
+  body.touch-playing .hud-themed .throwables { display: none; }
+}

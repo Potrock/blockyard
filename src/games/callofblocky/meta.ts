@@ -46,17 +46,15 @@ export const OUTFITS: { id: string; name: string; uniform: Uniform }[] = [
 ];
 
 /**
- * Call of Blocky: fast pulp shootouts on Jackrabbit Lane, a Nuketown-style cul-de-sac, at Big
- * Kahuna Burger, aboard Hijacked's yacht, in the Nukeblock test town and in Rust's oil yard:
- * free-for-all, Team Deathmatch, and The Briefcase (plant it or stop it).
+ * Call of Blocky: six arenas from Jackrabbit Lane to Neon Pier, four modes and three saved builds.
  */
 export default defineMeta({
   id: 'callofblocky',
   title: 'Call of Blocky',
   wardrobe: OUTFITS,
-  tagline: 'Free-for-all, Team Deathmatch and The Briefcase, on Jackrabbit Lane and at Big Kahuna Burger.',
+  tagline: 'From Jackrabbit Lane to Neon Pier. Snatch the briefcase or hold the Hot Zone with friends and bots.',
   tags: ['First-person shooter', 'PvP', 'FPS'],
-  accent: '#ffcc00',
+  accent: '#ffac21',
   cover,
   controls: [
     ['LMB', 'fire'],

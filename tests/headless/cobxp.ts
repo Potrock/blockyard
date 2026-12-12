@@ -5,6 +5,7 @@ import type { Player } from '../../src/platform/api/types';
 import { GameHost } from '../../src/platform/host/game';
 import { SqliteStore } from '../../src/platform/host/sqlite';
 import { IDLE_INPUT, type PresentCall } from '../../src/platform/net/protocol';
+import { fighterOf, match } from '../../src/games/callofblocky/match';
 import { levelOf, xpForLevel, type LevelUp, type MatchXp, type XpState } from '../../src/games/callofblocky/progression';
 import { check, games } from './_harness';
 
@@ -275,10 +276,10 @@ function firstRoom(path: string): number {
   check(kept > before, `the win and the place count: ${before} → ${kept}`);
   console.log(`  match: ${end.lines.map(([l, c, n]) => `${l}${c > 1 ? ` ×${c}` : ''} +${n}`).join(', ')}; level ${end.from} → ${end.level}`);
 
-  // The next match (a restart): the same level, and XP counting again.
+  // Results, the replay and the vote can still be on screen after 13 seconds.
   room.step(13);
   const again = room.last<XpState>(a.id, 'xp');
-  check(again?.total === kept && again.level === levelOf(kept), `after the restart Ann is still level ${levelOf(kept)}: ${JSON.stringify(again)}`);
+  check(again?.total === kept && again.level === levelOf(kept), `after the match Ann is still level ${levelOf(kept)}: ${JSON.stringify(again)}`);
 
   // A new connection with the same name: the same level.
   room.host.disconnect(a.id);
@@ -287,6 +288,10 @@ function firstRoom(path: string): number {
   room.step(0.2);
   const back = room.last<XpState>(a2.id, 'xp');
   check(back?.total === kept, `Ann again, same XP: ${JSON.stringify(back)}`);
+  check(fighterOf(a2.player)?.primary === 'sniper', 'the selected kit survives reconnecting');
+  // Rejoining during the vote restores the selection, but the new inventory comes at spawn.
+  for (let t = 0; t < 45 && match.phase === 'over'; t++) room.step(1);
+  check(match.phase === 'playing' && a2.player.inventory.count('sniper') === 1, 'the next match equips the restored kit');
 
   // A guest: counted for the session only.
   const guest = room.join('Player');
@@ -307,9 +312,11 @@ function secondRoom(path: string, kept: number) {
   room.step(0.5);
   const s = room.last<XpState>(a.id, 'xp');
   check(s?.total === kept && s.level === levelOf(kept), `Ann in a new room: ${JSON.stringify(s)} (had ${kept})`);
+  check(a.player.inventory.count('sniper') === 1, 'a new room restores the kit with the unlocks');
   const c = room.join('Cleo');
   room.step(0.2);
   check(room.last<XpState>(c.id, 'xp')?.level === 1, 'a new name starts at level 1');
+  check(!c.player.inventory.count('sniper'), 'saved kits belong to the player');
   room.close();
   console.log(`  a new room: Ann still level ${s.level}, Cleo (new) level 1`);
 }

@@ -2353,6 +2353,8 @@ export interface MenuEntry {
 export interface MenuOptions {
   title: string;
   subtitle?: string;
+  /** Optional game-specific layout registered by client.hud.menuView. The normal menu is the fallback. */
+  view?: { name: string; data?: WidgetData };
   sections: { title?: string; entries: MenuEntry[] }[];
   /** Called when the menu closes (Esc, the close button, or `close()`). */
   onClose?(): void;

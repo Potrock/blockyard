@@ -259,7 +259,7 @@ export function potg(): ClientKit {
     time.append(fill);
     tag.replaceChildren(el('pg-tag-by', 'STARRING'), whoTag, el('pg-tag-title', `${d?.chapter ?? ''} · ${d?.title ?? ''}`), row, time);
     pop.className = 'pg-pop';
-    skip.innerHTML = client.input.device === 'pad' ? 'SKIP <b>A</b>' : 'SKIP <b>CLICK</b> / <b>SPACE</b>';
+    skip.innerHTML = client.input.device === 'touch' ? 'TAP TO SKIP' : client.input.device === 'pad' ? 'SKIP <b>A</b>' : 'SKIP <b>CLICK</b> / <b>SPACE</b>';
     // The arrow: from the band's end up to them.
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -322,6 +322,10 @@ export function potg(): ClientKit {
       unstyle = client.hud.style(CSS);
       define(client);
       root = el('pg');
+      root.onpointerdown = (e) => {
+        const r = client.replay;
+        if (on && e.pointerType === 'touch' && r.time > ARM && r.skippable) r.skip();
+      };
       const slash = el('pg-slash');
       slash.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
       const slam = el('pg-slam');

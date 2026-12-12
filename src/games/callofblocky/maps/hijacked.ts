@@ -626,6 +626,7 @@ export const HIJACKED: MapSpec = {
   id: 'hijacked',
   name: 'Hijacked',
   blurb: 'A superyacht adrift at sundown, and her hold',
+  time: 0.715,
   floorY: FLOOR,
   // The sea first: she's built over it, her hull taking its place.
   structures: [sea(), build()],
@@ -678,6 +679,13 @@ export const HIJACKED: MapSpec = {
   // From the bow, over the helicopter, up at her superstructure.
   home: { x: OX + 55.5, y: MAIN + 0.05, z: 0.5, yaw: Math.PI / 2 },
   overview: { position: { x: OX + 62, y: FLOOR + 36, z: 58 }, target: { x: OX - 4, y: MAIN, z: 0 } },
+  zones: [
+    { label: 'Main deck', at: spot(0, MAIN, -6) },
+    { label: 'Foredeck', at: spot(32, MAIN, -6) },
+    { label: 'Hold', at: spot(-7, FLOOR, -3) },
+    { label: 'Aft deck', at: spot(-26, MAIN, 0) },
+    { label: 'Bridge', at: spot(16, UPPER, 0) },
+  ],
   hotspots: [
     spot(-26, MAIN, 0),
     spot(-12, MAIN, 0),

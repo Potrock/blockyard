@@ -65,6 +65,7 @@ export class NextVote {
     this.menus.get(p.id)?.close();
     const menu: MenuHandle = p.hud.menu({
       title: 'Next match',
+      view: { name: 'vote' },
       subtitle: this.subtitle(),
       sections: this.sections(p),
       onClose: () => {
@@ -150,7 +151,7 @@ export class NextVote {
 
   private subtitle(): string {
     const left = Math.max(0, Math.ceil(this.closesAt - this.game.clock.now));
-    return `Vote for the mode and the map: the most votes wins each. Up next: ${this.host.name(this.winner())}, in ${left}`;
+    return `Up next · ${this.host.name(this.winner())} in ${left}s`;
   }
 
   private sections(p: Player): MenuOptions['sections'] {

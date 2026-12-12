@@ -42,6 +42,20 @@ function surf(s: SynthKit, notes: number[], step: number, picks: number) {
 
 export function defineSounds(client: Client) {
   const a = client.audio;
+  // Short signals leave space for footsteps. Reversing the two notes means the zone is lost.
+  const signal = (notes: number[]) => (s: SynthKit) => {
+    notes.forEach((hz, i) => {
+      s.tone({ wave: 'triangle', from: hz, to: hz, attack: .005, duration: .19, volume: .16, delay: i * .09 });
+      s.tone({ wave: 'sine', from: hz * 2, to: hz * 2, duration: .09, volume: .04, delay: i * .09 });
+    });
+  };
+  a.define('zone_move', signal([392, 494, 659]));
+  a.define('zone_claim', signal([494, 740]));
+  a.define('zone_lost', signal([740, 494]));
+  a.define('menu_choice', (s) => {
+    click(s, 0, 740, .1);
+    s.tone({ wave: 'triangle', from: 610, to: 815, duration: .065, volume: .085 });
+  });
   a.define('shot_rifle', (s) => shot(s, { punch: 140, body: 0.2, bright: 5200, crack: 0.45, tail: 0.35 }));
   // The FAMAS: a quick, snappy 5.56, brighter and shorter than the Big Kahuna's.
   a.define('shot_famas', (s) => shot(s, { punch: 165, body: 0.15, bright: 6200, crack: 0.5, tail: 0.28, loud: 0.92 }));

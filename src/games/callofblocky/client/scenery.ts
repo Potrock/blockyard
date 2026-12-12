@@ -1,5 +1,6 @@
 import { Blueprint } from '@platform';
 import type { Scenery } from '@platform/client';
+import { midway } from './midway';
 
 // Jackrabbit Lane's two houses get different striped canvas and window boxes.
 function awning(color: string) {
@@ -46,6 +47,7 @@ function canopy(s: number, color: string): Scenery {
 }
 
 export const scenery: Scenery[] = [
+  ...midway,
   canopy(1, 'red_wool'),
   canopy(-1, 'blue_wool'),
   {

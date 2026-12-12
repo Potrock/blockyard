@@ -1,3 +1,4 @@
+import CSS from './progression.css?raw';
 import type { IconRef } from '@platform';
 import type { Client, ClientKit } from '@platform/client';
 
@@ -8,8 +9,7 @@ import type { Client, ClientKit } from '@platform/client';
  * unlocks' own pictures (`hud.icon`), and none of it needs to reach anyone else's screen.
  *
  * - `xp`: their level and XP (the bar and badge, bottom left over the health), with `gains` just
- *   earned for the ticker by the crosshair ("+100 KILL", "+50 HEADSHOT"), in the comic call-outs'
- *   ink and gold.
+ *   earned for the ticker by the crosshair ("+100 KILL", "+50 HEADSHOT"), in gold.
  * - `xp.level`: a level-up, and what it unlocked, across the top.
  * - `xp.match`: at the end of a match, the XP it earned by what for, and the bar from where they
  *   started, under the final scores.
@@ -46,395 +46,6 @@ function el(spec: string, ...children: (Node | string | null)[]): HTMLElement {
 }
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-
-const CSS = `
-/* The bar and badge: bottom left, over the health bar. */
-.xp-bar {
-  position: absolute;
-  left: 22px;
-  bottom: 60px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  pointer-events: none;
-}
-/* On a touch screen: drawn to fit it, like the platform's HUD. */
-body.touch-mode .xp-bar {
-  zoom: var(--hud-zoom, 1);
-}
-.xp-badge {
-  position: relative;
-  min-width: 42px;
-  height: 34px;
-  padding: 0 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  background: var(--hud-accent, #ffcc00);
-  color: var(--hud-ink, #111);
-  border: 3px solid var(--hud-ink, #111);
-  border-radius: 3px;
-  box-shadow: 4px 4px 0 var(--hud-ink, #111);
-  transform: skewX(-8deg);
-}
-.xp-badge-lv {
-  font: 800 9px var(--sans);
-  letter-spacing: 0.08em;
-  align-self: flex-start;
-  margin-top: 5px;
-}
-.xp-badge-num {
-  font: 400 24px/1 var(--pixel);
-}
-.xp-badge.max {
-  background: linear-gradient(135deg, #fff3a8, var(--hud-accent, #ffcc00) 45%, #ff9d2e);
-}
-.xp-badge.bump {
-  animation: xp-badge-bump 700ms cubic-bezier(0.3, 1.8, 0.5, 1);
-}
-.xp-body {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.xp-track {
-  position: relative;
-  width: 200px;
-  height: 10px;
-  /* The empty part in paper, so the whole bar reads on a dark street too. */
-  background: rgba(253, 241, 214, 0.3);
-  border: 2px solid var(--hud-ink, #111);
-  box-shadow: 3px 3px 0 var(--hud-ink, #111);
-  overflow: hidden;
-}
-.xp-fill,
-.xp-new {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-}
-.xp-new {
-  background: #fff;
-  transition: width 120ms ease-out;
-}
-.xp-fill {
-  /* Teal: not the health bar's gold. */
-  background: linear-gradient(180deg, #4fd6d2, #1fa3a0);
-  transition: width 700ms cubic-bezier(0.2, 0.8, 0.3, 1) 150ms;
-}
-.xp-text {
-  font: 700 10px var(--sans);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #fff;
-  text-shadow: 1px 1px 0 var(--hud-ink, #111), -1px 1px 0 var(--hud-ink, #111), 1px -1px 0 var(--hud-ink, #111), -1px -1px 0 var(--hud-ink, #111);
-  white-space: nowrap;
-}
-
-/* The ticker: what they just earned, by the crosshair, a line at a time (above the big call-outs, which pop under it). */
-.xp-ticker {
-  position: absolute;
-  left: calc(50% + 64px);
-  bottom: calc(50% - 30px);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  pointer-events: none;
-}
-.xp-sum,
-.xp-line {
-  font-family: var(--pixel);
-  white-space: nowrap;
-  -webkit-text-stroke: 2px var(--hud-ink, #111);
-  paint-order: stroke fill;
-  text-shadow: 3px 3px 0 var(--hud-ink, #111);
-  letter-spacing: 0.03em;
-}
-.xp-sum {
-  font-size: 34px;
-  line-height: 1;
-  color: var(--hud-accent, #ffcc00);
-  margin-bottom: 2px;
-  transform-origin: 0 50%;
-}
-.xp-sum.bump {
-  animation: xp-pop 260ms cubic-bezier(0.3, 1.8, 0.5, 1);
-}
-.xp-line {
-  font-size: 21px;
-  line-height: 1.05;
-  color: #fff;
-  animation: xp-in 300ms cubic-bezier(0.3, 1.8, 0.5, 1) both;
-}
-.xp-line b {
-  font-weight: 400;
-  color: var(--hud-accent, #ffcc00);
-  margin-right: 6px;
-}
-.xp-ticker.fade {
-  opacity: 0;
-  transform: translateY(-10px);
-  transition: opacity 450ms ease, transform 450ms ease;
-}
-
-/* A level-up: bottom middle, over the hotbar (clear of the banners in the middle and the call-outs under the crosshair). */
-.xp-levelup {
-  position: absolute;
-  left: 50%;
-  bottom: 104px;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  pointer-events: none;
-  animation: xp-drop 520ms cubic-bezier(0.3, 1.6, 0.5, 1) both;
-}
-.xp-levelup.out {
-  opacity: 0;
-  transform: translate(-50%, 24px);
-  transition: opacity 500ms ease, transform 500ms ease;
-}
-.xp-lu-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  transform: rotate(-3deg);
-}
-.xp-lu-title {
-  font: 400 54px/1 var(--pixel);
-  color: var(--hud-accent, #ffcc00);
-  -webkit-text-stroke: 3px var(--hud-ink, #111);
-  paint-order: stroke fill;
-  text-shadow: 5px 5px 0 var(--hud-ink, #111);
-  letter-spacing: 0.03em;
-}
-/* The new level in a burst of ink. */
-.xp-lu-burst {
-  position: relative;
-  width: 86px;
-  height: 86px;
-  display: grid;
-  place-items: center;
-}
-.xp-lu-burst::before,
-.xp-lu-burst::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  clip-path: polygon(50% 0%, 61% 18%, 82% 8%, 80% 30%, 100% 38%, 84% 54%, 96% 74%, 74% 76%, 70% 98%, 52% 84%, 34% 100%, 28% 78%, 6% 80%, 16% 60%, 0% 42%, 20% 32%, 14% 10%, 36% 18%);
-}
-.xp-lu-burst::before {
-  background: var(--hud-ink, #111);
-  transform: translate(5px, 5px) scale(1.04);
-}
-.xp-lu-burst::after {
-  background: var(--hud-danger, #e63946);
-  transform: scale(0.9);
-  animation: xp-spin 4s linear infinite;
-}
-.xp-lu-num {
-  position: relative;
-  z-index: 1;
-  font: 400 40px/1 var(--pixel);
-  color: #fff;
-  -webkit-text-stroke: 2px var(--hud-ink, #111);
-  paint-order: stroke fill;
-  text-shadow: 3px 3px 0 var(--hud-ink, #111);
-}
-.xp-lu-unlocks {
-  display: flex;
-  gap: 12px;
-}
-.xp-lu-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 12px 6px 8px;
-  background: var(--hud-paper, #fdf1d6);
-  color: var(--hud-fg, #111);
-  border: 3px solid var(--hud-ink, #111);
-  border-radius: 4px;
-  box-shadow: 5px 5px 0 var(--hud-ink, #111);
-  animation: xp-in 360ms cubic-bezier(0.3, 1.8, 0.5, 1) both;
-}
-.xp-lu-card img {
-  width: 64px;
-  height: 36px;
-  object-fit: contain;
-}
-.xp-lu-card.outfit img {
-  width: 40px;
-  height: 48px;
-}
-.xp-lu-text {
-  display: flex;
-  flex-direction: column;
-}
-.xp-lu-kind {
-  font: 800 9px var(--sans);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--hud-danger, #e63946);
-}
-.xp-lu-name {
-  font: 400 22px/1 var(--pixel);
-  letter-spacing: 0.03em;
-}
-.xp-lu-new {
-  font: 800 11px var(--sans);
-  letter-spacing: 0.2em;
-  color: #fff;
-  background: var(--hud-ink, #111);
-  padding: 3px 10px;
-  transform: rotate(-2deg);
-}
-
-/* The match's XP: under the final scores, over the hotbar (nothing to hold till the next). */
-.xp-match {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  /* Clear of the health bar and the rounds either side, where there's room. */
-  width: clamp(min(420px, calc(100vw - 32px)), calc(100vw - 640px), 720px);
-  transform: translateX(-50%);
-  padding: 12px 16px 14px;
-  background: var(--hud-paper, #fdf1d6);
-  color: var(--hud-fg, #111);
-  border: 3px solid var(--hud-ink, #111);
-  border-radius: 4px;
-  box-shadow: 6px 6px 0 var(--hud-ink, #111);
-  pointer-events: none;
-  animation: xp-rise 420ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
-}
-.xp-m-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.xp-m-title {
-  font: 400 24px var(--pixel);
-  letter-spacing: 0.04em;
-}
-.xp-m-total {
-  font: 400 34px/1 var(--pixel);
-  color: var(--hud-accent, #ffcc00);
-  -webkit-text-stroke: 2px var(--hud-ink, #111);
-  paint-order: stroke fill;
-  text-shadow: 3px 3px 0 var(--hud-ink, #111);
-}
-.xp-m-lines {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-.xp-m-line {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 3px 8px;
-  border: 2px solid var(--hud-ink, #111);
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.06);
-  font: 700 11px var(--sans);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  animation: xp-in 300ms cubic-bezier(0.3, 1.8, 0.5, 1) both;
-}
-.xp-m-line b {
-  font: 400 16px var(--pixel);
-  letter-spacing: 0.02em;
-}
-.xp-m-none {
-  font: 600 12px var(--sans);
-  opacity: 0.7;
-}
-.xp-m-level {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.xp-m-level .xp-badge {
-  box-shadow: 3px 3px 0 var(--hud-ink, #111);
-}
-.xp-m-level .xp-track {
-  flex: 1;
-  width: auto;
-  height: 14px;
-  background: rgba(0, 0, 0, 0.12);
-  box-shadow: none;
-}
-.xp-m-level .xp-fill {
-  transition-duration: 1400ms;
-  transition-delay: 500ms;
-}
-.xp-m-level .xp-was {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  background: rgba(17, 17, 17, 0.35);
-  z-index: 1;
-}
-.xp-m-up {
-  font: 400 18px var(--pixel);
-  color: var(--hud-danger, #e63946);
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-.xp-m-unlocks {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-.xp-m-unlocks .xp-lu-card {
-  padding: 3px 10px 3px 6px;
-  box-shadow: 3px 3px 0 var(--hud-ink, #111);
-}
-.xp-m-unlocks .xp-lu-card img {
-  width: 48px;
-  height: 26px;
-}
-.xp-m-unlocks .xp-lu-card.outfit img {
-  width: 28px;
-  height: 34px;
-}
-.xp-m-unlocks .xp-lu-name {
-  font-size: 17px;
-}
-.xp-m-note {
-  margin-top: 6px;
-  font: 600 11px var(--sans);
-  opacity: 0.75;
-}
-
-@keyframes xp-in {
-  from { transform: translateX(-14px) scale(1.4); opacity: 0; }
-}
-@keyframes xp-pop {
-  from { transform: scale(1.35); }
-}
-@keyframes xp-badge-bump {
-  0% { transform: skewX(-8deg) scale(1); }
-  30% { transform: skewX(-8deg) scale(1.45); background: #fff; }
-}
-@keyframes xp-drop {
-  from { transform: translate(-50%, 40px) scale(1.5); opacity: 0; }
-}
-@keyframes xp-rise {
-  from { transform: translate(-50%, 30px); opacity: 0; }
-}
-@keyframes xp-spin {
-  to { transform: scale(0.9) rotate(360deg); }
-}
-`;
 
 /** Brass up an octave, for a level-up. */
 function fanfare(client: Client) {
@@ -477,6 +88,7 @@ export function progressionHud(): ClientKit {
 /** Puts the XP HUD on this screen and listens for the server's word; returns what runs each frame. */
 function draw(client: Client): (dt: number) => void {
   const layer = client.hud.layer('xp');
+  layer.classList.add('cob-xp');
   // (A replay on screen, the kill cam: the XP HUD steps aside with the rest of the live HUD.)
   let hiddenForReplay = false;
 
@@ -510,7 +122,7 @@ function draw(client: Client): (dt: number) => void {
     // What's new shows white at once, then the gold catches up.
     fresh.style.width = `${pct(s) * 100}%`;
     fill.style.width = `${pct(s) * 100}%`;
-    text.textContent = s.need > 0 ? `${num(s.into)} / ${num(s.need)} XP${s.guest ? ' · guest, not kept' : ''}` : `Top level · ${num(s.total)} XP`;
+    text.textContent = s.need > 0 ? `${num(s.into)} / ${num(s.need)} XP` : `Top level · ${num(s.total)} XP`;
     shown = s;
   };
 
@@ -584,14 +196,14 @@ function draw(client: Client): (dt: number) => void {
     card = el(
       'div.xp-match',
       el('div.xp-m-head', el('span.xp-m-title', 'THIS MATCH'), el('span.xp-m-total', `+${num(m.earned)} XP`)),
-      lines.length ? el('div.xp-m-lines', ...lines) : el('div.xp-m-lines', el('span.xp-m-none', 'Nothing this time. Get in there.')),
+      lines.length ? el('div.xp-m-lines', ...lines) : el('div.xp-m-lines', el('span.xp-m-none', 'No XP earned this match.')),
       el(
         'div.xp-m-level',
         el(`div.xp-badge${m.need === 0 ? '.max' : ''}`, el('span.xp-badge-lv', 'LV'), el('span.xp-badge-num', String(m.level))),
         el('div.xp-track', mfill, was),
         up > 0 ? el('span.xp-m-up', up > 1 ? `+${up} LEVELS` : 'LEVEL UP') : el('span.xp-m-up', m.need > 0 ? `${num(m.need - m.into)} to go` : 'TOP LEVEL'),
       ),
-      m.guest ? el('div.xp-m-note', 'Playing as a guest: sign in with Discord on the home page to keep your XP.') : null,
+      m.guest ? el('div.xp-m-note', 'Guest progress lasts for this visit. Sign in on the home page to save it.') : null,
     );
     layer.append(card);
     void mfill.offsetWidth;
@@ -646,11 +258,11 @@ function draw(client: Client): (dt: number) => void {
         sumEl = el('div.xp-sum');
         ticker.prepend(sumEl);
       }
-      sumEl.textContent = `+${num(sum)}`;
+      sumEl.textContent = `+${num(sum)} XP`;
       sumEl.classList.remove('bump');
       void sumEl.offsetWidth;
       sumEl.classList.add('bump');
-      const line = el('div.xp-line', el('b', `+${num(n)}`), label);
+      const line = el('div.xp-line', label);
       ticker.append(line);
       // No more than a handful at once: the oldest go.
       while (ticker.children.length > 7) ticker.children[1].remove();

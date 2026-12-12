@@ -1,5 +1,8 @@
 import { defineClient } from '@platform/client';
 import { effects, figures, firstPerson, hud, items, sounds } from '@platform/client/kits';
+import { combat } from './client/combat';
+import { minimap } from './client/map';
+import { menus } from './client/menus';
 import { killcam } from './client/killcam';
 import { scenery } from './client/scenery';
 import { defineLooks } from './client/looks';
@@ -22,7 +25,7 @@ import { shared } from './shared';
  */
 export default defineClient(shared, {
   scenery,
-  kits: [items.throwables(), items.guns(), ...sounds.standard(), ...firstPerson.standard(), figures.humanoid(), hud.gunner(), hud.throwables(), effects.gunfire(), effects.throwables(), killcam(), potg(), streakCam(), progressionHud()],
+  kits: [items.throwables(), items.guns(), ...sounds.standard(), ...firstPerson.standard(), figures.humanoid(), hud.gunner(), hud.throwables(), effects.gunfire(), effects.throwables(), killcam(), potg(), streakCam(), progressionHud(), combat(), menus(), minimap()],
   setup(client) {
     defineLooks(client);
     defineSounds(client);

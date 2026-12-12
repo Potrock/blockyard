@@ -153,7 +153,7 @@ export class Streaks {
 
   /** Streaks are earned in this match: a free-for-all or Team Deathmatch. */
   get on(): boolean {
-    return match.mode.id === 'ffa' || match.mode.id === 'tdm';
+    return match.mode.id !== 'case';
   }
 
   /** Someone's streak reached one: it's theirs to call in. */

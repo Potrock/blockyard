@@ -1,0 +1,48 @@
+.cob-kc { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .16s ease; color: white; font: 600 13px/1.3 var(--sans); }
+.cob-kc.on { opacity: 1; }
+.cob-kc-bar { position: absolute; left: 0; right: 0; height: 0; background: #030c1b; transition: height .24s ease-out; }
+.cob-kc-bar.top { top: 0; }
+.cob-kc-bar.bottom { bottom: 0; }
+.cob-kc.on .cob-kc-bar { height: clamp(38px, 6vh, 64px); }
+.cob-kc-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 56%, #021329a6 100%); }
+.cob-kc-stamp, .cob-kc-skip {
+  position: absolute;
+  top: 0;
+  height: clamp(38px, 6vh, 64px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: clamp(10px, .88vw, 15px);
+  letter-spacing: .1em;
+}
+.cob-kc-stamp { left: 3vw; }
+.cob-kc-rec { width: 9px; height: 9px; border-radius: 50%; background: #ff526b; animation: cob-rec 1.4s ease infinite; }
+@keyframes cob-rec { 50% { opacity: .45; } }
+.cob-kc-skip { right: 3vw; color: #d1e1f5; }
+.cob-kc-skip b { color: white; border: 1px solid #d4ecff8f; border-radius: 3px; padding: 3px 7px; }
+.cob-kc-card {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #06162cf5;
+  padding: 10px 30px 16px;
+  min-width: min(310px, 75vw);
+  max-width: 85vw;
+  text-align: center;
+  border-radius: 5px 5px 0 0;
+  box-shadow: 0 -3px 16px #02132436;
+}
+.cob-kc-by { color: #aec0d8; font-size: 10px; font-weight: 700; letter-spacing: .13em; }
+.cob-kc-who, .cob-kc-how { display: flex; justify-content: center; gap: 10px; align-items: center; }
+.cob-kc-who { padding: 2px 0; }
+.cob-kc-name { font: 400 clamp(20px, 3vh, 34px) var(--pixel); text-transform: uppercase; letter-spacing: .02em; overflow-wrap: anywhere; }
+.cob-kc-icon { width: 55px; height: 30px; object-fit: contain; filter: brightness(1.4) drop-shadow(0 1px 2px #010a18); }
+.cob-kc-tag { color: #6ff0d5; font-size: 10px; letter-spacing: .055em; }
+.cob-kc-time { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #30455e; }
+.cob-kc-fill { height: 100%; background: var(--accent); }
+@media (max-height: 540px) {
+  .cob-kc-card { padding: 5px 18px 10px; }
+  .cob-kc-how { font-size: 11px; }
+}

@@ -1,3 +1,4 @@
+import CSS from './killcam.css?raw';
 import type { Client, ClientKit, IconRef } from '@platform/client';
 
 /** What the server sends with the kill cam (`killcam.ts`, `KillcamData`). */
@@ -12,52 +13,6 @@ interface Data {
 
 /** Seconds into the kill cam before a click or Space skips it (the trigger still held from the fight doesn't). */
 const ARM = 0.35;
-
-const CSS = /* css */ `
-.cob-kc { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 160ms ease; }
-.cob-kc.on { opacity: 1; }
-.cob-kc-bar { position: absolute; left: 0; right: 0; height: 0; background: #0b0b0d; transition: height 260ms cubic-bezier(.2,.8,.2,1); }
-.cob-kc-bar.top { top: 0; }
-.cob-kc-bar.bottom { bottom: 0; }
-.cob-kc.on .cob-kc-bar { height: 7.5vh; }
-.cob-kc-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(20,0,4,0.45) 100%); }
-.cob-kc-stamp {
-  position: absolute; top: 2.2vh; left: 50%; transform: translate(-50%, -30px) rotate(-3deg);
-  display: flex; align-items: center; gap: 14px;
-  padding: 6px 22px 8px; background: #e63946; border: 3px solid #111; box-shadow: 5px 5px 0 #111;
-  font: 700 38px/1 var(--pixel); letter-spacing: 0.12em; color: #fdf1d6;
-  -webkit-text-stroke: 2px #111; paint-order: stroke fill; text-shadow: 3px 3px 0 #111;
-  transition: transform 300ms cubic-bezier(.2,1.4,.4,1);
-}
-.cob-kc.on .cob-kc-stamp { transform: translate(-50%, 0) rotate(-3deg); }
-.cob-kc-rec { width: 14px; height: 14px; border-radius: 50%; background: #fdf1d6; border: 2px solid #111; animation: cob-kc-blink 0.9s steps(2, jump-none) infinite; }
-@keyframes cob-kc-blink { 50% { background: #111; } }
-.cob-kc-card {
-  position: absolute; left: 32px; bottom: calc(7.5vh + 26px); transform: translate(0, 40px) rotate(-1deg);
-  min-width: 340px; padding: 10px 18px 12px; background: #fdf1d6; color: #111;
-  border: 3px solid #111; box-shadow: 6px 6px 0 #111; border-radius: 3px;
-  transition: transform 320ms cubic-bezier(.2,1.3,.4,1);
-}
-.cob-kc.on .cob-kc-card { transform: translate(0, 0) rotate(-1deg); }
-.cob-kc-by { font: 700 12px var(--pixel); letter-spacing: 0.18em; opacity: 0.7; }
-.cob-kc-who { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
-.cob-kc-name {
-  font: 700 30px/1.1 var(--pixel); letter-spacing: 0.04em; text-transform: uppercase;
-  -webkit-text-stroke: 1.5px #111; paint-order: stroke fill; text-shadow: 2px 2px 0 #111;
-}
-.cob-kc-icon { height: 38px; width: auto; max-width: 120px; image-rendering: pixelated; filter: drop-shadow(2px 2px 0 rgba(0,0,0,0.35)); }
-.cob-kc-icon:not([src]) { display: none; }
-.cob-kc-how { margin-top: 4px; font: 600 14px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; }
-.cob-kc-tag { display: inline-block; margin-left: 8px; padding: 1px 7px; background: #111; color: #ffcc00; font: 700 11px var(--pixel); letter-spacing: 0.12em; transform: rotate(-2deg); }
-.cob-kc-time { margin-top: 9px; height: 7px; background: rgba(0,0,0,0.12); border: 2px solid #111; }
-.cob-kc-fill { height: 100%; width: 0; background: #e63946; }
-.cob-kc-skip {
-  position: absolute; right: 28px; bottom: calc(7.5vh + 26px);
-  padding: 7px 14px; background: #111; color: #fdf1d6; border: 2px solid #fdf1d6; box-shadow: 4px 4px 0 rgba(0,0,0,0.5);
-  font: 700 14px var(--pixel); letter-spacing: 0.1em;
-}
-.cob-kc-skip b { color: #ffcc00; }
-`;
 
 const el = (cls: string, text?: string) => {
   const e = document.createElement('div');
@@ -101,7 +56,7 @@ export function killcam(): ClientKit {
     const time = el('cob-kc-time');
     time.append(fill);
     card.replaceChildren(el('cob-kc-by', 'KILLED BY'), who, how, time);
-    skip.innerHTML = client.input.device === 'pad' ? 'SKIP <b>A</b>' : 'SKIP <b>CLICK</b> / <b>SPACE</b>';
+    skip.innerHTML = client.input.device === 'touch' ? 'TAP TO SKIP' : client.input.device === 'pad' ? 'SKIP <b>A</b>' : 'SKIP <b>CLICK</b> / <b>SPACE</b>';
     root.classList.add('on');
   };
 
@@ -115,6 +70,10 @@ export function killcam(): ClientKit {
     setup(client) {
       unstyle = client.hud.style(CSS);
       root = el('cob-kc');
+      root.onpointerdown = (e) => {
+        const r = client.replay;
+        if (on && e.pointerType === 'touch' && r.time > ARM && r.skippable) r.skip();
+      };
       const stamp = el('cob-kc-stamp');
       stamp.append(el('cob-kc-rec'), document.createTextNode('KILLCAM'));
       card = el('cob-kc-card');

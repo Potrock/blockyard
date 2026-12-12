@@ -1,0 +1,159 @@
+/* The level and the health meter share a baseline on the left. */
+.cob-xp { color: white; font: 600 12px/1.3 var(--sans); font-variant-numeric: tabular-nums; }
+.cob-xp .xp-bar {
+  position: absolute;
+  bottom: 60px;
+  left: 25px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-shadow: 0 1px 3px #020717;
+  filter: drop-shadow(0 1px 4px #0111289c);
+}
+.cob-xp .xp-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--accent);
+  color: #051326;
+  padding: 3px 8px;
+  font-size: 10px;
+  border-radius: 2px;
+  text-shadow: none;
+  font-weight: 700;
+}
+.cob-xp .xp-badge-num { font: 400 16px/1 var(--pixel); }
+.cob-xp .xp-badge.max { background: #5effda; }
+.cob-xp .xp-body { display: flex; align-items: center; gap: 8px; }
+.cob-xp .xp-text { font-size: 11px; letter-spacing: .02em; text-shadow: 0 1px 2px #000, 0 0 4px #000; }
+.cob-xp .xp-track {
+  position: relative;
+  width: clamp(60px, 6vw, 115px);
+  height: 5px;
+  border-radius: 1px;
+  background: #08213fe0;
+  overflow: hidden;
+}
+.cob-xp .xp-fill, .cob-xp .xp-new, .cob-xp .xp-was { position: absolute; inset: 0; width: 0; }
+.cob-xp .xp-fill { background: var(--accent); transition: width .42s ease-out .16s; }
+.cob-xp .xp-new { background: white; }
+.cob-xp .xp-was { background: #ffa720; }
+.cob-xp .bump { animation: cob-bump .24s ease-out; }
+@keyframes cob-bump { from { transform: scale(1.22); } }
+.cob-xp .xp-ticker {
+  position: absolute;
+  left: calc(50% + clamp(46px, 5vw, 98px));
+  top: calc(50% - 30px);
+  text-shadow: 0 1px 2px #001325, 0 0 6px #031121;
+  transition: opacity .4s ease;
+}
+.cob-xp .xp-ticker.fade { opacity: 0; }
+.cob-xp .xp-sum {
+  font: 400 26px/1.2 var(--pixel);
+  color: var(--accent);
+  transform-origin: left;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2px #0313249e;
+}
+.cob-xp .xp-line { padding: 2px 0; font: 700 11px/1.2 var(--sans); letter-spacing: .06em; animation: cob-credit .22s ease-out both; }
+@keyframes cob-credit { from { opacity: 0; transform: translateX(10px); } }
+
+.cob-xp .xp-levelup, .cob-xp .xp-match {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  box-shadow: 0 6px 26px #00122655;
+  padding: 12px 20px;
+  border-radius: 4px;
+  border-left: 4px solid var(--accent);
+  background: #04152bf5;
+  animation: cob-award .35s ease-out both;
+}
+@keyframes cob-award { from { opacity: 0; transform: translateY(16px); } }
+.cob-xp .xp-levelup {
+  bottom: max(14%, 96px);
+  white-space: nowrap;
+  transition: opacity .4s;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+.cob-xp .xp-levelup.out { opacity: 0; }
+.cob-xp .xp-lu-head, .cob-xp .xp-lu-card, .cob-xp .xp-lu-unlocks, .cob-xp .xp-m-unlocks {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cob-xp .xp-lu-head { font: 400 22px var(--pixel); color: var(--accent); }
+.cob-xp .xp-lu-burst { color: #061628; padding: 0 9px; background: var(--accent); transform: skewX(-7deg); }
+.cob-xp .xp-lu-card { animation: cob-credit .25s both; gap: 7px; border-left: 1px solid #96c7ea4d; padding-left: 12px; }
+.cob-xp .xp-lu-card img { width: 55px; height: 36px; object-fit: contain; }
+.cob-xp .xp-lu-card.outfit img { width: 35px; height: 46px; }
+.cob-xp .xp-lu-kind { text-transform: uppercase; color: #65eed4; font-size: 10px; letter-spacing: .06em; }
+.cob-xp .xp-lu-name { display: block; font-size: 15px; }
+.cob-xp .xp-lu-new { display: none; }
+
+/* At the final whistle make room for the scoreboard and rewards. Keep replays on top. */
+.hud-themed:has(.cob-xp .xp-match) :is(.hotbar, .ammo, .throwables, .healthbar, .gw-slot, .feed, .xp-bar, .gun-cross, .game-toast, .xp-ticker) { visibility: hidden !important; }
+.hud-themed .gamehud:has(.cob-xp .xp-match) .banner { top: 5.5%; }
+.hud-themed .gamehud:has(.cob-xp .xp-match) .scoreboard { top: 48%; transform: translate(-50%,-50%); }
+.cob-xp .xp-match { width: min(630px, 90vw); bottom: 4vh; padding: 14px 22px; }
+.cob-xp .xp-m-head, .cob-xp .xp-m-level { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cob-xp .xp-m-head { font: 400 22px/1.2 var(--pixel); letter-spacing: .025em; }
+.cob-xp .xp-m-total { color: var(--accent); }
+.cob-xp .xp-m-lines { margin: 10px 0; display: flex; gap: 6px 15px; flex-wrap: wrap; max-height: 37px; overflow: hidden; }
+.cob-xp .xp-m-line { color: #d0e3f0; font-size: 11px; animation: cob-credit .3s ease both; }
+.cob-xp .xp-m-line b { color: #62f0d8; margin-left: 5px; }
+.cob-xp .xp-m-level .xp-track { flex: 1; height: 8px; background: #c2e4ff30; }
+.cob-xp .xp-m-up { font-weight: 700; }
+.cob-xp .xp-m-unlocks { margin-top: 10px; }
+.cob-xp .xp-m-note { margin-top: 8px; color: #b2c7db; font-size: 11px; }
+@media (max-height: 850px) {
+  .hud-themed .gamehud:has(.cob-xp .xp-match) .banner { top: 3vh; }
+  .hud-themed .gamehud:has(.cob-xp .xp-match) .banner-sub { margin-top: 6px; }
+  .hud-themed .gamehud:has(.cob-xp .xp-match) .sb-table td { padding-block: 7px; }
+  .cob-xp .xp-match { bottom: 2vh; padding: 10px 16px; }
+  .cob-xp .xp-m-head { font-size: 18px; }
+  .cob-xp .xp-m-lines { margin: 7px 0; max-height: 17px; }
+  .cob-xp .xp-m-unlocks { display: none; }
+}
+@media (max-height: 680px) {
+  .hud-themed .gamehud:has(.cob-xp .xp-match) .banner-sub, .cob-xp .xp-m-lines, .cob-xp .xp-m-note { display: none; }
+  .cob-xp .xp-match, .cob-xp .xp-m-head, .cob-xp .xp-m-level { display: flex; align-items: center; gap: 14px; }
+  .cob-xp .xp-m-level { flex: 1; }
+}
+@media (max-width: 980px), (max-height: 620px) {
+  .cob-xp .xp-bar { left: 15px; bottom: 48px; }
+  .cob-xp .xp-text { font-size: 10px; }
+  .cob-xp .xp-levelup { padding: 7px 12px; bottom: 70px; }
+  .cob-xp .xp-lu-head { font-size: 18px; }
+}
+@media (max-height: 480px) {
+  .hud-themed .gamehud:has(.cob-xp .xp-match) .sb-table td { padding-block: 4px; }
+  .cob-xp .xp-match { width: min(450px, 82vw); }
+}
+/* Keep milestones away from the score and objective, even when the final table is up. */
+.hud-themed .gamehud .achievement {
+  top: auto; bottom: 136px; left: auto; right: 20px;
+  width: min(300px, 27vw); padding: 12px; gap: 10px; border-radius: 5px; background: #041226f2;
+  transform: translateX(15px);
+}
+.hud-themed .gamehud .achievement.show { transform: none; }
+.hud-themed .gamehud .achievement-title { font: 400 20px/1.25 var(--pixel); letter-spacing: .02em; }
+.hud-themed .gamehud .achievement-kicker { font-size: 10px; letter-spacing: .08em; }
+.hud-themed .gamehud .achievement-desc { font-size: 12px; margin-top: 3px; }
+.hud-themed .gamehud .achievement-note { display: none; }
+.hud-themed .gamehud:has(.xp-match) .achievement { top: 18px; bottom: auto; }
+@media (max-width: 1100px), (max-height: 580px) {
+  .hud-themed .gamehud .achievement { max-width: 29vw; top: 104px; right: 12px; bottom: auto; gap: 6px; padding: 6px 9px; }
+  .hud-themed .gamehud .achievement-icon { width: 24px; height: 24px; border-radius: 3px; }
+  .hud-themed .gamehud .achievement-icon svg { width: 16px; height: 16px; }
+  .hud-themed .gamehud .achievement-desc, .hud-themed .gamehud .achievement-kicker { display: none; }
+  .hud-themed .gamehud .achievement-title { font-size: 14px; }
+  .hud-themed .gamehud:has(.xp-match) .achievement { top: 9px; right: 10px; }
+}
+@media (max-width: 625px) and (orientation: portrait) {
+  .hud-themed .gamehud .achievement { width: max-content; max-width: 68vw; top: 26vh; }
+  .hud-themed .gamehud:has(.xp-match) .achievement { top: 15vh; }
+}

@@ -7,26 +7,28 @@ import { makeBots, type Bots } from './bots';
 import { DOSSIER, MATCHBAR, SKIPVOTE, streakPips } from './hud';
 import { MAPS, mapById, type SpawnPoint } from './map';
 import { fighterOf, hostile, match, teamFighters, type Fighter } from './match';
-import { FFA_LIMIT, MODES, ROTATION, ROUNDS, TDM_LIMIT, TEAMS, type MatchPlan, type ModeId, type Team } from './modes';
+import { HotZone } from './zones';
+import { PierWheel } from './wheel';
+import { FFA_LIMIT, ZONE_LIMIT, MODES, ROTATION, ROUNDS, TDM_LIMIT, TEAMS, type MatchPlan, type ModeId, type Team } from './modes';
 import { COLORS, shared } from './shared';
 import { NextVote, SCORES, VOTING } from './nextvote';
 import { PlayOfTheGame, POTG_DELAY, POTG_KEEP } from './potg';
-import { BLURBS, defineWeapons, feedIcon, LETHAL_BLURBS, LETHAL_COUNT, LETHALS, PRIMARIES, SIDEARMS, WEAPONS, weaponName, type Lethal, type Primary } from './weapons';
+import { defineWeapons, feedIcon, LETHAL_COUNT, LETHALS, weaponName, type Primary } from './weapons';
+import { Loadouts, restoreLoadout } from './loadout';
 import { outfitId, setupProgression, type Progression } from './progression'; // [progression]
 import { killcam, killcamHolds, killcamsOff } from './killcam';
-import { DEFAULT_PERKS, hasPerk, PERK_TIERS, PERKS, perkDamage, SECOND_WIND, SLEIGHT, speedOf, streakCost, type PerkId } from './perks';
+import { DEFAULT_PERKS, hasPerk, PERK_TIERS, perkDamage, SECOND_WIND, SLEIGHT, speedOf, streakCost } from './perks';
 import { selfHarm, Streaks } from './streaks';
 import { DEFAULT_KILLSTREAKS, isKillstreak, isStreak, isStreakWeapon, KILLSTREAK_IDS, KILLSTREAKS, PICKS, STREAKS, type KillstreakId } from './streaks/kinds';
 import { Mortars } from './streaks/mortar';
 
 /**
- * Call of Blocky: fast pulp shootouts against bots and people, on Jackrabbit Lane (a
- * Nuketown-style cul-de-sac), at Big Kahuna Burger (a burger joint, its parking lot and the motel
- * next door) and aboard Hijacked's superyacht (overboard is the end of you). Three modes (modes.ts):
+ * Call of Blocky: fast pulp shootouts against bots and people in six arenas. Four modes (modes.ts):
  *
  * - **Free-for-all**: first to 25 kills (or the most when the clock runs out). The briefcase turns
  *   up on the street now and then: grab it for points and a radar sweep.
  * - **Team Deathmatch**: the Suits against the Shirts, first side to 75 kills. No friendly fire.
+ * - **Hot Zone**: the team alone in the circle scores a point per second (zones.ts).
  * - **The Briefcase**: rounds of Search and Destroy (briefcase.ts): one life each, the attackers
  *   plant the case at A or B, the defenders stop them or crack it; first to four rounds.
  *
@@ -43,11 +45,10 @@ import { Mortars } from './streaks/mortar';
  * their count of kills in a row: the UAV (everyone on your radar), the Counter-UAV (their radar
  * jammed), the Adrenaline Shot (faster, and patched up) and the Mortar Team (shells on them) come
  * at once; the Hellstorm missile to steer down onto them and the Attack Chopper to fly and shoot
- * from are called in with 5 when you like (`streaks/`). The ones that hurt people are for the
- * free-for-all and Team Deathmatch.
+ * from are called in with 5 when you like (`streaks/`). The ones that hurt people sit out The Briefcase.
  */
 
-const TIME_LIMIT: Record<ModeId, number> = { ffa: 8 * 60, tdm: 10 * 60, case: Infinity };
+const TIME_LIMIT: Record<ModeId, number> = { ffa: 8 * 60, tdm: 10 * 60, zone: 7 * 60, case: Infinity };
 /** Never more than this many fighters, people included. */
 const MAX_FIGHTERS = 8;
 const RESPAWN = 3;
@@ -113,6 +114,26 @@ const watching = new Map<string, Player>();
 /** The match settings menu in a room of one's own, and whether anyone's opened it yet. */
 let settings: MenuHandle | null = null;
 let offered = false;
+const SKILLS = { Rookie: [0.04, 0.27], Regular: [0.3, 0.8], Veteran: [0.76, 1] };
+let difficulty: keyof typeof SKILLS = 'Regular';
+
+function trainBot(game: GameContext, bot: Bot) {
+  const [min, max] = SKILLS[difficulty];
+  bots.add(bot, min + game.rng.next() * (max - min));
+}
+
+/** Start both teams with the same mean bot skill, even when a human replaces one of four.
+ * Preserve the bots' relative skill order. Joining mid-match leaves existing brains alone. */
+function balanceSkills(game: GameContext) {
+  const [min, max] = SKILLS[difficulty];
+  const middle = (min + max) / 2;
+  const spread = (max - min) * (.35 + .14 * game.rng.next());
+  const skill = (b: Bot) => bots.mind(b)?.skill ?? middle;
+  for (const team of [0, 1] as const) {
+    const side = game.bots.all.filter((b) => fighterOf(b)?.team === team).sort((a, b) => skill(a) - skill(b));
+    side.forEach((b, i) => bots.add(b, middle + spread * (side.length === 1 ? 0 : 2 * i / (side.length - 1) - 1)));
+  }
+}
 /** The vote to skip the match that's on (the platform's `skipVote` kit), and whether the match now over was skipped. */
 let vote: SkipVote;
 let skipped = false;
@@ -120,11 +141,15 @@ let skipped = false;
 let next: NextVote;
 /** [progression] XP, levels and unlocks (progression.ts). */
 let xp: Progression;
+let loadouts: Loadouts;
+let zone: HotZone;
+let wheel: PierWheel;
 /** A person's all-time numbers (`player.store`, `stats`). */
 type AllTime = { games: number; wins: number; kills: number; deaths: number; best: number };
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`;
+const isZone = () => match.mode.id === 'zone';
 const isCase = () => match.mode.id === 'case';
 const planName = (m: MatchPlan) => `${MODES[m.mode].name} on ${mapById(m.map)?.name ?? m.map}`;
 
@@ -156,7 +181,8 @@ function botChoice(game: GameContext): Fighter['choice'] {
 const byCost = (ids: KillstreakId[]) => [...ids].sort((a, b) => KILLSTREAKS[a].kills - KILLSTREAKS[b].kills);
 
 function standings(): Fighter[] {
-  return [...fighters.values()].sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
+  // In a free-for-all, bonus points break a tie. They can't outweigh actual kills.
+  return [...fighters.values()].sort((a, b) => (match.mode.teams ? 0 : b.kills - a.kills) || b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
 }
 
 /** A name's colour in the kill feed: their side's in a team mode. */
@@ -184,6 +210,7 @@ function addFighter(game: GameContext, p: Player): Fighter {
     headshots: 0,
     plants: 0,
     defuses: 0,
+    control: 0,
     primary: p.bot ? botPrimary(game.rng.next()) : 'rifle',
     sidearm: p.bot && game.rng.next() < 0.3 ? 'revolver' : 'pistol',
     lethal: p.bot && game.rng.next() < 0.35 ? 'molotov' : 'frag',
@@ -208,7 +235,11 @@ function addFighter(game: GameContext, p: Player): Fighter {
     radar: '',
     heartbeat: 0,
     chose: false,
+    settingUp: false,
+    staging: false,
+    equippedLethal: 'frag',
   };
+  if (!p.bot) restoreLoadout(f, xp);
   // Their fighter, and the skin behind it (the box figure, for a client still fetching the model).
   dress(p, outfit);
   fighters.set(p.id, f);
@@ -237,14 +268,17 @@ function setTeam(game: GameContext, f: Fighter, t: Team) {
   const all = TEAMS[t].outfits;
   const wardrobe = p.bot ? all : all.filter((o) => xp.has(p, outfitId(o)));
   const choices = wardrobe.length ? wardrobe : all;
-  if (!choices.includes(f.outfit)) {
+  const preferred = p.bot ? undefined : xp.chosenOutfit(p, t);
+  if (preferred !== undefined && preferred !== f.outfit) {
+    f.outfit = preferred;
+    dress(p, preferred);
+  } else if (!choices.includes(f.outfit)) {
     const worn = new Set(teamFighters(t).filter((o) => o !== f).map((o) => o.outfit));
     const free = choices.filter((o) => !worn.has(o));
     f.outfit = free.length ? free[game.rng.int(0, free.length - 1)] : choices[game.rng.int(0, choices.length - 1)];
     dress(p, f.outfit);
   }
   p.color = TEAMS[t].color;
-  if (!p.bot) p.hud.widget('matchbar', { mine: t });
   boardDirty = true;
 }
 
@@ -258,6 +292,13 @@ function formTeams(game: GameContext) {
 /** Back to everyone for themselves. */
 function clearTeams() {
   for (const f of fighters.values()) {
+    if (f.team !== null && !f.player.bot) {
+      const preferred = xp.chosenOutfit(f.player, null);
+      if (preferred !== undefined && preferred !== f.outfit) {
+        f.outfit = preferred;
+        dress(f.player, preferred);
+      }
+    }
     f.team = null;
     f.player.color = null;
   }
@@ -268,8 +309,8 @@ function pickSpawn(game: GameContext, me: Player): SpawnPoint {
   const map = match.map;
   const teams = match.mode.teams;
   const pool = teams ? [...map.spawns, ...map.teams[0], ...map.teams[1]] : map.spawns;
-  const enemies = game.players.filter((p) => p !== me && p.alive && hostile(me, p));
-  const friends = teams ? game.players.filter((p) => p !== me && p.alive && !hostile(me, p)) : [];
+  const enemies = game.players.filter((p) => p !== me && p.alive && !p.spectating && hostile(me, p));
+  const friends = teams ? game.players.filter((p) => p !== me && p.alive && !p.spectating && !hostile(me, p)) : [];
   let best = pool[0];
   let bestScore = -Infinity;
   for (const sp of pool) {
@@ -282,7 +323,9 @@ function pickSpawn(game: GameContext, me: Player): SpawnPoint {
       if (!seen && d < 55 && game.world.lineOfSight(e.eye, { x: sp.x, y: sp.y + 1.6, z: sp.z })) seen = true;
     }
     const friend = friends.some((p) => Math.hypot(p.position.x - sp.x, p.position.z - sp.z) < 22) ? 8 : 0;
-    const score = near - (seen ? 40 : 0) + game.rng.next() * 6 + friend;
+    // Keep fresh spawns clear of the objective and other fighters.
+    const crowded = friends.some((p) => Math.hypot(p.position.x - sp.x, p.position.y - sp.y, p.position.z - sp.z) < 3);
+    const score = near - (seen ? 40 : 0) - (crowded ? 25 : 0) - (isZone() && zone.near(sp) ? 45 : 0) + game.rng.next() * 6 + friend;
     if (score > bestScore) {
       bestScore = score;
       best = sp;
@@ -301,14 +344,15 @@ function arm(p: Player, f: Fighter) {
   inv.give(f.sidearm);
   inv.give('katana');
   // The lethal rides in the fourth slot: thrown with G, never switched to.
-  inv.give(f.lethal, lethalCount(f));
+  f.equippedLethal = f.lethal;
+  inv.give(f.equippedLethal, lethalCount(f));
   inv.select(0);
   p.speed = speedOf(f) * (f.rushUntil ? 1.2 : 1);
   gunKit?.setReloadSpeed(p, hasPerk(f, 'sleight') ? SLEIGHT : 1);
 }
 
 /** How many lethals a life (Warlord: one more). */
-const lethalCount = (f: Fighter) => (LETHAL_COUNT[f.lethal] ?? 1) + (hasPerk(f, 'warlord') ? 1 : 0);
+const lethalCount = (f: Fighter) => (LETHAL_COUNT[f.equippedLethal] ?? 1) + (hasPerk(f, 'warlord') ? 1 : 0);
 
 /** Revive a fighter at a spawn point, armed, protected for a moment. */
 function spawnAt(game: GameContext, f: Fighter, sp: SpawnPoint) {
@@ -324,6 +368,7 @@ function spawnAt(game: GameContext, f: Fighter, sp: SpawnPoint) {
   p.protect(1.5);
   f.diedAt = -1;
   f.spawnedAt = game.clock.now;
+  f.hurtAt = f.firedAt = -99;
   if (p.bot) bots.reset(p);
   else p.audio.play('respawn');
 }
@@ -340,130 +385,14 @@ function spawn(game: GameContext, f: Fighter) {
   spawnAt(game, f, pickSpawn(game, f.player));
 }
 
-/**
- * Whether a fighter may pick this weapon from the loadout (a primary, a sidearm or a lethal). All
- * of them, for now: progression hooks in here.
- */
-function canPick(_f: Fighter, _item: string): boolean {
-  return true;
-}
-
 /** Scavenger: an ammo bag gives back the lethals they've thrown. */
 function scavenge(p: Player) {
   const f = fighters.get(p.id);
   if (!f || !hasPerk(f, 'scavenger')) return;
-  const short = lethalCount(f) - p.inventory.count(f.lethal);
+  const short = lethalCount(f) - p.inventory.count(f.equippedLethal);
   if (short <= 0) return;
-  p.inventory.give(f.lethal, short);
+  p.inventory.give(f.equippedLethal, short);
   if (!p.bot) p.hud.pop('+LETHAL', { color: COLORS.gold });
-}
-
-function loadoutMenu(game: GameContext, f: Fighter) {
-  if (f.menu?.open) return;
-  const p = f.player;
-  // Just spawned (or waiting for the round): swap now; otherwise it's for the next life.
-  const pick = (name: string) => {
-    if (p.alive && (game.clock.now - f.spawnedAt < 5 || (isCase() && rounds.phase === 'prep'))) {
-      arm(p, f);
-      p.hud.toast(`${name} it is`);
-    } else p.hud.toast(`${name} next life`);
-  };
-  const entries = () =>
-    PRIMARIES.filter((id) => canPick(f, id)).map((id) =>
-      xp.gate(p, id, {
-        icon: feedIcon(id) ?? undefined,
-        label: WEAPONS[id].name,
-        note: BLURBS[id],
-        active: f.primary === id,
-        onSelect: () => {
-          f.primary = id;
-          f.chose = true;
-          f.menu?.close();
-          pick(WEAPONS[id].name);
-        },
-      }),
-    ); // [progression] locked: greyed out, refused
-  const sidearms = () =>
-    SIDEARMS.filter((id) => canPick(f, id)).map((id) =>
-      xp.gate(p, id, {
-        icon: feedIcon(id) ?? undefined,
-        label: WEAPONS[id].name,
-        note: BLURBS[id],
-        active: f.sidearm === id,
-        onSelect: () => {
-          f.sidearm = id;
-          f.menu?.update({ sections: sections() });
-          pick(WEAPONS[id].name);
-        },
-      }),
-    ); // [progression]
-  const lethals = () =>
-    (Object.keys(LETHALS) as Lethal[])
-      .filter((id) => canPick(f, id))
-      .map((id) =>
-        xp.gate(p, id, {
-          icon: feedIcon(id) ?? undefined,
-          label: LETHALS[id].name,
-          note: LETHAL_BLURBS[id],
-          active: f.lethal === id,
-          onSelect: () => {
-            f.lethal = id;
-            f.menu?.update({ sections: sections() });
-            pick(LETHALS[id].name);
-          },
-        }),
-      ); // [progression]
-  // A perk from each tier.
-  const perks = (tier: number) =>
-    PERK_TIERS[tier].map((id: PerkId) => ({
-      label: PERKS[id].name,
-      note: PERKS[id].blurb,
-      active: f.choice.perks[tier] === id,
-      onSelect: () => {
-        f.choice.perks[tier] = id;
-        f.menu?.update({ sections: sections() });
-        pick(PERKS[id].name);
-      },
-    }));
-  // Three killstreaks: a tap takes one, or puts one back.
-  const killstreaks = () =>
-    KILLSTREAK_IDS.map((id) => {
-      const k = KILLSTREAKS[id];
-      const mine = f.choice.killstreaks.includes(id);
-      return {
-        label: k.name,
-        note: k.blurb,
-        detail: `${k.kills} kills`,
-        active: mine,
-        onSelect: () => {
-          if (!mine && f.choice.killstreaks.length >= PICKS) {
-            p.hud.toast(`${PICKS} killstreaks at most: tap one of yours to put it back`);
-            return;
-          }
-          f.choice.killstreaks = mine ? f.choice.killstreaks.filter((x) => x !== id) : byCost([...f.choice.killstreaks, id]);
-          f.menu?.update({ sections: sections() });
-          pick(`Killstreaks (${f.choice.killstreaks.map((x) => KILLSTREAKS[x].name).join(', ') || 'none'})`);
-        },
-      };
-    });
-  // [progression] Outfits (the locked greyed out), and the sections all together.
-  const outfits = () => xp.outfits(p, f.outfit, (i) => ((f.outfit = i), f.menu?.update({ sections: sections() })));
-  const sections = () => [
-    { title: 'Primary', entries: entries() },
-    { title: 'Sidearm', entries: sidearms() },
-    { title: 'Lethal (G)', entries: lethals() },
-    ...PERK_TIERS.map((_, t) => ({ title: `Perk ${t + 1}`, entries: perks(t) })),
-    { title: `Killstreaks (pick ${PICKS})`, entries: killstreaks() },
-    outfits(),
-  ];
-  f.menu = p.hud.menu({
-    title: 'Pick your piece',
-    subtitle: `Level ${xp.level(p)}, more unlocking as you go. Your primary, your sidearm, your lethal, a perk from each tier, ${PICKS} killstreaks and your look; the katana comes along regardless.`, // [progression]
-    sections: sections(), // [progression]
-    onClose: () => {
-      f.menu = null;
-    },
-  });
 }
 
 /** Bots fill the match to the mode's size (in a team mode, each side to half of it); people take their places. */
@@ -524,6 +453,7 @@ function onDeath(game: GameContext, victim: Player, source: unknown, weapon: str
   const stopped = v.streak;
   v.streak = 0;
   v.diedAt = now;
+  if (v.menu?.open) loadouts.refresh(victim);
   v.uavUntil = 0;
   boardDirty = true;
   ammo.drop(victim.position);
@@ -534,6 +464,7 @@ function onDeath(game: GameContext, victim: Player, source: unknown, weapon: str
     k.kills++;
     k.streak++;
     k.best = Math.max(k.best, k.streak);
+    if (!killer.bot) game.clients.send(killer, 'cob.elimination', { name: victim.name, streak: k.streak });
     let points = 100;
     if (headshot) {
       k.headshots++;
@@ -655,6 +586,7 @@ function endMatch(game: GameContext, winner: Player | null, team?: Team, cheat =
   const won: Team | null = team ?? (teams && match.score[0] !== match.score[1] ? (match.score[0] > match.score[1] ? 0 : 1) : null);
   const top = winner ?? table[0]?.player ?? null;
   if (isCase()) rounds.end();
+  if (isZone()) zone.end();
   // Played out: any vote to skip it goes.
   vote.reset();
   // [progression] Each fighter's place, and whether they won (their side, in a team mode).
@@ -778,7 +710,7 @@ function scoreboard(game: GameContext, show = false) {
   const table = standings();
   const rows = (teams ? [...table].sort((a, b) => (a.team ?? 0) - (b.team ?? 0)) : table).map((f, i) => ({
     name: `${f.player.name}${f.player.bot ? ' ·bot' : ''}${isCase() && !f.player.alive && match.phase === 'playing' ? ' ✕' : ''}`,
-    values: isCase() ? [f.score, f.kills, f.deaths, f.plants + f.defuses] : [f.score, f.kills, f.deaths, f.best],
+    values: [f.score, f.kills, f.deaths, isCase() ? f.plants + f.defuses : isZone() ? fmt(f.control) : f.best],
     color: teams && f.team !== null ? TEAMS[f.team].color : i === 0 ? COLORS.gold : undefined,
     player: f.player,
   }));
@@ -792,12 +724,12 @@ function scoreboard(game: GameContext, show = false) {
         : coming
       : match.mode.id === 'ffa'
         ? `First to ${FFA_LIMIT} · ${fmt(left)} left`
-        : match.mode.id === 'tdm'
-          ? `${sides} · first to ${TDM_LIMIT} · ${fmt(left)} left`
+        : !isCase()
+          ? `${sides} · first to ${isZone() ? ZONE_LIMIT : TDM_LIMIT} · ${fmt(left)} left`
           : `${sides} · round ${rounds.round} · first to ${ROUNDS}`;
   game.hud.scoreboard({
     title: match.phase === 'over' ? `FINAL SCORES · ${where}` : `${where} · ${match.mode.name.toUpperCase()}`,
-    columns: isCase() ? ['Score', 'Kills', 'Deaths', 'Case'] : ['Score', 'Kills', 'Deaths', 'Streak'],
+    columns: ['Score', 'Kills', 'Deaths', isCase() ? 'Case' : isZone() ? 'Held' : 'Streak'],
     rows,
     footer,
     show,
@@ -806,16 +738,16 @@ function scoreboard(game: GameContext, show = false) {
 
 /** The team modes' bar across the top (hud.ts): the sides, their scores, the clock, what's happening. */
 function matchBar(game: GameContext) {
+  const limit = isCase() ? ROUNDS : isZone() ? ZONE_LIMIT : TDM_LIMIT;
   const side = (t: Team) => {
     const info = TEAMS[t];
-    const all = teamFighters(t);
     return {
       short: info.short,
       color: info.color,
       score: match.score[t],
       role: isCase() ? (t === rounds.attackers ? 'Attack' : 'Defend') : '',
-      cards: Array.from({ length: ROUNDS }, (_, i) => (i < match.score[t] ? 'won' : '')),
-      up: all.map((f) => (f.player.alive ? 'up' : 'down')),
+      pct: match.score[t] * 100 / limit,
+      up: isCase() ? teamFighters(t).map((f) => f.player.alive ? 'up' : 'down') : [],
     };
   };
   let clock: string;
@@ -836,64 +768,75 @@ function matchBar(game: GameContext) {
               ? `${TEAMS[r.result.winner].short} take round ${r.round}`
               : '';
   } else {
-    clock = fmt(Math.max(0, TIME_LIMIT[match.mode.id] - (game.clock.now - startedAt)));
-    state = 'live';
-    note = `First to ${TDM_LIMIT}`;
+    const left = TIME_LIMIT[match.mode.id] - (game.clock.now - startedAt);
+    clock = fmt(Math.ceil(Math.max(0, left)));
+    state = isZone() && zone.state === 'contested' ? 'contested' : left <= 10 ? 'urgent' : 'live';
+    note = isZone() ? ` · ${zone.site.label} · ${zone.seconds}s` : '';
   }
-  game.hud.widget('matchbar', { mode: match.mode.id, rounds: isCase(), a: side(0), b: side(1), clock, note, state });
+  const data = {
+    mode: match.mode.id, rounds: isCase(), a: side(0), b: side(1), clock, note, state,
+    goal: 'First to ' + limit, color: isZone() ? zone.color : COLORS.gold,
+    next: isZone() && zone.seconds <= 5 ? 'Next · ' + zone.next.label : '',
+  };
+  for (const f of fighters.values()) if (!f.player.bot) {
+    let action = isZone() ? zone.action(f) + note : note;
+    if (isCase() && rounds.phase === 'live' && f.team !== rounds.attackers) action = `Round ${rounds.round} · defend A and B`;
+    f.player.hud.widget('matchbar', { ...data, note: action, mine: f.team });
+  }
 }
 
-/** Each person's corner (the dossier widget, see hud.ts), their radar, their heartbeat. */
+function freeForAllBar(f: Fighter, table: Fighter[], left: number) {
+  const rival = table[0] === f ? table[1] : table[0];
+  const tied = rival && rival.kills === f.kills && rival.score === f.score && rival.deaths === f.deaths;
+  const rank = table.findIndex((v) => v.kills === f.kills && v.score === f.score && v.deaths === f.deaths) + 1;
+  const side = (short: string, role: string, color: string, score: number) => ({ short, role, color, score, pct: score * 100 / FFA_LIMIT });
+  f.player.hud.widget('matchbar', {
+    mode: 'ffa', rounds: false, mine: -1, note: '', next: '', clock: fmt(Math.ceil(Math.max(0, left))),
+    goal: 'First to ' + FFA_LIMIT, state: left <= 10 ? 'urgent' : 'live',
+    a: side('You', ordinal(rank) + ' of ' + table.length, COLORS.gold, f.kills),
+    b: side(rival?.player.name ?? 'Rival', tied ? 'Tied' : table[0] === f ? 'Runner-up' : 'Leader', '#73ebdc', rival?.kills ?? 0),
+  });
+}
+
+/** Each person's streaks, radar and heartbeat. Only changes go over the wire. */
 function personalHud(game: GameContext, f: Fighter, dt: number) {
   const p = f.player;
-  const table = standings();
-  const place = table.indexOf(f) + 1;
-  const leader = table[0];
   const now = game.clock.now;
   const teams = match.mode.teams && f.team !== null;
-  // Every tick: only what changed goes to their screen.
+  const jam = jammed(f, now);
   p.hud.widget('dossier', {
-    ffa: !teams,
-    kills: f.kills,
-    limit: FFA_LIMIT,
-    place: ordinal(place),
-    fighters: table.length,
-    leading: leader === f,
-    margin: f.kills - (table[1]?.kills ?? 0),
-    leader: leader.player.name,
-    leaderKills: leader.kills,
-    score: f.score,
-    teamName: teams ? TEAMS[f.team!].name : '',
-    teamColor: teams ? TEAMS[f.team!].color : '',
-    role: isCase() && teams ? (f.team === rounds.attackers ? 'Attacking' : 'Defending') : 'Team',
     carrier: isCase() && rounds.carrier === f ? 'Hold F at A or B' : '',
     ...streakCards(f),
     ready: streaks.ready(f),
     uav: Math.max(0, Math.ceil(f.uavUntil - now)),
-    uavFor: f.uavFor,
     counter: Math.max(0, Math.ceil(f.jamUntil - now)),
-    counterFor: f.jamFor,
-    jammed: jammed(f, now),
+    jammed: jam,
     rush: Math.max(0, Math.ceil(f.rushUntil - now)),
-    rushFor: RUSH,
   });
   // The radar: their side always (a team mode); enemies who just fired (unless they've Low
   // Profile), or all of them under a UAV (but those with Ghost). Jammed by the other side's
   // Counter-UAV, it shows nobody.
   const uav = f.uavUntil > now;
-  const jam = jammed(f, now);
-  const others = jam ? [] : [...fighters.values()].filter((e) => e !== f && e.player.alive);
+  const others = jam ? [] : [...fighters.values()].filter((e) => e !== f && e.player.alive && !e.player.spectating);
   const friends = teams ? others.filter((e) => !hostile(p, e.player)) : [];
   const foes = others.filter((e) => hostile(p, e.player) && ((uav && !hasPerk(e, 'ghost')) || (now - e.firedAt < 1.6 && !hasPerk(e, 'lowprofile'))));
-  const key = `${uav}|${jam}|${friends.map((b) => b.player.id).join(',')}|${foes.map((b) => b.player.id).join(',')}`;
+  const preview = isZone() && zone.seconds <= 5;
+  const planted = isCase() && rounds.phase === 'planted' ? rounds.planted?.site.name : undefined;
+  const key = `${isZone() ? zone.site.label + zone.state + preview : planted ?? ''}|${uav}|${jam}|${friends.map((b) => b.player.id).join(',')}|${foes.map((b) => b.player.id).join(',')}`;
   if (key !== f.radar) {
     f.radar = key;
-    // Top right, under their dossier (its streak and what the streak's earned).
+    // The map is local to each screen. Only the host chooses who can appear on it.
+    game.clients.send(p, 'cob.map', {
+      mode: match.mode.id, map: match.map.id,
+      ...(isZone() && { zone: zone.site.at, color: zone.color }),
+      ...(preview && { next: zone.next.at }),
+      ...(planted && { planted }),
+    });
     p.hud.radar({
-      at: 'top-right',
+      at: 'top-left',
       center: p,
-      range: 48,
-      blips: [...friends.map((e) => ({ at: e.player, color: TEAMS[f.team!].color, size: 4 })), ...foes.map((e) => ({ at: e.player, color: uav ? COLORS.pink : COLORS.red, size: 5 }))],
+      range: 39,
+      blips: [...friends.map((e) => ({ at: e.player, color: '#5fffe3', size: 5 })), ...foes.map((e) => ({ at: e.player, color: uav ? '#ff588a' : '#ff583e', size: 6 }))],
     });
   }
   // Low on health: a heartbeat.
@@ -918,7 +861,12 @@ function streakCards(f: Fighter) {
   const marks: Record<number, string> = {};
   for (const id of f.killstreaks) if (streakOn(id)) marks[streakCost(f, KILLSTREAKS[id].kills) - 1] = id;
   const length = Math.max(3, ...Object.keys(marks).map((i) => Number(i) + 1));
-  return { pips: streakPips(f.streak, marks, length), pipsClass: length > 5 ? 'long' : '', extra: Math.max(0, f.streak - length) };
+  const next = f.killstreaks.find((id) => streakOn(id) && streakCost(f, KILLSTREAKS[id].kills) > f.streak);
+  return {
+    pips: streakPips(f.streak, marks, length),
+    toward: next ? KILLSTREAKS[next].name : 'Streak',
+    progress: next ? `${f.streak} / ${streakCost(f, KILLSTREAKS[next].kills)}` : String(f.streak),
+  };
 }
 
 /** Down in The Briefcase: watch a teammate who's still up until the round's out. */
@@ -970,12 +918,14 @@ function skipMatch(game: GameContext) {
   voteNext = false;
   potgAt = -1;
   if (isCase()) rounds.end();
+  if (isZone()) zone.end();
   xp.matchOver([]); // [progression] no placing in a match skipped (what was earned in it is kept)
   for (const f of fighters.values()) {
     f.player.freeze(true);
     f.menu?.close();
     f.player.hud.progress(null);
   }
+  settings?.close();
   plan = nextPlan(game, true);
   game.hud.banner('SKIPPED', `The vote's in · next up: ${planName(plan)}`, { color: COLORS.gold, duration: SKIP_PAUSE - 0.3 });
   game.hud.feed([`The vote passed: ${was} skipped`]);
@@ -983,18 +933,23 @@ function skipMatch(game: GameContext) {
 }
 
 /** The menu's pictures: each mode's weapon, each map's own block. */
-const MODE_ICONS: Record<ModeId, IconRef> = { ffa: { item: 'pistol', view: 'side' }, tdm: { item: 'rifle', view: 'side' }, case: { item: 'briefcase' } };
-const MAP_ICONS: Record<string, IconRef> = { jackrabbit: { block: 'neon_cyan' }, kahuna: { block: 'thatch' }, hijacked: { block: 'porthole' } };
+const MODE_ICONS: Record<ModeId, IconRef> = { ffa: { item: 'pistol', view: 'side' }, tdm: { item: 'rifle', view: 'side' }, case: { item: 'briefcase' }, zone: { block: 'neon_yellow' } };
+const MAP_ICONS: Record<string, IconRef> = { jackrabbit: { block: 'neon_cyan' }, kahuna: { block: 'thatch' }, hijacked: { block: 'porthole' }, nukeblock: { block: 'siding_green' }, rust: { block: 'iron_block' }, pier: { block: 'arcade_screen' } };
 
 function matchMenu(game: GameContext, p: Player) {
   // Between matches, M brings back the vote on what's next.
   if (next.open) return next.offer(p);
+  if (match.phase !== 'playing') return;
   if (game.room === 'public') {
     // (`plan` is the match on now: the next is the rotation's after it.)
     p.hud.toast(`Public games go round the modes and maps · next: ${planName(ROTATION[(turn + 1) % ROTATION.length])} · V votes to skip this one`);
     return;
   }
-  if (settings?.open) return;
+  const owner = fighterOf(p);
+  if (settings?.open || !owner || owner.menu?.open) return;
+  owner.settingUp = true;
+  let skill = difficulty;
+  const presets = loadouts.presets(owner);
   const pick: MatchPlan = { mode: match.mode.id, map: match.map.id };
   const sections = (): MenuOptions['sections'] => [
     { title: 'Mode', entries: Object.values(MODES).map((m) => ({ icon: MODE_ICONS[m.id], label: m.name, note: m.goal, active: pick.mode === m.id, onSelect: () => ((pick.mode = m.id), settings?.update({ sections: sections() })) })) },
@@ -1008,6 +963,12 @@ function matchMenu(game: GameContext, p: Player) {
           note: planName(pick),
           onSelect: () => {
             plan = { ...pick };
+            if (skill !== difficulty) {
+              difficulty = skill;
+              for (const bot of game.bots.all) trainBot(game, bot);
+            }
+            presets.apply();
+            owner.chose = true;
             settings?.close();
             game.hud.feed([{ text: p.name, color: COLORS.gold }, ` started ${planName(plan)}`]);
             game.restart();
@@ -1015,14 +976,25 @@ function matchMenu(game: GameContext, p: Player) {
         },
       ],
     },
+    {
+      title: 'Bot difficulty',
+      entries: (Object.keys(SKILLS) as (keyof typeof SKILLS)[]).map((level) => ({
+        label: level, active: level === skill,
+        onSelect: () => { skill = level; settings?.update({ sections: sections() }); },
+      })),
+    },
+    { title: 'Loadout', entries: presets.entries(() => settings?.update({ sections: sections() })) },
   ];
   offered = true;
   settings = p.hud.menu({
     title: 'Your game',
+    view: { name: 'match', data: { initial: !owner.chose } },
     subtitle: 'Pick the mode and the map, then start: the match begins again with them. M brings this back.',
     sections: sections(),
     onClose: () => {
       settings = null;
+      owner.settingUp = false;
+      loadouts.finish(owner);
     },
   });
 }
@@ -1038,13 +1010,15 @@ export default defineServer(shared, {
     // A fresh game (a page can host one game after another): nothing carries over.
     match.fighters = fighters = new Map();
     match.phase = 'playing';
-    match.mode = MODES.ffa;
-    match.map = MAPS[0];
+    // Private rooms open with the new objective ready to play. The public rotation still starts on Jackrabbit Lane.
+    plan = game.room === 'public' ? ROTATION[0] : { mode: 'zone', map: 'pier' };
+    match.mode = MODES[plan.mode];
+    match.map = mapById(plan.map) ?? MAPS[0];
     running = false;
     briefcase = null;
-    plan = ROTATION[0];
     turn = 0;
     offered = false;
+    difficulty = 'Regular';
     settings = null;
     skipped = false;
     watching.clear();
@@ -1054,6 +1028,11 @@ export default defineServer(shared, {
     gunKit = guns.of(game);
     // [progression] XP, levels and unlocks: before the game's own listeners (the kill that ends a match still counts).
     xp = setupProgression(game);
+    loadouts = new Loadouts(game, xp, (f) => {
+      spawn(game, f);
+      f.player.hud.banner(match.map.name, match.mode.name + ' · ' + match.mode.goal, { duration: 2.3, color: COLORS.gold });
+      f.player.audio.play('match_start');
+    }, () => isCase() && rounds.phase === 'prep', arm);
     // (Its voices are each screen's, `client/sounds.ts`: played here by name.)
     game.hud.define('dossier', DOSSIER);
     game.hud.define('matchbar', MATCHBAR);
@@ -1063,6 +1042,12 @@ export default defineServer(shared, {
     navs = new Map(MAPS.map((m) => [m.id, navGrid(game, { bounds: m.bounds })]));
     bots = makeBots(game, () => navs.get(match.map.id) ?? null, hotspots);
     bots.supplies = ammo;
+    wheel = new PierWheel(game);
+    zone = new HotZone(game, (f) => {
+      f.score += 50;
+      boardDirty = true;
+      if (!f.player.bot) xp.earn(f.player, 50, 'ZONE HELD');
+    });
     rounds = new CaseRounds(game, { spawnAt: (f, at) => spawnAt(game, f, at), award, endMatch: (t) => endMatch(game, null, t) });
     streaks = new Streaks(game, { bots, award });
     mortars = new Mortars(game, (p) => streaks.aloft(p));
@@ -1074,7 +1059,7 @@ export default defineServer(shared, {
     bots.aloft = (p) => streaks.aloft(p);
     streaks.setup();
     // (Development: tests reach the match and the streaks.)
-    if (import.meta.env.DEV) (globalThis as unknown as { __cob: unknown }).__cob = { match, streaks, bots, reward: (f: Fighter, id: KillstreakId) => reward(game, f, id) };
+    if (import.meta.env.DEV) (globalThis as unknown as { __cob: unknown }).__cob = { match, zone, streaks, bots, reward: (f: Fighter, id: KillstreakId) => reward(game, f, id) };
     vote = skipVote(game, {
       people: () => [...match.fighters.values()].map((f) => f.player),
       // Between The Briefcase's rounds it stays open: that's when people have a moment to vote.
@@ -1095,11 +1080,11 @@ export default defineServer(shared, {
         game.store.delete(`stats:${player.adopted}`);
       }
       const f = fighters.get(player.id) ?? addFighter(game, player);
-      if (player.bot) bots.add(player as Bot, 0.3 + game.rng.next() * 0.5);
+      if (player.bot) trainBot(game, player as Bot);
       if (running && match.phase === 'playing') spawn(game, f);
       if (!player.bot) {
         // (Between matches: the vote on what's next; the loadout comes with the next match.)
-        if (running && match.phase === 'playing') loadoutMenu(game, f);
+        if (running && match.phase === 'playing' && !isCase()) loadouts.open(f);
         next.offer(player);
         balanceBots(game);
         game.hud.feed([{ text: player.name, color: nameColor(player, COLORS.gold) }, ` rolled into ${match.map.name}`]);
@@ -1113,7 +1098,10 @@ export default defineServer(shared, {
     });
     game.events.on('playerLeave', ({ player }) => {
       const f = fighters.get(player.id);
-      f?.menu?.close();
+      if (f) {
+        loadouts.leave(f);
+        if (f.settingUp) settings?.close();
+      }
       fighters.delete(player.id);
       watching.delete(player.id);
       streaks.died(player);
@@ -1170,7 +1158,7 @@ export default defineServer(shared, {
       run: ([id], g, p) => {
         const f = fighterOf(p);
         if (!f || !isKillstreak(id)) return `killstreaks: ${KILLSTREAK_IDS.join(', ')}`;
-        if (!streakOn(id)) return `the ${KILLSTREAKS[id].name} is for the free-for-all and Team Deathmatch`;
+        if (!streakOn(id)) return `the ${KILLSTREAKS[id].name} is unavailable in The Briefcase`;
         reward(g, f, id);
         return isStreak(id) ? `${STREAKS[id].name} ready: press 5` : `${KILLSTREAKS[id].name}`;
       },
@@ -1205,11 +1193,11 @@ export default defineServer(shared, {
       },
     });
     game.commands.register('mode', {
-      usage: '<ffa|tdm|case> [jackrabbit|kahuna|hijacked]',
+      usage: '<ffa|tdm|zone|case> [map]',
       help: 'Start a match of this mode (on this map)',
       cheat: true,
       run: ([m, where], g) => {
-        if (!m || !(m in MODES)) return `modes: ${Object.keys(MODES).join(', ')}`;
+        if (!m || !Object.hasOwn(MODES, m)) return `modes: ${Object.keys(MODES).join(', ')}`;
         if (where && !mapById(where)) return `maps: ${MAPS.map((x) => x.id).join(', ')}`;
         plan = { mode: m as ModeId, map: where ?? match.map.id };
         g.restart();
@@ -1220,6 +1208,9 @@ export default defineServer(shared, {
 
   start(game) {
     xp.matchStart(); // [progression]
+    loadouts.reset();
+    settings = null;
+    boardAt = -1;
     running = true;
     match.phase = 'playing';
     skipped = false;
@@ -1232,6 +1223,8 @@ export default defineServer(shared, {
     // The match planned: its mode, its map (the bots' grid and hotspots with it).
     match.mode = MODES[plan.mode];
     match.map = mapById(plan.map) ?? MAPS[0];
+    game.env.time = match.map.time;
+    wheel.start(match.map.id === 'pier');
     match.score = [0, 0];
     hotspots.splice(0, hotspots.length, ...match.map.hotspots);
     // Newcomers come in there, and the home page looks at it.
@@ -1247,13 +1240,15 @@ export default defineServer(shared, {
     ammo.clear();
     nextBriefcase = game.clock.now + 35;
     for (const f of fighters.values()) {
-      Object.assign(f, { kills: 0, deaths: 0, score: 0, streak: 0, best: 0, headshots: 0, plants: 0, defuses: 0, diedAt: -1, uavUntil: 0, uavFor: 0, rushUntil: 0, jamUntil: 0, jamFor: 0, streaks: [], firedAt: -99, radar: '', multi: 0 });
+      Object.assign(f, { menu: null, settingUp: false, staging: false, lastKillAt: -99, kills: 0, deaths: 0, score: 0, streak: 0, best: 0, headshots: 0, plants: 0, defuses: 0, control: 0, diedAt: -1, uavUntil: 0, uavFor: 0, rushUntil: 0, jamUntil: 0, jamFor: 0, streaks: [], firedAt: -99, radar: '', multi: 0 });
     }
     for (const p of game.players) if (!fighters.has(p.id)) addFighter(game, p);
+    if (isZone()) zone.start();
     if (match.mode.teams) formTeams(game);
     else clearTeams();
     balanceBots(game);
-    bots.rules = match.mode.id === 'ffa' ? null : { hostile: (bot, other) => hostile(bot, other), goal: (bot, mind) => (isCase() ? rounds.goal(bot, mind) : null) };
+    if (match.mode.teams) balanceSkills(game);
+    bots.rules = match.mode.id === 'ffa' ? null : { hostile: (bot, other) => hostile(bot, other), goal: (bot, mind) => (isCase() ? rounds.goal(bot, mind) : isZone() ? zone.goal(bot) : null) };
     const where = match.map.name.toUpperCase();
     if (isCase()) {
       // The rounds put everyone where they start.
@@ -1273,13 +1268,24 @@ export default defineServer(shared, {
       game.hud.banner(where, match.mode.id === 'ffa' ? `Free-for-all · first to ${FFA_LIMIT}` : `${match.mode.name} · ${match.mode.goal}`, { color: COLORS.gold, duration: 3 });
       game.audio.play('match_start');
     }
-    // Their own copy of the bar says which side is theirs.
-    if (match.mode.teams) for (const f of fighters.values()) if (!f.player.bot && f.team !== null) f.player.hud.widget('matchbar', { mine: f.team });
-    for (const f of fighters.values()) if (!f.player.bot && !f.chose) loadoutMenu(game, f);
+    // In a private room the host picks the match first. Never stack two mouse-owning menus.
+    for (const f of fighters.values()) if (!f.player.bot && !f.chose) {
+      if (isCase()) f.chose = true;
+      else if (game.room === 'public' || offered) loadouts.open(f);
+    }
   },
 
   update(game, dt) {
     const now = game.clock.now;
+    wheel.update();
+    // A solo visitor can compare kits without burning match time. In a live room play continues.
+    const people = next.people();
+    if (match.phase === 'playing' && people.length && people.every((p) => fighterOf(p)?.staging)) {
+      startedAt += dt;
+      nextBriefcase += dt;
+      bots.update(dt, true);
+      return;
+    }
     const between = isCase() && (rounds.phase === 'prep' || rounds.phase === 'post');
     bots.update(dt, match.phase !== 'playing' || between);
     if (isCase() && match.phase === 'playing') rounds.driveBots(bots);
@@ -1333,13 +1339,18 @@ export default defineServer(shared, {
     // Respawns (not in The Briefcase: the down watch a teammate), streak timers, the edge of the map.
     for (const f of fighters.values()) {
       const p = f.player;
+      loadouts.observe(f);
       if (!p.bot && p.input.pressed('KeyM', { dead: true })) matchMenu(game, p);
       if (!p.alive) {
         if (f.diedAt < 0) f.diedAt = now;
         // KILLCAM hook (killcam.ts): the respawn (or the round's spectating) waits for the kill cam.
         if (isCase()) {
           if (!p.bot && now - f.diedAt >= RESPAWN && !killcamHolds(game, p)) spectate(f);
-        } else if (now - f.diedAt >= RESPAWN && !killcamHolds(game, p)) spawn(game, f);
+        } else {
+          if (!p.bot && f.chose && p.input.pressed('KeyL', { dead: true })) loadouts.open(f);
+          // A player editing their next kit waits off the field after a death. The match continues.
+          if (now - f.diedAt >= RESPAWN && !loadouts.editing(p) && !killcamHolds(game, p)) spawn(game, f);
+        }
         if (!p.bot) personalHud(game, f, dt);
         continue;
       }
@@ -1354,16 +1365,19 @@ export default defineServer(shared, {
       // Fallen out of the map, or overboard (an achievement, a hidden one).
       if (q.y < (match.map.sea ?? match.map.bounds.min.y - 4)) {
         p.damage(1000, { source: 'world', knockback: 0 });
-        if (match.map.sea !== undefined && !p.bot) p.achieve('sleeps_with_the_fishes');
+        if (match.map.id === 'hijacked' && !p.bot) p.achieve('sleeps_with_the_fishes');
       }
       if (!p.bot) {
-        if (p.input.pressed('KeyL')) loadoutMenu(game, f);
+        if (!p.vehicle && p.input.pressed('KeyL')) loadouts.open(f);
         personalHud(game, f, dt);
       }
     }
 
     if (isCase()) rounds.update(dt);
-    else updateBriefcase(game);
+    else if (isZone()) {
+      const won = zone.update(dt);
+      if (won !== null) return endMatch(game, null, won);
+    } else updateBriefcase(game);
     potg.update();
     ammo.update();
     if (match.phase !== 'playing') return;
@@ -1376,11 +1390,14 @@ export default defineServer(shared, {
     const second = Math.floor(now);
     if (second !== lastSecond) {
       lastSecond = second;
-      if (match.mode.id === 'ffa') game.hud.objective(`${fmt(left)} · First to ${FFA_LIMIT}`);
       if (left <= 10.5 && left > 0) game.audio.play('countdown');
       boardDirty = true;
     }
     if (match.mode.teams) matchBar(game);
+    else if (boardDirty) {
+      const table = standings();
+      for (const f of table) if (!f.player.bot) freeForAllBar(f, table, left);
+    }
     if (boardDirty && now - boardAt > 0.25) {
       boardDirty = false;
       boardAt = now;

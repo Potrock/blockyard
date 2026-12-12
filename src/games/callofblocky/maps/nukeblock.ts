@@ -600,6 +600,7 @@ export const NUKEBLOCK: MapSpec = {
   id: 'nukeblock',
   name: 'Nukeblock',
   blurb: 'A model town on a test range, two houses and a bus',
+  time: 0.335,
   floorY: FLOOR,
   structures: [build(), shotTower()],
   // The town is level with the plain; mesas stand round the range in the haze.
@@ -635,6 +636,12 @@ export const NUKEBLOCK: MapSpec = {
   // Up the street from the bus, the houses either side, the camper at the far end.
   home: { x: 0.5, y: FLOOR + 0.05, z: OZ + 14.5, yaw: 0 },
   overview: { position: { x: 30, y: FLOOR + 38, z: OZ + 58 }, target: { x: 0, y: FLOOR + 4, z: OZ - 4 } },
+  zones: [
+    { label: 'Crossroads', at: spot(2, FLOOR, 0) },
+    { label: 'Green house', at: spot(-23, FLOOR, -3) },
+    { label: 'Turnaround', at: spot(0, FLOOR, -19) },
+    { label: 'Yellow house', at: spot(23, FLOOR, 3) },
+  ],
   hotspots: [
     spot(0, FLOOR, 0),
     spot(-22, FLOOR, 0),

@@ -1,4 +1,13 @@
-import type { FeedPart, HudTheme, IconRef, MarkerOptions, Vec3 } from '../types';
+import type { FeedPart, HudTheme, IconRef, MarkerOptions, MenuOptions, Vec3 } from '../types';
+
+/** A game's own presentation of a server menu. The platform still owns input, closing and callbacks. */
+export type MenuView = (root: HTMLElement, close: () => void) => {
+  update(options: Readonly<MenuOptions>): void;
+  dispose?(): void;
+};
+
+/** Draw inside the radar, below the grid and blips. The origin is the radar centre, in pixels. */
+export type RadarBackground = (ctx: CanvasRenderingContext2D, center: Readonly<Vec3>, heading: number, pixelsPerBlock: number, radius: number) => void;
 
 /**
  * Where a HUD layer stacks, from the bottom:
@@ -39,6 +48,10 @@ export interface ClientHud {
    * restyles a kit's elements as it does the platform's). Returns a function that takes it out.
    */
   style(css: string): () => void;
+  /** Register a layout for menus with this view name, once in setup. Each open menu gets its own instance. */
+  menuView(name: string, mount: MenuView): void;
+  /** Give the standard radar a map. The host still controls which blips are visible. */
+  radarBackground(draw: RadarBackground): void;
   readonly crosshair: HudCrosshair;
   /** An icon (a sprite, a block, a picture of a model) as an image: blank until it's ready, filled in then. */
   icon(ref: IconRef): HTMLImageElement;

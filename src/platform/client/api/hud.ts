@@ -1,4 +1,4 @@
-import type { ClientHud, HudCrosshair, HudPlace } from '../../api/client/hud';
+import type { ClientHud, HudCrosshair, HudPlace, MenuView, RadarBackground } from '../../api/client/hud';
 import type { HudTheme, IconRef } from '../../api/types';
 import type { Hud } from '../../ui/hud';
 import type { GameHud } from '../../ui/hudkit';
@@ -49,6 +49,14 @@ export class ClientHudService implements ClientHud {
     return this.game.icon('img', ref);
   }
 
+  menuView(name: string, mount: MenuView) {
+    this.game.menuViews.set(name, mount);
+  }
+
+  radarBackground(draw: RadarBackground) {
+    this.game.radarBackground = draw;
+  }
+
   progress(fraction: number | null, opts?: { color?: string }) {
     this.game.progress(fraction, opts);
   }
@@ -90,6 +98,8 @@ export class ClientHudService implements ClientHud {
 
   /** The game's over on this screen: its stylesheets go (its layers go with the HUD). */
   dispose() {
+    this.game.menuViews.clear();
+    this.game.radarBackground = null;
     for (const s of this.sheets) s.remove();
     this.sheets.clear();
   }

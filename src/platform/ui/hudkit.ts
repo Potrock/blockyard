@@ -4,6 +4,7 @@ import { mergeData, plainRecord, scopeCss, WIDGET_ANCHORS, type PlainData, type 
 import { compileWidget, WidgetView, type CompiledWidget } from './widgets';
 import type { FeedPart, HudApi, HudTheme, IconRef, MarkerOptions, MenuEntry, MenuHandle, MenuOptions, ScreenOptions, Vec3, WidgetAnchor } from '../api/types';
 import type { AnchorRef, RadarWire } from '../net/protocol';
+import type { MenuView, RadarBackground } from '../api/client/hud';
 
 interface Marker {
   el: HTMLElement;
@@ -119,6 +120,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
   private markersEl: HTMLElement;
   private markers = new Map<string, Marker>();
   private radarCanvas: HTMLCanvasElement;
+  radarBackground: RadarBackground | null = null;
   /** The widget place the radar sits in (null: its own corner). */
   private radarAt: WidgetAnchor | null = null;
   private radarData: RadarWire | null = null;
@@ -521,6 +523,14 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
     c.arc(0, 0, R, 0, Math.PI * 2);
     c.fillStyle = 'rgba(6, 14, 20, 0.62)';
     c.fill();
+    if (this.radarBackground) {
+      c.save();
+      c.clip();
+      this.radarBackground(c, center, heading, R / d.range, R);
+      c.restore();
+      c.beginPath();
+      c.arc(0, 0, R, 0, Math.PI * 2);
+    }
     c.strokeStyle = 'rgba(140, 220, 255, 0.35)';
     c.lineWidth = 1.5;
     c.stroke();
@@ -751,6 +761,8 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
     return close;
   }
 
+  readonly menuViews = new Map<string, MenuView>();
+
   menu(opts: MenuOptions): MenuHandle {
     let current = { ...opts };
     let open = true;
@@ -812,10 +824,14 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
     el.onclick = (ev) => {
       if (ev.target === el) close();
     };
-    render();
+    const mount = opts.view && this.menuViews.get(opts.view.name);
+    const view = mount?.(el, close);
+    if (view) view.update(current);
+    else render();
     window.addEventListener('keydown', onKey, true);
     this.unhooks.set(el, () => {
       open = false;
+      view?.dispose?.();
       window.removeEventListener('keydown', onKey, true);
       this.unhooks.delete(el);
     });
@@ -826,7 +842,9 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
       update: (o) => {
         current = { ...current, ...o };
         // (A new title or subtitle alone, a countdown say, leaves the entries as they are.)
-        if (open) (o.sections ? render : head)();
+        if (!open) return;
+        if (view) view.update(current);
+        else (o.sections ? render : head)();
       },
       close,
       get open() {

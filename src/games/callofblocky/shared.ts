@@ -6,11 +6,11 @@ import meta from './meta';
 import { peek } from './peek';
 import { chopperVehicle, missileVehicle } from './streaks/flight';
 
-export const COLORS = { gold: '#ffcc00', red: '#e63946', ink: '#111111', cream: '#fdf1d6', pink: '#ff5c8a', teal: '#1fa3a0' };
+export const COLORS = { gold: '#ffb32d', red: '#ff5367', ink: '#061426', cream: '#fff9ee', pink: '#ff709d', teal: '#55e4ce' };
 
 /**
  * The maps (every screen builds them all, far apart in one world, and shoots into them: map.ts),
- * how fighters move (each screen predicts its own: sprint, slide, mantle), and the comic-book HUD.
+ * how fighters move (each screen predicts its own: sprint, slide, mantle), and the in-match HUD.
  */
 export const shared = defineShared({
   ...meta,
@@ -19,26 +19,16 @@ export const shared = defineShared({
   // The killstreaks you steer (`streaks/flight.ts`): each pilot's screen flies theirs ahead of the server.
   vehicles: { hellstorm: missileVehicle, chopper: chopperVehicle },
   world: {
-    seed: WORLD.seed,
-    // No landscape to make: the maps and their backdrops stand on a plain ground over the void,
-    // deep enough for Jackrabbit Lane's storm drain, and nothing past the haze is loaded (so only
-    // the map being played is: the others are hundreds of blocks away).
-    terrain: 'void',
-    ground: { y: WORLD.floorY - 1, top: 'grass_block', fill: 'dirt', depth: 10 },
-    maxViewDistance: 10,
-    structures: WORLD.structures,
-    terraform: WORLD.terraform,
+    ...WORLD,
     // The home page looks down Jackrabbit Lane from the west end, toward the diner (fighters
     // spawn at their map's spawns; a match on another map moves this there: `world.spawn`).
     spawn: { x: MAPS[0].home.x, y: MAPS[0].home.y, z: MAPS[0].home.z },
     spawnYaw: MAPS[0].home.yaw,
-    showcase: { eye: { x: -26, y: 79, z: 4 }, target: { x: 9, y: 73, z: -15 } },
-    time: WORLD.time,
-    freezeTime: true,
+    showcase: { eye: { x: -18, y: 76, z: 8 }, target: { x: 12, y: 68, z: -6 } },
     // Walls, roofs, cars, the diner: shot into, pixel by pixel (each gun's `carve`). The ground
     // layer and everything below it (the storm drain, the drained pool) stay whole, so nobody
     // shoots their way out of a map. A restart puts it all back.
-    destructible: { above: WORLD.floorY - 1 },
+    destructible: { above: WORLD.ground.y },
   },
   player: {
     health: 100,
@@ -70,11 +60,9 @@ export const shared = defineShared({
     healthBars: true,
     nameTags: 'sight',
     theme: {
-      display: "'Bangers', 'Impact', 'Arial Black', sans-serif",
-      text: "'Archivo', 'Helvetica Neue', system-ui, sans-serif",
-      fonts: ['Bangers', 'Archivo'],
-      colors: { accent: COLORS.gold, ink: COLORS.ink, paper: COLORS.cream, text: COLORS.ink, danger: COLORS.red, good: COLORS.gold },
-      // The comic-book look: ink outlines, hard shadows, paper panels.
+      display: "'Anton', Impact, 'Arial Narrow', sans-serif",
+      text: "'Inter', system-ui, sans-serif",
+      colors: { accent: COLORS.gold, ink: COLORS.ink, paper: '#08192deb', text: COLORS.cream, danger: COLORS.red, good: COLORS.teal },
       css: hudCss,
     },
   },

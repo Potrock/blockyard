@@ -578,6 +578,7 @@ export const RUST: MapSpec = {
   id: 'rust',
   name: 'Rust',
   blurb: 'An oil yard in the desert, a tower in the middle',
+  time: 0.667,
   floorY: FLOOR,
   structures: [build(), farDerrick()],
   // The yard is level with the plain; mesas stand round the desert in the haze.
@@ -632,6 +633,12 @@ export const RUST: MapSpec = {
   // From the south-east, past the pump house's corner, up at the tower.
   home: { x: 12.5, y: FLOOR + 0.05, z: OZ + 14.5, yaw: yawTo(12, 14, 0, 0) },
   overview: { position: { x: -46, y: FLOOR + 42, z: OZ + 52 }, target: { x: 0, y: FLOOR + 6, z: OZ } },
+  zones: [
+    { label: 'Tower', at: spot(3, FLOOR, -4) },
+    { label: 'Pump house', at: spot(24, FLOOR, 2) },
+    { label: 'South yard', at: spot(-1, FLOOR, 19) },
+    { label: 'Pumpjack', at: spot(-20, FLOOR, 9) },
+  ],
   hotspots: [
     spot(0, CROW, 0),
     spot(-2, DECK2, -3),

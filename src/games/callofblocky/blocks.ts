@@ -49,6 +49,29 @@ const TIKI_FACE = {
   palette: { B: '#3b2412', d: '#7a4a24', Y: '#f2c418', K: '#111111', W: '#f4efe2' },
 };
 
+/** A sunset race on the arcade cabinets. The two white road markings converge at the horizon. */
+const ARCADE = {
+  pixels: [
+    'BBBBBBBBBBBBBBBB',
+    'BKKCKKKKKKKKKKKB',
+    'BKKKKKKKKKKKCKKB',
+    'BKKKKKYYYYKKKKKB',
+    'BKKKKYYYYYYKKKKB',
+    'BKKKKPPPPPPKKKKB',
+    'BPPKKRRRRRRKKPPB',
+    'BKKKKKPPPPKKKKKB',
+    'BCCCCCKKKKCCCCCB',
+    'BKKKCWKKKKWCKKKB',
+    'BKKCWKKKKKKWCKKB',
+    'BKCWKKKKKKKKWCKB',
+    'BCWKKKKKKKKKKWCB',
+    'BWKKKKKKKKKKKKWB',
+    'BBBBBBBBBBBBBBBB',
+    'BBCCBBPPBBCCBBBB',
+  ],
+  palette: { B: '#101022', K: '#39286b', P: '#ff5791', R: '#ff926e', Y: '#ffe139', C: '#0dfad2', W: '#fffade' },
+};
+
 /** The drive-thru menu: a black board, BIG KAHUNA across the top, burgers and prices. */
 const MENU = {
   pixels: [
@@ -162,6 +185,7 @@ export const BLOCKS: Record<string, BlockDefinition> = {
   bamboo_pole: { texture: { top: bambooEnd, bottom: bambooEnd, side: bambooSide }, shape: 'post', facing: 'axis', hardness: 1 },
   tiki: { texture: { front: TIKI_FACE, all: WOOD }, facing: true, hardness: 1.5 },
   chain_link: { texture: { paint: (x: number, y: number) => ((x + y) % 5 === 0 || (x - y + 20) % 5 === 0 ? '#a3a9b0' : null) }, shape: 'pane', transparency: 'cutout', hardness: 1 },
+  arcade_screen: { texture: { north: ARCADE, south: ARCADE, all: { color: '#19142d', noise: 0.1 } }, glow: .65, light: 5, hardness: .8 },
   menu_board: { texture: { front: MENU, all: { color: '#2b2b2e', noise: 0.1 } }, boxes: [[0, 0, 7, 16, 16, 9]], facing: true, hardness: 1 },
   teak: { texture: teak, hardness: 1 },
   teak_slab: { label: 'Teak Slab', texture: teak, shape: 'slab', full: 'teak', hardness: 1 },

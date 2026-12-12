@@ -74,6 +74,13 @@ export function throwables(): ClientKit {
   return {
     name: 'items.throwables',
     kind: 'throwable',
+    dispose() {
+      // A room change reuses the kit. Its lookup and collision callbacks belong to the
+      // old client, whose world has been freed by the time the next room starts.
+      ctl = null;
+      flights = null;
+      taken = replayId = 0;
+    },
     setup(client) {
       start(client);
       // Someone else's throw (ours flies already): flown here from the host's word.

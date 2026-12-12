@@ -70,7 +70,7 @@ Choose **Browse games** on the home page or press `/`. Search for a title, sport
 
 | Game | What it is |
 | --- | --- |
-| **[Call of Blocky](https://blockyard.gg/?game=callofblocky)** | A fast pulp shooter against bots and people. The modes are free-for-all, Team Deathmatch (the Suits against the Shirts) and The Briefcase (plant it or stop it). The maps are Jackrabbit Lane (a Nuketown-style cul-de-sac), Big Kahuna Burger, Hijacked (a yacht at sea), Nukeblock (a 1960s model town on a test range: two houses, a school bus and a lot of mannequins), and Rust (a desert oil yard with a drilling tower in the middle). You get rifles (the FAMAS among them), SMGs, shotguns, snipers, a machine gun, revolvers and a katana, plus frags and Molotovs. Bullets carve through walls. Killstreaks go up to a Hellstorm missile and an Attack Chopper you fly. There are also XP levels with unlocks, a killcam, and a Play of the Game at the end of every match. |
+| **[Call of Blocky](https://blockyard.gg/?game=callofblocky)** | A fast pulp shooter for friends and bots. Play Free-for-all, Team Deathmatch, The Briefcase or Hot Zone across six arenas, from the burger joint on Big Kahuna to the arcade and Ferris wheel on Neon Pier. In Hot Zone the point moves every 36 seconds. First team to hold it for 90 uncontested seconds wins. Edit three saved loadouts with L, start a custom match with your choice of map and bot difficulty, or vote on what to play next. Matches feature destructible cover, XP unlocks, killstreaks, a killcam and Play of the Game. |
 | **[Blockfront II](https://blockyard.gg/?game=blockfront)** | Third-person battles, the Rebels against the Empire, in Conquest (five command posts, 250 tickets) or Heroes vs Villains. Troopers, Heavies and Specialists carry blasters that overheat. Battle points buy a hero: Luke Skyblocker, Ben Kenoblock, Darth Voxel, Emperor Palpablock, Chewblocca or Boba Fetch. Heroes have sabers that deflect bolts, Force powers and a floaty Force jump. The maps are Mos Blockley Spaceport and Frostline Base. |
 | **[Block Jam](https://blockyard.gg/?game=blockjam)** | Two-on-two arcade basketball with four two-minute quarters. Dunk, block shots and sink three baskets in a row to catch fire. Bots fill open spots. |
 | **[Block Ice](https://blockyard.gg/?game=blockice)** | Two-on-two hockey with a goalie on each side. Pass, check and shoot through three two-minute periods. A tie goes to sudden death. |
@@ -89,6 +89,8 @@ Each game's controls are on the home page and in its pause menu (Escape), along 
 ### Call of Blocky
 
 <p>
+  <img src="docs/media/cob-pier.webp" alt="The Ferris wheel and ticket booths on Neon Pier at sunset" width="49%">
+  <img src="docs/media/cob-zone.webp" alt="The Suits and the Shirts converge on the Hot Zone outside the arcade" width="49%">
   <img src="docs/media/cob-fp-street.webp" alt="First person: the Wolf drum-fed Tommy gun firing down Jackrabbit Lane, bullets chipping the burger truck" width="49%">
   <img src="docs/media/cob-fp-yacht.webp" alt="First person: the Marsellus machine gun firing up at an Attack Chopper from the yacht's sun deck on Hijacked" width="49%">
   <img src="docs/media/cob-hellstorm.webp" alt="The Hellstorm killstreak's nose camera, guided down onto the cul-de-sac with three targets boxed" width="49%">

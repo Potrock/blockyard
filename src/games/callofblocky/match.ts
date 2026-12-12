@@ -22,10 +22,14 @@ export interface Fighter {
   /** The Briefcase: cases planted and defused. */
   plants: number;
   defuses: number;
+  /** Seconds personally spent holding a zone without opposition. */
+  control: number;
   primary: Primary;
   sidearm: Sidearm;
   /** Their lethal (thrown with G), a few a life. */
   lethal: Lethal;
+  /** The current life keeps its own supply when a different kit is queued. */
+  equippedLethal: Lethal;
   outfit: number;
   /** Their side in a team mode (null in a free-for-all). */
   team: Team | null;
@@ -58,6 +62,9 @@ export interface Fighter {
   radar: string;
   heartbeat: number;
   chose: boolean;
+  settingUp: boolean;
+  /** The initial screen has acknowledged taking this player out of play. */
+  staging: boolean;
 }
 
 export const match = {
@@ -65,7 +72,7 @@ export const match = {
   mode: MODES.ffa as Mode,
   map: MAPS[0] as MapSpec,
   phase: 'playing' as 'playing' | 'over',
-  /** The teams' scores: kills in Team Deathmatch, rounds in The Briefcase. */
+  /** The teams' scores: kills in Team Deathmatch, rounds in The Briefcase, seconds in Hot Zone. */
   score: [0, 0] as [number, number],
 };
 

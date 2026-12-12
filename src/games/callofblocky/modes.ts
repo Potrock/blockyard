@@ -3,7 +3,7 @@
  * the rules are the server's (`server.ts`, and `briefcase.ts` for The Briefcase's rounds).
  */
 
-export type ModeId = 'ffa' | 'tdm' | 'case';
+export type ModeId = 'ffa' | 'tdm' | 'case' | 'zone';
 
 export interface Mode {
   id: ModeId;
@@ -20,12 +20,16 @@ export interface Mode {
 /** First to this many kills (free-for-all), or team kills (Team Deathmatch). */
 export const FFA_LIMIT = 25;
 export const TDM_LIMIT = 75;
+/** Seconds of uncontested control to win Hot Zone. */
+export const ZONE_LIMIT = 90;
+export const ZONE_RADIUS = 4.75;
 /** The Briefcase: first to this many rounds; sides swap after `ROUNDS - 1` rounds. */
 export const ROUNDS = 4;
 
 export const MODES: Record<ModeId, Mode> = {
   ffa: { id: 'ffa', name: 'Free-for-all', goal: `First to ${FFA_LIMIT} kills`, teams: false, fighters: 6 },
   tdm: { id: 'tdm', name: 'Team Deathmatch', goal: `First team to ${TDM_LIMIT} kills`, teams: true, fighters: 8 },
+  zone: { id: 'zone', name: 'Hot Zone', goal: `Hold the moving zone for ${ZONE_LIMIT} seconds`, teams: true, fighters: 8 },
   case: { id: 'case', name: 'The Briefcase', goal: `Plant it or stop it · first to ${ROUNDS} rounds`, teams: true, fighters: 8 },
 };
 
@@ -50,32 +54,20 @@ export const TEAMS: [TeamInfo, TeamInfo] = [
   { name: 'The Shirts', short: 'SHIRTS', color: '#2ec4b6', outfits: [2, 4, 5, 7, 8] },
 ];
 
+/** The three saved kits, in menu order. */
+export const BUILD_NAMES = ['Assault', 'Ghost', 'Enforcer'] as const;
+
 /** A match: a mode on a map (by id). */
 export interface MatchPlan {
   mode: ModeId;
   map: string;
 }
 
-/**
- * What a public room plays, match after match: every mode on every map, never the same mode or
- * map twice running (round the end to the start too). The maps go round in fives and the modes in
- * threes, so fifteen matches play each pair once. It starts where Call of Blocky always has: a
- * free-for-all on Jackrabbit Lane.
- */
-export const ROTATION: MatchPlan[] = [
-  { mode: 'ffa', map: 'jackrabbit' },
-  { mode: 'tdm', map: 'kahuna' },
-  { mode: 'case', map: 'hijacked' },
-  { mode: 'ffa', map: 'nukeblock' },
-  { mode: 'tdm', map: 'rust' },
-  { mode: 'case', map: 'jackrabbit' },
-  { mode: 'ffa', map: 'kahuna' },
-  { mode: 'tdm', map: 'hijacked' },
-  { mode: 'case', map: 'nukeblock' },
-  { mode: 'ffa', map: 'rust' },
-  { mode: 'tdm', map: 'jackrabbit' },
-  { mode: 'case', map: 'kahuna' },
-  { mode: 'ffa', map: 'hijacked' },
-  { mode: 'tdm', map: 'nukeblock' },
-  { mode: 'case', map: 'rust' },
-];
+// Offset each six-map lap by one mode. Over four laps, every map gets each mode once
+// without repeating either on consecutive matches (including the wrap).
+const modes: ModeId[] = ['ffa', 'tdm', 'case', 'zone'];
+const maps = ['jackrabbit', 'kahuna', 'hijacked', 'pier', 'nukeblock', 'rust'];
+export const ROTATION: MatchPlan[] = Array.from({ length: modes.length * maps.length }, (_, i) => ({
+  mode: modes[(i % maps.length + modes.length - Math.floor(i / maps.length)) % modes.length],
+  map: maps[i % maps.length],
+}));

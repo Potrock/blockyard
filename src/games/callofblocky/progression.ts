@@ -1,5 +1,6 @@
 import type { GameContext, IconRef, MenuEntry, Player } from '@platform';
 import { OUTFITS } from './art';
+import { TEAMS, type Team } from './modes';
 import { COLORS } from './shared';
 import { LETHALS, WEAPONS } from './weapons';
 
@@ -182,8 +183,8 @@ export interface Progression {
   earn(player: Player, amount: number, label: string): void;
   /** Whether they may carry or wear it (`rifle`, `outfit_boss`): bots always. */
   has(player: Player, id: string): boolean;
-  /** Their level (bots: the top). */
-  level(player: Player): number;
+  /** Current level and XP within it for the player's loadout. */
+  progress(player: Player): Pick<XpState, 'level' | 'into' | 'need'>;
   /**
    * A loadout menu entry for `id`, as the player may have it: locked, it's greyed out with the
    * level it unlocks at on a tag ("LV 8"), and choosing it anyway (a stale menu, a forged pick) is
@@ -191,7 +192,9 @@ export interface Progression {
    */
   gate(player: Player, id: string, entry: MenuEntry): MenuEntry;
   /** The loadout menu's outfits: `current` highlighted, the locked greyed out; `picked(i)` once they're wearing it. */
-  outfits(player: Player, current: number, picked: (outfit: number) => void): { title: string; entries: MenuEntry[] };
+  outfits(player: Player, current: number, team: Team | null, picked: (outfit: number) => void): { title: string; entries: MenuEntry[] };
+  /** Keep the free-for-all preference separate from each team's uniform. */
+  chosenOutfit(player: Player, team: Team | null): number | undefined;
   /** The outfit someone joins in: their last pick if they still have it, else one they've unlocked nobody's wearing. */
   outfitFor(player: Player, taken: ReadonlySet<number>): number;
 }
@@ -203,8 +206,9 @@ export interface Progression {
 /** Kept for each person (`player.store`, `xp`). */
 interface Saved {
   xp: number;
-  /** The outfit they last picked. */
+  /** The free-for-all outfit and the last pick for each team. */
   outfit?: number;
+  teamOutfits?: Partial<Record<Team, number>>;
 }
 
 /** A person in this room, this match. */
@@ -244,7 +248,7 @@ export function setupProgression(game: GameContext): Progression {
 
   const saved = (p: Player): Saved => {
     const s = p.store.get<Saved>('xp');
-    return { xp: Math.max(0, Number(s?.xp) || 0), outfit: typeof s?.outfit === 'number' ? s.outfit : undefined };
+    return { xp: Math.max(0, Number(s?.xp) || 0), outfit: s?.outfit, teamOutfits: s?.teamOutfits };
   };
   const keep = (p: Player, s: Partial<Saved>) => p.store.set('xp', { ...saved(p), ...s });
 
@@ -297,6 +301,12 @@ export function setupProgression(game: GameContext): Progression {
   }
 
   const has = (p: Player, id: string) => p.bot || levelOf(total(tally(p))) >= unlockLevel(id);
+  const chosenOutfit = (p: Player, team: Team | null) => {
+    const data = saved(p);
+    const i = team === null ? data.outfit : data.teamOutfits?.[team];
+    if (typeof i !== 'number' || !Number.isInteger(i) || !OUTFITS[i] || (team !== null && !TEAMS[team].outfits.includes(i))) return;
+    if (has(p, outfitId(i))) return i;
+  };
   const locked = (p: Player, id: string) => {
     const u = UNLOCK_AT.get(id);
     p.hud.toast(`${u?.name ?? id} unlocks at level ${u?.level ?? 1}`);
@@ -381,7 +391,6 @@ export function setupProgression(game: GameContext): Progression {
     const t = tally(player);
     t.joinedAt = game.clock.now;
     send(player);
-    if (t.guest) player.hud.toast('Playing as a guest: sign in with Discord on the home page to keep your XP');
   });
   // Their screen's in play: the bar again, in case it wasn't there for the first.
   game.events.on('playerReady', ({ player }) => send(player));
@@ -469,7 +478,10 @@ export function setupProgression(game: GameContext): Progression {
 
     has,
 
-    level: (p) => (p.bot ? MAX_LEVEL : levelOf(total(tally(p)))),
+    progress(p) {
+      const { level, into, need } = state(tally(p));
+      return { level, into, need };
+    },
 
     gate(p, id, entry) {
       // Checked when it's picked, not only when the menu was made: a screen can send any pick.
@@ -479,10 +491,13 @@ export function setupProgression(game: GameContext): Progression {
       return { ...entry, active: false, disabled: true, detail: `LV ${level}`, onSelect };
     },
 
-    outfits(p, current, picked) {
+    chosenOutfit,
+    outfits(p, current, team, picked) {
+      const wardrobe = team === null ? OUTFITS.map((_, i) => i) : TEAMS[team].outfits;
       return {
-        title: 'Outfit',
-        entries: OUTFITS.map((o, i) => {
+        title: team === null ? 'Outfit' : 'Outfit · ' + TEAMS[team].name,
+        entries: wardrobe.map((i) => {
+          const o = OUTFITS[i];
           const id = outfitId(i);
           const entry: MenuEntry = {
             icon: { item: id },
@@ -491,7 +506,8 @@ export function setupProgression(game: GameContext): Progression {
             onSelect: () => {
               if (!has(p, id)) return locked(p, id);
               p.setUniform(OUTFITS[i].uniform);
-              keep(p, { outfit: i });
+              if (team === null) keep(p, { outfit: i });
+              else keep(p, { teamOutfits: { ...saved(p).teamOutfits, [team]: i } });
               picked(i);
             },
           };
@@ -503,8 +519,8 @@ export function setupProgression(game: GameContext): Progression {
     },
 
     outfitFor(p, taken) {
-      const last = saved(p).outfit;
-      if (last !== undefined && last >= 0 && last < OUTFITS.length && has(p, outfitId(last))) return last;
+      const last = chosenOutfit(p, null);
+      if (last !== undefined) return last;
       const mine = OUTFITS.map((_, i) => i).filter((i) => has(p, outfitId(i)));
       const free = mine.filter((i) => !taken.has(i));
       const from = free.length ? free : mine;

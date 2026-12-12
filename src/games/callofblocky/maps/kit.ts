@@ -39,7 +39,7 @@ export interface Terraform {
  * - `floorY`: the y players stand at on the ground (the top of the ground blocks is `floorY`).
  *   All maps share it (the world's plain ground and its unbreakable layer are at `floorY - 1`).
  * - `bounds`: the playable box (bots walk inside it; under it is out of the map).
- * - `sea`: open water round it (Hijacked's): whoever's feet go under this y has gone overboard,
+ * - `sea`: open water round it (Hijacked and Neon Pier): whoever's feet go under this y has gone overboard,
  *   and is out of the map as surely as under its bounds.
  * - `spawns`: where fighters appear in a free-for-all, and respawn in Team Deathmatch.
  * - `teams`: each team's side (Team Deathmatch's first spawns), the first team's first.
@@ -53,6 +53,8 @@ export interface MapSpec {
   name: string;
   /** A line about it, for the banner at the start of a match. */
   blurb: string;
+  /** Fixed daylight for the match, in fractions of a day. */
+  time: number;
   floorY: number;
   structures: Blueprint[];
   terraform: Terraform[];
@@ -63,6 +65,8 @@ export interface MapSpec {
   bomb: { attack: SpawnPoint[]; defend: SpawnPoint[]; sites: [Site, Site] };
   home: SpawnPoint;
   overview: { position: Vec3; target: Vec3 };
+  /** Hot Zone rotates between these landmarks. Centres are at floor level. */
+  zones: { label: string; at: Vec3 }[];
   hotspots: Vec3[];
 }
 
