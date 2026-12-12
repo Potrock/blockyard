@@ -163,6 +163,8 @@ export interface HumanoidViewArms {
 export interface ViewArm {
   /** Relax the fingers, from closed (0) to open (1). Rigid models keep their authored pose. */
   relax?(amount: number): void;
+  /** Switch between a free palm and the model's grip. Both use the same wrist pivot. */
+  freeHand?(active: boolean): void;
   upper: Node;
   forearm: Node;
   fist: Node;

@@ -35,6 +35,7 @@ export function characterScene(m: CharacterMesh): { gltf: GLTF; root: THREE.Grou
     nodes[j] = node;
   }
   const geometry = skinnedGeometry(m);
+  palmBuilders.set(geometry, m.palm);
   if (m.distant) distantGeometry.set(geometry, skinnedGeometry(m.distant));
   const { width, height } = m.atlas;
   const texture = (data: Uint8Array, srgb: boolean) => {
@@ -73,6 +74,33 @@ export type { CharacterLook };
 
 /** Clones share the two geometries. Avoid putting buffers in Object3D.userData (copied as JSON). */
 export const distantGeometry = new WeakMap<THREE.BufferGeometry,THREE.BufferGeometry>();
+
+const palmBuilders = new WeakMap<THREE.BufferGeometry, CharacterMesh['palm']>();
+
+/** Make a single reusable, wrist-local mesh for the active player's empty hand. */
+export function openPalm(source: THREE.BufferGeometry, scale: number) {
+  const palm = palmBuilders.get(source)?.();
+  if (!palm) return;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(palm.position, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(palm.uv, 2));
+  g.setAttribute('normal', new THREE.BufferAttribute(palm.normal, 3));
+  g.setIndex(new THREE.BufferAttribute(new Uint16Array(palm.index), 1));
+  g.scale(scale, scale, scale);
+  // Rotate the relaxed fingers in YZ. A fourth component of zero selects that
+  // plane in the view shader. Grip meshes use vec3 attributes, so W defaults to one.
+  const fold = new Float32Array(palm.bone.length * 4);
+  for (const { first, end, offset, turn } of palm.motion) {
+    for (let v = first; v < end; v++) {
+      fold[4 * v] = offset[1] * scale;
+      fold[4 * v + 1] = offset[2] * scale;
+      fold[4 * v + 2] = turn;
+    }
+  }
+  g.setAttribute('fold', new THREE.BufferAttribute(fold, 4));
+  g.computeBoundingSphere();
+  return g;
+}
 
 function skinnedGeometry(m: CharacterGeometry) {
   const geometry = new THREE.BufferGeometry();

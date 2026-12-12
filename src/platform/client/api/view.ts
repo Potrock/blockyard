@@ -134,6 +134,9 @@ class LayerArms implements ViewArms {
         const fist = group(a.fist);
         return {
           upper: group(a.upper), forearm: group(a.forearm), fist, elbow: a.elbow, wrist: a.wrist, grip: a.grip, gripQ: a.gripQ,
+          freeHand: a.palm ? (active) => {
+            (fist.children[0] as THREE.Mesh).geometry = active ? a.palm! : a.fist[0].geometry;
+          } : undefined,
           relax(amount) {
             for (const mesh of fist.children) {
               const u = (mesh as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>).material.uniforms;

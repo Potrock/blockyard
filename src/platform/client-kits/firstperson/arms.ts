@@ -79,7 +79,20 @@ function boneBasis(y: Vec3, z: Vec3, out: Quat): Quat {
  * long (off the screen's edge, like any shooter's arms).
  */
 export function placeStraight(h: ViewArm, grip: Vec3, gripQ: Quat, elbowDir: Vec3, scale: number, reach: number, hands = 1) {
-  const wrist = placeFist(h, grip, gripQ, scale * hands);
+  placeFist(h, grip, gripQ, scale * hands);
+  extendArm(h, elbowDir, scale, reach);
+}
+
+/** A free hand rotates directly at the wrist, without an item's attachment transform. */
+export function placePalm(h: ViewArm, wristTurn: Quat, elbowDir: Vec3, scale: number, reach: number) {
+  h.fist.position.set(0, 0, 0);
+  h.fist.quaternion.copy(wristTurn);
+  h.fist.scale.setScalar(scale);
+  extendArm(h, elbowDir, scale, reach);
+}
+
+function extendArm(h: ViewArm, elbowDir: Vec3, scale: number, reach: number) {
+  const wrist = h.fist.position;
   const y = _b.copy(elbowDir).normalize();
   boneBasis(y, _a.set(0, 0, 1).applyQuaternion(h.fist.quaternion), h.forearm.quaternion);
   h.forearm.position.copy(wrist).addScaledVector(y, h.wrist.length() * scale);

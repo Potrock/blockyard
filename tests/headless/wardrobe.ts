@@ -157,6 +157,15 @@ export default async function wardrobe() {
   fig.detailAt(18 * 18);
   check(mesh.geometry === near && mesh.skeleton.bones.length > 20, 'near skeleton returns');
   const arms = lib.humanoidArms(spec)!;
+  const palm = arms.R.palm!;
+  check(palm && lib.humanoidArms(spec)!.R.palm === palm, 'reusable first-person palm');
+  const joints = palm.getAttribute('fold');
+  const vertices = palm.getAttribute('position').count;
+  check(joints.itemSize === 4 && joints.count === vertices && Array.from(joints.array).every(Number.isFinite), 'palm curl attributes');
+  const turns = new Set(Array.from({ length: vertices }, (_, i) => joints.getZ(i)));
+  turns.delete(0);
+  check(turns.size === 5, 'separate curls for the four fingers and thumb');
+  check(palm.index && palm.index.count / 3 < 2100 && palm.index.array.every((i) => i < vertices), 'bounded indexed palm geometry');
   for (const side of [arms.L, arms.R]) {
     const fold = side.fist[0].geometry.getAttribute('fold');
     check(

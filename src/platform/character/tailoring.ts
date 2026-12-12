@@ -25,7 +25,7 @@ export interface Patch {
  * Faceted pieces in the same 1/26 m units as the body. Broad panels, bevels and recessed bands
  * catch light even when the character is tiny. Everything shares the body's one material.
  */
-class Tailor {
+export class Tailor {
   patches: Patch[] = [];
   joints: DetailJoint[] = [];
   part: Joint = 'head';

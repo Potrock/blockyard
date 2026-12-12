@@ -92,7 +92,7 @@ out vec3 vCrease;
 out vec3 vLocal;
 #endif
 #ifdef FINGERS
-in vec3 fold;
+in vec4 fold;
 uniform float uRelax;
 #endif
 void main() {
@@ -104,10 +104,15 @@ void main() {
   vLocal = position;
   #endif
   #ifdef FINGERS
-  float angle = fold.z * uRelax;
+  float angle = fold.z * (fold.w < .5 ? 1. - uRelax : uRelax);
   mat2 rot = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
-  p.xz = rot * (p.xz - fold.xy) + fold.xy;
-  local.xz = rot * local.xz;
+  if (fold.w < .5) {
+    p.yz = rot * (p.yz - fold.xy) + fold.xy;
+    local.yz = rot * local.yz;
+  } else {
+    p.xz = rot * (p.xz - fold.xy) + fold.xy;
+    local.xz = rot * local.xz;
+  }
   #endif
   vec3 n = normalize(normalMatrix * local);
   float key = max(dot(n,uKey), 0.0);

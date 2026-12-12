@@ -9,7 +9,7 @@ import { Shaders } from '../render/shaders';
 import type { AnimState, Figure } from '../render/entities';
 import { itemAtlas, type PaintRange } from './item-atlas';
 import { CHARACTER_SCHEME } from '../character/look';
-import { characterModel, animateDetails, distantGeometry } from './character';
+import { characterModel, animateDetails, distantGeometry, openPalm } from './character';
 import { ClipLayer, type ClipPlay } from './clips';
 import { HELD_SCALE, HumanoidRig, rigFrames, wearAnchor, type RigFrames } from './humanoid';
 
@@ -81,6 +81,7 @@ export interface HumanoidArm {
   upper: ItemMesh[];
   forearm: ItemMesh[];
   fist: ItemMesh[];
+  palm?: THREE.BufferGeometry;
   /** Where the elbow is below the shoulder and the wrist below the elbow; where (and how) the fist holds, in the wrist's space. */
   elbow: THREE.Vector3;
   wrist: THREE.Vector3;
@@ -344,6 +345,10 @@ export class GltfLibrary {
         gripQ: f.grip[s].q.clone(),
       });
       out = { R: side('R'), L: side('L') };
+      const body = g.scene.getObjectByName('body');
+      if (body instanceof THREE.Mesh && out.R.fist.length === 1 && out.R.fist[0].geometry.hasAttribute('fold')) {
+        out.R.palm = openPalm(body.geometry, k);
+      }
     }
     this.arms.set(key, out);
     return out;
@@ -609,7 +614,10 @@ export class GltfLibrary {
     for (const t of this.packed) t.dispose();
     this.packed.clear();
     for (const i of this.items.values()) i.geometry.dispose();
-    for (const a of this.arms.values()) for (const side of a ? [a.R, a.L] : []) for (const m of [...side.upper, ...side.forearm, ...side.fist]) m.geometry.dispose();
+    for (const a of this.arms.values()) for (const side of a ? [a.R, a.L] : []) {
+      side.palm?.dispose();
+      for (const m of [...side.upper, ...side.forearm, ...side.fist]) m.geometry.dispose();
+    }
     this.arms.clear();
     this.toBuild.length = 0;
     this.items.clear();

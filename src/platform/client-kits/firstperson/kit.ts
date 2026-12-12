@@ -3,7 +3,7 @@ import type { Client, ClientEvent, ClientKit, HeldItem, HumanoidViewArms, Node, 
 import { Euler, MathUtils, Quat, Vec3 } from '@platform/client/math';
 import type { BowOwn, ConsumableOwn, MeleeOwn } from '@platform/items';
 import { BUILTIN, compile, eatPose, pyr, type Anim, type Motion } from './anims';
-import { ARM_FIT, fitArms, placeBent, placeStraight, upperFor, wristFor, type ArmFit } from './arms';
+import { ARM_FIT, fitArms, placeBent, placePalm, placeStraight, upperFor, wristFor, type ArmFit } from './arms';
 import { gunPoints, isCompact, sameSpec, type GunPoints } from './points';
 import {
   attachedRest,
@@ -71,6 +71,7 @@ const _qb = new Quat();
 const _fa = new Vec3();
 const _fb = new Vec3();
 const _fc = new Vec3();
+const _turn = new Euler();
 
 export class FirstPersonKit implements ClientKit {
   readonly name = 'firstPerson';
@@ -473,7 +474,18 @@ export class FirstPersonKit implements ClientKit {
     // A little bigger than life, as shooters draw them (the hands read around the gun), whatever the gun's size.
     const k = (this.heldBase(r) / hum.heldScale) * fit.scale;
     const gun = this.styleName === 'gun' && !!this.gunPts;
-    if (gun && fit.bend[0] > 0) placeBent(hum.R, _fa.set(0, 0, 0), itemQ, this.inHand(this.shoulders[0], _fb), this.elbowPole(1, _fc), k, this.uppers[0], fit.hands);
+    const free = this.held.kind === 'empty' && !!hum.R.freeHand;
+    hum.R.freeHand?.(free);
+    if (free) {
+      const swing = this.client.me.bob.amount * Math.sin(this.client.me.bob.phase);
+      const pitch = 2.16 + .062 * swing + .016 * Math.sin(this.time * 1.7);
+      // Extend along the forearm, then turn the palm inward and slightly up.
+      const q = _qa.setFromEuler(_turn.set(pitch, .74 + .046 * swing, 0, 'YXZ'));
+      const dir = _fb.set(0, 1, 0).applyQuaternion(q);
+      q.multiply(_qb.setFromEuler(_turn.set(-.075, .755 - .12 * (1 - this.relaxed), -.15)));
+      const size = Math.min(1, .29 + .52 * this.client.view.camera.aspect);
+      placePalm(hum.R, q, dir, k * 1.88 * size, fit.reach[0]);
+    } else if (gun && fit.bend[0] > 0) placeBent(hum.R, _fa.set(0, 0, 0), itemQ, this.inHand(this.shoulders[0], _fb), this.elbowPole(1, _fc), k, this.uppers[0], fit.hands);
     else {
       // Give the empty hand a closer, foreshortened silhouette. Item poses retain their authored fit.
       const empty = this.held.kind === 'empty';
@@ -828,6 +840,16 @@ export class FirstPersonKit implements ClientKit {
       attachedRest(this.style, this.hold.model, this.grid, l, this.drop, r);
     }
 
+    const free = this.held.kind === 'empty' && !!this.humanoid?.R.freeHand;
+    if (free) {
+      // Anchor in the layer's frustum before sampling the motion so it can return
+      // to the same point after an action, including in a narrow portrait window.
+      const depth = 1.02;
+      const half = Math.tan(cam.fov * DEG / 2) * depth;
+      const x = Math.min(cam.aspect, 1.9) * .595;
+      r.grip.set(half * x, -half * .654 - this.drop, -depth);
+    }
+
     // Animation (turn about a pivot, shift, turn the item), cross-faded from the previous one.
     const m = this.motion;
     m.rot.identity();
@@ -897,11 +919,13 @@ export class FirstPersonKit implements ClientKit {
     if (this.humanoid) {
       this.placeHumanoid(r, m);
       const idle = this.held.kind === 'empty' && !this.playing;
-      const target = idle ? .77 + .095 * Math.sin(this.time * 2.2) : this.held.kind === 'block' ? .38 : 0;
+      const breath = Math.sin(this.time * 2.2);
+      const rest = free ? (!me.onGround ? 1 : me.sprinting ? .34 : .91 + .036 * breath) : .77 + .095 * breath;
+      const target = idle ? rest : this.held.kind === 'block' ? .38 : 0;
       this.relaxed += (target - this.relaxed) * (1 - Math.exp(-18 * dt));
       this.humanoid.R.relax?.(this.relaxed);
       this.humanoid.L.relax?.(this.relaxed);
-      if (idle) {
+      if (idle && !free) {
         this.hand.position.y += .088 * this.relaxed;
         this.hand.position.x -= .033 * this.relaxed;
         this.hand.quaternion.multiply(_qa.setFromEuler(new Euler(.04 * Math.sin(this.time * 1.7), .03 * Math.sin(this.time), -.22 * this.relaxed)));

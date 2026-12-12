@@ -29,3 +29,11 @@
   max-width: 82vw;
   white-space: normal;
 }
+
+@media (max-width: 600px) {
+  .objective { top: 10px; padding: 6px 11px; white-space: nowrap; }
+  .stats { top: 51px; gap: 4px; }
+  .stat { padding: 4px 8px; }
+  .feed { top: 51px; max-width: 46%; }
+  .banner { top: 19%; }
+}

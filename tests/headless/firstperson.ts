@@ -285,6 +285,37 @@ export default async function firstperson() {
   lib.adopt('/m.glb', await load('src/games/gallery/models/mannequin.glb'));
   const arms = lib.humanoidArms('/m.glb')!;
   const side = (a: typeof arms.R): ViewArm => ({ upper: mk(new THREE.Group()), forearm: mk(new THREE.Group()), fist: mk(new THREE.Group()), elbow: a.elbow, wrist: a.wrist, grip: a.grip, gripQ: a.gripQ });
+  // Generated characters can swap the grip for a close-up hand. Keep the wrist
+  // visible across resizes, and keep the authored pose when an item comes up.
+  const idle = rig();
+  const palm = side(arms.R);
+  let free = false;
+  let openness = 0;
+  palm.freeHand = (active) => { free = active; };
+  palm.relax = (v) => { openness = v; };
+  idle.view.arms.humanoid = { R: palm, L: side(arms.L), fit: null, heldScale: 0.52 };
+  idle.view.arms.version++;
+  for (const aspect of [390 / 844, 16 / 9, 21 / 9]) {
+    idle.view.camera.aspect = aspect;
+    run(idle, 0.5);
+    const wrist = (palm.fist as THREE.Group).getWorldPosition(new THREE.Vector3());
+    const { x, y } = wrist.project(new THREE.PerspectiveCamera(idle.view.camera.fov, aspect, 0.01, 10));
+    check(free && x > 0.34 && x < 0.8 && y < -0.45 && y > -0.9, `wrist in frame at ${aspect} (${x}, ${y})`);
+  }
+  check(openness > 0.78, 'relaxed fingers at rest');
+  Object.assign(idle.client.me, { sprinting: true });
+  run(idle, 0.5);
+  check(openness < 0.45, 'fingers curl while sprinting');
+  Object.assign(idle.client.me, { onGround: false });
+  run(idle, 0.5);
+  check(openness > 0.9, 'fingers extend when jumping');
+  idle.view.held = new FakeHeld('fruit', { kind: 'misc', name: 'Fruit' }, 'sprite', geometry);
+  run(idle, 0.5);
+  check(!free, 'equipping an item restores the grip');
+  idle.view.held = null;
+  run(idle, 0.5);
+  check(free, 'putting the item away brings back the relaxed hand');
+
   const arm = (bendBy: number, hands?: number) => {
     const g = rig();
     g.view.arms.humanoid = { R: side(arms.R), L: side(arms.L), fit: { bend: bendBy, hands }, heldScale: 0.52 };

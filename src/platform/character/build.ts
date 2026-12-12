@@ -1,3 +1,4 @@
+import { palm } from './palm';
 import { detailsFor, type DetailJoint } from './tailoring';
 import { PLAIN_LOOK, type CharacterLook, type TopStyle } from './look';
 import { DIRS, Palette, Voxels, atlas, cellKey, cellOf, faces, quadCorners, type Colouring, type Face, type Atlas } from './voxels';
@@ -1034,6 +1035,8 @@ const GRIPS: { gripL: P3; gripR: P3 } = { gripR: [1.2, 0, 0], gripL: [0, 0, 2.5]
 
 export interface CharacterMesh extends CharacterGeometry {
   grips: typeof GRIPS;
+  /** Only local first-person arms need a relaxed palm. Retain just its colour coordinates. */
+  palm: () => CharacterGeometry;
   /** Where each joint is (metres, the model's space: +x its left, +z ahead, y up from the soles). */
   joints: Record<CharacterJoint, P3>;
   /** Optional compact geometry for far-away players, sharing material and skeleton. */
@@ -1098,13 +1101,17 @@ export function buildCharacter(look: CharacterLook, includeDistance = false): Ch
   const distant = includeDistance ? make(faces(vox, null, true), true) : undefined;
   const glows = [...palette.colours.values()].some(c => c.glow > 0);
   const { width, height, albedo, mr, glow } = tiles;
-  return { ...make(list, false), joints, grips: GRIPS, distant, atlas: { width, height, albedo, mr, glow }, glows, wear };
+  return { ...make(list, false), palm: palmBuilder(full.gloves, tiles.swatch), joints, grips: GRIPS, distant, atlas: { width, height, albedo, mr, glow }, glows, wear };
+}
+
+function palmBuilder(gloves: Required<CharacterLook>['gloves'], swatch: Atlas['swatch']) {
+  return () => pack([], { swatch, uvs: [] }, null, palm(gloves), false);
 }
 
 const boneOf = new Map<string, number>(BONES.map((j, i) => [j, i]));
 
 /** Pack voxel quads and garment polygons into a single indexed mesh. */
-function pack(list: Face[], atlas: Atlas, rest: Record<CharacterJoint, P3>, detail: ReturnType<typeof detailsFor>, far: boolean): CharacterGeometry {
+function pack(list: Face[], atlas: Pick<Atlas, 'swatch' | 'uvs'>, rest: Record<CharacterJoint, P3> | null, detail: ReturnType<typeof detailsFor>, far: boolean): CharacterGeometry {
   let n = list.length * 4;
   let count = list.length * 6;
   for (const patch of detail.patches) {
@@ -1144,7 +1151,7 @@ function pack(list: Face[], atlas: Atlas, rest: Record<CharacterJoint, P3>, deta
     const vx=c[0]-a[0], vy=c[1]-a[1], vz=c[2]-a[2];
     const x=uy*vz-uz*vy, y=uz*vx-ux*vz, z=ux*vy-uy*vx;
     const l=Math.hypot(x,y,z) || 1;
-    polygon(points, colour, part, [x/l,y/l,z/l],rest[part]);
+    polygon(points, colour, part, [x/l,y/l,z/l],rest?.[part]);
   }
   start.push(v);
   const motion=detail.joints.map(j=>({...j,first:start[j.first],end:start[j.end],offset:j.offset.map(x=>x*VOXEL) as P3}));
