@@ -1,11 +1,21 @@
-import { defineMeta } from '@platform';
+import { defineMeta, type Uniform } from '@platform';
 import cover from './cover.webp?url';
+
+/** Each team's kit, over its players' own avatars: a tunic dyed the team's colour, belted. */
+export const UNIFORMS = {
+  red: { top: 'tunic', topColor: '#c23a30', accent: '#f4efe2' },
+  blue: { top: 'tunic', topColor: '#2f5fb8', accent: '#f4efe2' },
+  green: { top: 'tunic', topColor: '#3c9a44', accent: '#f4efe2' },
+  yellow: { top: 'tunic', topColor: '#e3b12a', accent: '#3a2a1c' },
+} satisfies Record<string, Uniform>;
 
 /** Bed Wars: four teams on sky islands, each guarding its bed. Bridge out, break theirs; last team standing wins. */
 export default defineMeta({
   id: 'bedwars',
   title: 'Bed Wars',
+  wardrobe: Object.entries(UNIFORMS).map(([name, uniform]) => ({ name: name[0].toUpperCase() + name.slice(1) + ' team', uniform })),
   tagline: 'Guard your bed, bridge out, break theirs. Last team standing wins.',
+  tags: ['Base defense', 'PvP', 'Building'],
   accent: '#ff5b5b',
   cover,
   instances: true,

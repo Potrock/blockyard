@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { VoxelWorld } from '@engine/voxel_engine.js';
 import type { Bot, BotControls, CameraApi, GameContext, GameEvents, ItemStack, ModelSpec, OrbitOptions, Player, PlayerAccount, PlayerOptions, Prop, StoreApi, Vec3, VehicleDefinition, VehicleWorld } from '../api/types';
-import type { Uniform } from '../character/look';
+import { avatarLook } from '../avatar';
+import { uniformOver, type Uniform } from '../character/look';
 import { IDLE_INPUT, type PlayerInput } from '../net/protocol';
 import type { ItemHost, ItemKind, Penetration } from '../api/items';
 import { ItemRunner } from './itemrun';
@@ -665,8 +666,11 @@ export class PlayerSim {
       setModel: (model) => {
         me.model = model;
       },
+      get avatarLook() {
+        return avatarLook(me.avatar);
+      },
       setUniform: (uniform) => {
-        me.uniform = uniform ? { ...uniform } : null;
+        me.uniform = uniform ? uniformOver(uniform) : null;
       },
       animate: (clip, opts) => {
         me.clip = clip ? clipFrame(++me.clipSeq, clip, opts, me.p.now()) : null;

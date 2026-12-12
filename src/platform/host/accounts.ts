@@ -1,3 +1,5 @@
+import { EditorGrants } from './editor-grants';
+import { Community } from './community';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -95,6 +97,11 @@ const SETUP = `
     version INTEGER NOT NULL,
     at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+  CREATE TABLE IF NOT EXISTS editor_tokens (
+    hash TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    publish INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS upload_tokens (
     hash TEXT PRIMARY KEY,
     account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
@@ -132,12 +139,16 @@ const hash = (token: string) => createHash('sha256').update(token).digest('hex')
  */
 export class Accounts {
   private db: DatabaseSync;
+  readonly community:Community;
+  readonly editorGrants: EditorGrants;
 
   private constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path, { timeout: 5000 });
     this.db.exec(SETUP);
     this.db.exec('PRAGMA foreign_keys = ON');
+    this.community=new Community(this.db,this);
+    this.editorGrants = new EditorGrants(this.db);
   }
 
   static open(path: string): Accounts {
@@ -242,6 +253,30 @@ export class Accounts {
     return this.get(row.account);
   }
 
+  /** Editor tokens work only at /mcp. Publishing is a separate, explicit grant. */
+  newEditorToken(account: string, publish = false): string {
+    const token = 'bye_' + randomBytes(32).toString('base64url');
+    this.db.prepare('INSERT INTO editor_tokens (hash, account, publish) VALUES (?, ?, ?)').run(hash(token), account, Number(publish));
+    return token;
+  }
+
+  editorToken(token: string) {
+    if (token.startsWith('bya_')) {
+      const id = this.editorGrants.account(token);
+      const account = id ? this.get(id) : null;
+      return account ? { account, publish: false } : null;
+    }
+    if (!token.startsWith('bye_')) return null;
+    const row = this.db.prepare('SELECT account, publish FROM editor_tokens WHERE hash = ?').get(hash(token)) as { account: string; publish: number } | undefined;
+    if (!row) return null;
+    const account = this.get(row.account);
+    return account ? { account, publish: !!row.publish } : null;
+  }
+
+  revokeEditorTokens(account: string): number {
+    return this.editorGrants.revoke(account) + Number(this.db.prepare('DELETE FROM editor_tokens WHERE account = ?').run(account).changes);
+  }
+
   /** Revoke all of an account's upload tokens: how many there were. */
   revokeUploadTokens(account: string): number {
     return Number(this.db.prepare('DELETE FROM upload_tokens WHERE account = ?').run(account).changes);
@@ -340,6 +375,7 @@ export class Accounts {
    * clear). Its reports of games stay, as a guest's.
    */
   delete(id: string) {
+    this.community.forget(id);
     this.db.prepare('UPDATE reports SET account = NULL WHERE account = ?').run(id);
     this.db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
   }

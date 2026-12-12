@@ -9,6 +9,7 @@
 import { isHandheld } from '../settings';
 import { TouchControls } from './touch';
 import { FRAME_KEPT, type FrameToShell, type ShellToFrame } from '../client/frame-protocol';
+import { PREVIEW_ID } from '../package/link';
 import { webOrigin } from '../client/packaged';
 import { Runtime, type FrameOpen } from '../runtime';
 import type { TitleScreen } from './home';
@@ -21,6 +22,9 @@ export class FrameHost {
   private open: FrameOpen | null = null;
   private loads = 0;
   private armed = false;
+  private changes?: EventSource;
+  private fault?: HTMLElement;
+  private playing = false;
 
   constructor() {
     window.addEventListener('message', (e) => {
@@ -30,12 +34,24 @@ export class FrameHost {
   }
 
   /** Run an uploaded game in a frame of its own (`Runtime.frames`). */
-  start(o: FrameOpen) {
+  start(o: FrameOpen, resume = false) {
     this.close();
     this.open = o;
     const url = new URL(FRAME_PAGE, location.href);
     url.searchParams.set('game', o.id);
     url.searchParams.set('server', o.server);
+    if (PREVIEW_ID.test(o.id)) {
+      this.playing = resume;
+      if (resume) url.searchParams.set('resumePreview', '1');
+      const changes = this.changes = new EventSource(webOrigin(o.server) + '/g/' + o.id + '/live');
+      changes.onmessage = ({data}) => {
+        if (this.changes !== changes || data === o.version) return;
+        if (/^rules:[a-f0-9]{12}$/.test(data)) { o.version=data.slice(6);return; }
+        if (data === 'stopped') return this.leave('The creator stopped this preview.');
+        if (!/^[a-f0-9]{12}$/.test(data)) return;
+        this.start({...o,version:data}, this.playing);
+      };
+    }
     if (o.room) url.searchParams.set('room', o.room);
     if (o.shard > 1) url.searchParams.set('shard', String(o.shard));
     const frame = document.createElement('iframe');
@@ -44,7 +60,7 @@ export class FrameHost {
     // Scripts and pointer lock; not `allow-same-origin` (an opaque origin: no cookie, no storage,
     // no reach into this page), no popups, no navigating this page.
     frame.setAttribute('sandbox', 'allow-scripts allow-pointer-lock');
-    frame.setAttribute('allow', 'pointer-lock; gamepad; fullscreen; autoplay; clipboard-write');
+    frame.setAttribute('allow', 'gamepad; fullscreen; autoplay; clipboard-write');
     this.loads = 0;
     // A frame that goes to another page (the game navigated it) is closed: only ours runs there.
     frame.addEventListener('load', () => {
@@ -71,6 +87,15 @@ export class FrameHost {
     if (!o) return;
     const title = this.title;
     switch (m.t) {
+      case 'previewError': {
+        if (!this.changes || this.fault || typeof m.text !== 'string') return;
+        const box = this.fault = document.createElement('div');
+        box.className = 'live-fault';
+        box.setAttribute('role', 'alert');
+        box.textContent = 'Preview paused · ' + m.text.slice(0,400) + '\nSave a fix in Studio or through MCP to resume.';
+        document.body.append(box);
+        return;
+      }
       case 'ready': {
         const kept: Record<string, string> = {};
         for (const key of FRAME_KEPT) {
@@ -82,6 +107,8 @@ export class FrameHost {
           }
         }
         this.post({ t: 'init', kept, name: title.name(), avatar: title.avatar() });
+        title.onCover = (covered) => this.post({ t: 'cover', covered });
+        if (title.covered) title.onCover(true);
         return;
       }
       case 'show': {
@@ -110,6 +137,7 @@ export class FrameHost {
         void title.busy(m.text, m.seconds).then((value) => this.post({ t: 'reply', id: m.id, value }));
         return;
       case 'hide':
+        this.playing = true;
         title.hide();
         this.arm();
         // The game has the keys now.
@@ -151,7 +179,7 @@ export class FrameHost {
 
   /** A room ticket for the signed-in player (null: a guest, or none to be had). */
   private async ticket(game: string): Promise<string | null> {
-    if (!this.open || game !== this.open.id) return null;
+    if (!this.open || game !== this.open.id || PREVIEW_ID.test(game)) return null;
     const r = await fetch(`${webOrigin(this.open.server)}/tickets`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game }) }).catch(() => null);
     if (!r?.ok) return null;
     return ((await r.json()) as { ticket?: string }).ticket ?? null;
@@ -193,6 +221,12 @@ export class FrameHost {
 
   close() {
     if (!this.frame || !this.open) return;
+    this.title.onCover = undefined;
+    this.fault?.remove();
+    this.fault = undefined;
+    this.changes?.close();
+    this.changes = undefined;
+    this.playing = false;
     this.frame.remove();
     this.frame = null;
     this.open.canvas.classList.remove('framed-away');

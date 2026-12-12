@@ -3,8 +3,8 @@ import { guns, melee, navGrid } from '@platform/kits';
 import { makeBots, type Bots } from './bots';
 import { CYLINDER, DUEL, OUTFITS, ROUNDBAR, WANTED } from './hud';
 import { MAP, type SpawnPoint } from './map';
-import { COWBOYS } from './models';
-import { COLORS, cowboyModel, GUN_RULES, shared } from './shared';
+import { COWBOYS } from './meta';
+import { COLORS, GUN_RULES, shared } from './shared';
 import { defineWeapons, feedIcon, WEAPONS } from './weapons';
 
 /**
@@ -82,7 +82,7 @@ function addSlinger(game: GameContext, p: Player): Gunslinger {
   const free = COWBOYS.map((_, i) => i).filter((i) => !taken.has(i));
   const outfit = free.length ? free[Math.floor(game.rng.next() * free.length)] : game.rng.int(0, COWBOYS.length - 1);
   const s: Gunslinger = { player: p, outfit, wins: 0, kills: 0, deaths: 0, headshots: 0, bounty: 0, purse: 0, standing: false, diedAt: -1, picker: null };
-  p.setModel(cowboyModel(outfit));
+  p.setUniform(COWBOYS[outfit].uniform);
   slingers.set(p.id, s);
   boardDirty = true;
   return s;
@@ -91,7 +91,7 @@ function addSlinger(game: GameContext, p: Player): Gunslinger {
 /** The outfit picker on their screen (a modal: it frees the mouse; Esc closes it). */
 function showPicker(s: Gunslinger) {
   s.picker = s.player.hud.widget('outfits', {
-    outfits: COWBOYS.map((c, i) => ({ id: c.id, name: c.name, on: i === s.outfit ? 'on' : '', ...c.look })),
+    outfits: COWBOYS.map((c, i) => ({ id: c.id, name: c.name, on: i === s.outfit ? 'on' : '' })),
   });
 }
 
@@ -336,7 +336,7 @@ function personalHud(s: Gunslinger) {
     note: w ? (w === s ? "That's you. Watch your back." : `${w.wins} rounds · ${w.kills} kills`) : '',
     hat: look?.hat ?? '#000',
     shirt: look?.shirt ?? '#000',
-    skin: look?.skin ?? '#000',
+    skin: w?.player.avatarLook.skin ?? '#b77a52',
     mine: s.bounty,
   });
 }
@@ -369,7 +369,7 @@ export default defineServer(shared, {
           const i = COWBOYS.findIndex((c) => c.id === value);
           if (!s || i < 0) return;
           s.outfit = i;
-          player.setModel(cowboyModel(i));
+          player.setUniform(COWBOYS[i].uniform);
           s.picker?.remove();
           s.picker = null;
           player.hud.toast(`You ride as ${COWBOYS[i].name}`);

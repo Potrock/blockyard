@@ -1,0 +1,23 @@
+.objective, .stat {
+  background: #13253ee6;
+  color: #fff2d1;
+  border: 1px solid #ffd695aa;
+  border-radius: 6px;
+}
+.stat-value { font-size: 19px; }
+.stat-label { color: #ffc076; }
+.banner-title {
+  text-shadow: 0 3px 0 #843420, 0 5px 16px #071d37;
+  color: #ffdf9a;
+}
+.banner-sub {
+  border-radius: 4px;
+  background: #10213eda;
+  color: white;
+  padding: 7px 13px;
+  font-size: 15px;
+  letter-spacing: .025em;
+  max-width: 86vw;
+  white-space: normal;
+  text-transform: none;
+}

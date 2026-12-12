@@ -15,6 +15,9 @@ export class BuildError extends Error {
 /** Ids are a URL's path segment and a file name: lowercase letters, digits and dashes. */
 export const GAME_ID = /^[a-z][a-z0-9-]{1,31}$/;
 
+// Live previews run as link-only games in a reserved namespace, on separate rooms and data.
+export const PREVIEW_ID = /^live-[0-9a-f]{24}$/;
+
 /** The global the platform hands built games its modules through. */
 export const GLOBAL = '__blockyard';
 

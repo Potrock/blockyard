@@ -1,13 +1,7 @@
-import type { CharacterLook, Uniform } from '@platform';
 import type { TeamColor } from './map';
+import type { CharacterLook } from '@platform';
 
-/** Each team's kit, over its players' own avatars: a tunic dyed the team's colour, belted. */
-export const UNIFORMS: Record<TeamColor, Uniform> = {
-  red: { top: 'tunic', topColor: '#c23a30', accent: '#f4efe2' },
-  blue: { top: 'tunic', topColor: '#2f5fb8', accent: '#f4efe2' },
-  green: { top: 'tunic', topColor: '#3c9a44', accent: '#f4efe2' },
-  yellow: { top: 'tunic', topColor: '#e3b12a', accent: '#3a2a1c' },
-};
+export { UNIFORMS } from './meta';
 
 /** The bots: someone for each team, in its kit (a sword in hand: `held`). */
 export const BOT_LOOKS: Record<TeamColor, CharacterLook> = {

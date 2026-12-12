@@ -404,11 +404,11 @@ impl Generator {
     fn grass_color(c: &Column) -> [u8; 3] {
         let t = clamp01((c.temp + 1.0) * 0.5);
         let hmd = clamp01((c.humid + 1.0) * 0.5);
-        let cold = [0.44f32, 0.62, 0.52];
-        let temperate_dry = [0.53f32, 0.7, 0.32];
-        let temperate_wet = [0.36f32, 0.63, 0.24];
-        let hot_dry = [0.72f32, 0.68, 0.34];
-        let hot_wet = [0.3f32, 0.66, 0.17];
+        let cold = [0.39f32, 0.72, 0.64];
+        let temperate_dry = [0.64f32, 0.79, 0.33];
+        let temperate_wet = [0.34f32, 0.73, 0.38];
+        let hot_dry = [0.79f32, 0.74, 0.38];
+        let hot_wet = [0.29f32, 0.74, 0.39];
         let mut out = [0u8; 3];
         for i in 0..3 {
             let temperate = lerp(temperate_dry[i], temperate_wet[i], hmd);

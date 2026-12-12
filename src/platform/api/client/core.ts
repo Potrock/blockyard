@@ -1,3 +1,4 @@
+import type { Blueprint } from '../blueprint';
 import type * as THREE from 'three';
 import type { ItemMove, ItemMoveControls, Penetration } from '../items';
 import type { Acoustics, ClientLoop, ItemDefinition, ItemLook, LoopVoice, SharedDefinition, SoundName, SynthVoice, Vec3 as PlainVec3 } from '../types';
@@ -118,8 +119,25 @@ export interface KitControls {
   turn(pitch: number, yaw: number): void;
 }
 
+/**
+ * Static decoration. One block model can appear many times, baked together in nearby batches.
+ * Coordinates are in the world, yaw is in radians. No collision, server state or network updates.
+ */
+export interface Scenery {
+  blueprint: Blueprint;
+  /** Size of one model block, in metres. */
+  scale?: number;
+  /** Local point that lands on each placement. */
+  pivot?: PlainVec3;
+  placements: readonly (PlainVec3 & { yaw?: number })[];
+  /** Stop drawing the batch beyond this distance from its bounds (default 56 m). */
+  distance?: number;
+}
+
 /** What a game does on each player's screen, beyond its shared definition (`defineClient`). */
 export interface ClientDefinition {
+  /** Small decorative details built with block textures and ambient occlusion on this screen. */
+  scenery?: readonly Scenery[];
   /** The kits it uses, in the order they run each frame. */
   kits?: ClientKit[];
   /** Once, after the kits' `setup`, when this screen starts showing the game (watching or playing): define looks and voices, listen for messages. */

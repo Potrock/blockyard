@@ -6,6 +6,7 @@ import type { HomeGame, HomeScreen } from '../ui/home';
 import type { FrameToShell, ShellToFrame } from './frame-protocol';
 
 export class RemoteTitle implements HomeScreen {
+  covered = false;
   /** (Nothing of the home page is in the frame: the runtime keeps this when it clears its HUD.) */
   readonly root = document.createElement('div');
   onListed: ((entries: PackageEntry[]) => void) | null = null;
@@ -19,7 +20,8 @@ export class RemoteTitle implements HomeScreen {
 
   /** A message from the page. */
   receive(m: ShellToFrame) {
-    if (m.t === 'play') {
+    if (m.t === 'cover') this.covered = m.covered;
+    else if (m.t === 'play') {
       this.played = { name: m.name, avatar: m.avatar };
       this.game?.onPlay();
     } else if (m.t === 'room') this.game?.online?.onRoom?.(m.own);

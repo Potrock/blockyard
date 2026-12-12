@@ -39,8 +39,10 @@ void main() {
   }
   vec3 c = texture(uScene, uv).rgb;
   if (any(isnan(c))) c = vec3(0.0);
-  c += texture(uBloom, uv).rgb * uBloomStrength;
-  c += texture(uRays, uv).rgb * uRayColor;
+#ifndef PERFORMANCE_MODE
+  if (uBloomStrength > 0.0) c += texture(uBloom, uv).rgb * uBloomStrength;
+  if (any(greaterThan(uRayColor, vec3(0.0)))) c += texture(uRays, uv).rgb * uRayColor;
+#endif
 
   if (uUnderwater > 0.5) {
     float d = texture(uDepth, uv).r;

@@ -517,6 +517,8 @@ export interface Figure {
   readonly material: THREE.RawShaderMaterial;
   /** A figure on the humanoid rig (client code poses it). */
   readonly rig?: HumanoidRig | null;
+  /** Choose the model detail at a squared camera distance, in model units. */
+  detailAt?(distanceSquared: number): void;
   /**
    * Its frame's animation, from what it's doing. On the rig: the pose client code gave it onto
    * the model, and its clips over that (`held`: what it holds, which goes with the hand).

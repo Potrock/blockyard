@@ -1,0 +1,31 @@
+.objective, .stat {
+  background: #112943e8;
+  border: 1px solid #92e4ed66;
+  box-shadow: 0 3px 0 #08173155;
+  border-radius: 7px;
+}
+.objective {
+  font-weight: 700;
+  color: #fff5cb;
+  border-bottom: 3px solid #ffbd43;
+}
+.stat-label { color: #9ddfe7; }
+.stat-value { font: 700 15px var(--sans); }
+.banner { top: 12%; }
+.banner-title {
+  font-size: clamp(28px, 5vw, 54px);
+  letter-spacing: .025em;
+  text-shadow: 0 3px 0 #132345, 0 5px 18px #0c1e3d;
+}
+.banner-sub {
+  display: inline-block;
+  background: #0c203cd9;
+  border-radius: 6px;
+  padding: 6px 13px;
+  color: white;
+  font-size: clamp(12px, 1.3vw, 15px);
+  text-transform: none;
+  letter-spacing: .01em;
+  max-width: 82vw;
+  white-space: normal;
+}

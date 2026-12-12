@@ -1,5 +1,6 @@
+import { detailsFor, type DetailJoint } from './tailoring';
 import { PLAIN_LOOK, type CharacterLook, type TopStyle } from './look';
-import { DIRS, Palette, Voxels, atlas, cellKey, cellOf, faces, quadCorners, type Colouring } from './voxels';
+import { DIRS, Palette, Voxels, atlas, cellKey, cellOf, faces, quadCorners, type Colouring, type Face, type Atlas } from './voxels';
 
 /**
  * The platform's characters, built from a look (`CharacterLook`) as micro-voxel figures on the
@@ -278,7 +279,7 @@ function body(vox: Voxels, s: Spec) {
     const fx1 = fx0 + 4;
     fill(vox, `lowerArm${side}`, [fx0 + 1, Y.elbow, -1], [fx1 - 1, Y.elbow + 2, 1], 'top');
     fill(vox, `lowerArm${side}`, [fx0, Y.wrist, -2], [fx1, Y.elbow, 2], 'top', (p) => inRound(p, [fx0, Y.wrist - 3, -2], [fx1, Y.elbow + 3, 2], [0.9, 0, 0.9]));
-    fist(vox, side, [fx0, fx1]);
+    // Fingers and cuffs are fitted to these pivots by the tailor.
   }
   // Legs: thigh (inset where it's under the pelvis), shin (into the thigh), boot (into the shin).
   for (const [side, m] of SIDES) {
@@ -289,26 +290,6 @@ function body(vox: Voxels, s: Spec) {
     fill(vox, `lowerLeg${side}`, [x0 + 1, Y.knee, z0 + 1], [x1 - 1, Y.knee + 2, z1 - 1], 'pants');
     fill(vox, `lowerLeg${side}`, [x0, Y.ankle, z0], [x1, Y.knee, z1], 'pants', (p) => inRound(p, [x0, Y.ankle - 3, z0], [x1, Y.knee + 3, z1], [0.8, 0, 0.8]));
     shoe(vox, s, side, [x0, x1], [z0, z1]);
-  }
-}
-
-/** A fist (6 wide): a rounded block round the grip, the fingers' creases across its knuckles. */
-function fist(vox: Voxels, side: 'L' | 'R', [x0, x1]: number[]) {
-  const part = `hand${side}`;
-  const y0 = Y.wrist - 5;
-  const y1 = Y.wrist + 0.5;
-  if (side === 'R') {
-    // Ahead of the wrist, round a vertical grip: the knuckles to the front (+z).
-    const z0 = -2;
-    const z1 = 3;
-    fill(vox, part, [x0, y0, z0], [x1, y1, z1], 'skin', (p) => inRound(p, [x0, y0, z0], [x1, y1 + 1, z1], 1.2));
-    vox.recolour(part, (_i, j, k) => (k === z1 - 1 && j < Y.wrist - 1 && j > y0 && (j - Math.floor(y0)) % 2 === 1 ? 'skinCrease' : undefined));
-  } else {
-    // Below the wrist, round a bar along z: the knuckles to the outside (+x).
-    const z0 = -2;
-    const z1 = 2;
-    fill(vox, part, [x0, y0, z0], [x1, y1, z1], 'skin', (p) => inRound(p, [x0, y0, z0], [x1, y1 + 1, z1], 1.2));
-    vox.recolour(part, (i, j, k) => (i === x1 - 1 && j < Y.wrist - 1 && j > y0 && k > z0 && k < z1 - 1 && (k - z0) % 2 === 0 ? 'skinCrease' : undefined));
   }
 }
 
@@ -334,7 +315,7 @@ function shoe(vox: Voxels, s: Spec, side: 'L' | 'R', [lx0, lx1]: number[], [z0, 
 // The head, in its own space: the skull 12 x 12 x 11, x -6..5, rows 0..11 (the chin's row 0, the
 // crown's top at 12), z -6..4 (the face the front row, k = FACE); set on the neck at the head's row.
 
-const HAIR = new Set(['hair', 'hairDark', 'hairTie']);
+const HAIR = new Set(['hair', 'hairDark', 'hairTie', 'hairLight', 'hairMid']);
 
 function head(vox: Voxels, s: Spec) {
   const { look } = s;
@@ -343,6 +324,13 @@ function head(vox: Voxels, s: Spec) {
   skull(hv);
   face(hv, look);
   hair(hv, look.hair);
+  // Separate the cap from the nape. The broad facets follow each cut, even on the distant mesh.
+  hv.recolour('head', (i, j, k, c) => {
+    if (c !== 'hair') return;
+    if (j <= 4 || (j <= 7 && k < 0)) return 'hairDark';
+    if (j >= 12 && k >= -1 && i < 3) return 'hairMid';
+    if (j === 10 && k <= -5) return 'hairMid';
+  });
   if (look.facialHair === 'beard') beard(hv);
   details(hv, look);
   if (look.hat !== 'none') headwear(hv, look.hat);
@@ -372,34 +360,24 @@ function skull(hv: Voxels) {
   });
 }
 
-/**
- * A face on the skull: ears, a nose, eyes set in under proud brows (a pupil inside, a white
- * outside), a mouth; lashes (finer brows, a lash at each eye's outer corner), lips, facial hair.
- */
+/** Voxel features shared by both detail levels. Tailoring adds the expression and moving parts. */
 function face(hv: Voxels, look: Required<CharacterLook>) {
   const set = (i: number, j: number, k: number, c: string) => hv.set('head', i, j, k, c);
-  const del = (i: number, j: number, k: number) => hv.del('head', i, j, k);
   const P = FACE + 1;
   const lashes = look.face === 'lashes' || look.face === 'lipstick';
   const lips = look.face === 'lipstick';
   if (look.face === 'skull') return skullFace(hv);
   for (const i of [6, -7]) for (const j of [4, 5]) for (const k of [-2, -1]) set(i, j, k, j === 4 && k === -1 ? 'skinShade' : 'skin');
-  for (const i of [-1, 0]) {
-    set(i, 4, P, 'skin');
-    set(i, 3, P, 'skinShade');
-  }
+  // Keep the large marks legible at distance. The near mesh overlays the iris, eyelids and expression.
   for (const m of [1, -1]) {
     const inner = m > 0 ? 2 : -3;
     const outer = m > 0 ? 3 : -4;
-    for (const i of [inner, outer]) for (const j of [5, 6]) del(i, j, FACE);
     for (const j of [5, 6]) {
-      set(inner, j, FACE - 1, 'eye');
-      set(outer, j, FACE - 1, 'white');
+      set(inner, j, FACE, 'eye');
+      set(outer, j, FACE, 'white');
     }
-    for (const i of [inner - m, inner, outer, outer + m]) if (i !== inner - m || !lashes) set(i, 7, i === inner - m ? FACE : P, lashes ? 'lash' : 'brow');
     if (lashes) set(outer + m, 6, FACE, 'lash');
   }
-  for (const i of [-2, -1, 0, 1]) set(i, 1, FACE, lips ? 'lips' : 'mouth');
   if (lips) for (const i of [-1, 0]) set(i, 2, FACE, 'lips');
   const fh = look.facialHair;
   if (fh === 'moustache' || fh === 'goatee') {
@@ -464,6 +442,7 @@ function headwear(hv: Voxels, hat: Required<CharacterLook>['hat']) {
   }
   const y0 = hat === 'cap' ? 8 : 10;
   hv.recolour('head', (_i, j, _k, c) => (HAIR.has(c) && j >= y0 ? false : undefined));
+  if (hat !== 'fedora' && hat !== 'cap') return;
   if (hat === 'fedora') {
     // A wide brim (turned down a little in front), a pinched crown with a band.
     for (let i = -10; i < 10; i++) for (let k = -11; k < 10; k++) if (inEllipsoid([C(i), 0, C(k)], [0, 0, -0.5], [9.6, 1, 9.8])) set(i, y0 + (C(k) > 6.5 ? -1 : 0), k, 'hat');
@@ -546,7 +525,18 @@ function hair(hv: Voxels, style: Required<CharacterLook>['hair']) {
       break;
     case 'short':
       shell((p) => top(p) || (back(p) && p[1] > 2.5) || sides(p) || p[1] > 9.5);
-      for (let i = -5; i < 5; i++) if ((i + 7) % 3 !== 0) set(i, 9, 6);
+      // A tousled forelock, swept over the temple in three broad steps.
+      for (let i = -6; i < 6; i++) {
+        const ridge = i < -3 ? 12 : i < 1 ? 13 : i < 4 ? 14 : 12;
+        const tip = i < -3 ? 9 : i < 1 ? 10 : i < 4 ? 11 : 9;
+        for (let j = tip; j <= ridge; j++) {
+          const front = j < 12 && i < 2 ? 7 : 6;
+          for (let k = j >= 12 ? 0 : 5; k <= front; k++) {
+            const edge = j === tip && k >= 6;
+            set(i, j, k, edge ? 'hairDark' : k === front && j === ridge - 1 ? 'hairLight' : 'hair');
+          }
+        }
+      }
       break;
     case 'slick':
     case 'long':
@@ -733,6 +723,18 @@ function dress(vox: Voxels, s: Spec) {
       if (k >= F - 1 && x < 2.6 && j >= Y.chestTop - 4) return 'skin';
       if (x > b.sh - 1.5 && j >= Y.chest + 3) return 'skin';
     });
+  // The house tee has a two-tone collar, bound sleeve ends and an inset hem.
+  if (look.top === 'tee') {
+    for (const [side] of SIDES)
+      vox.recolour(`upperArm${side}`, (_i, j, _k, c) => (j === 28 && c === 'top' ? 'accent' : undefined));
+    vox.recolour('chest', (i, j, k, c) => {
+      if (c !== 'top') return;
+      if (j >= 33 && Math.abs(C(i)) <= 3 && k >= 1) return 'topDark';
+      if (j === 32 && Math.abs(C(i)) <= 2 && k === F) return 'topShade';
+      if (j <= 30 && Math.abs(C(i)) > b.sh - 1) return 'topShade';
+    });
+    vox.recolour('spine', (_i, j, _k, c) => (j === Y.spine && c === 'top' ? 'topShade' : undefined));
+  }
   // A track top's zip down the front, stripes down the sleeves and sides (and the joggers' legs).
   if (t.zip) for (let j = Y.spine; j < Y.chestTop; j++) vox.set(torso(j), -1, j, frontRow(torso(j)), 'zip');
   if (t.stripes) {
@@ -837,6 +839,14 @@ function dress(vox: Voxels, s: Spec) {
         break;
     }
   }
+  if (look.bottom === 'jeans') {
+    vox.recolour('hips', (i, j, k, c) => {
+      if (c !== 'pants') return;
+      if (j === Y.belt - 1) return Math.abs(C(i)) === 3.5 ? 'pants' : 'pantsShade';
+      if (k === F && i === -1 && j >= 18) return 'pantsShade';
+    });
+    if (!t.tucked && !t.tunic) vox.set('hips', 0, Y.belt - 1, F, 'brass');
+  }
   if (look.bottom === 'jeans') vox.recolour('hips', (i, j, k) => (k === -4 && j >= Y.pelvis + 1 && j <= Y.pelvis + 2 && (Math.abs(C(i)) > 1.5 && Math.abs(C(i)) < 4.5) ? 'pantsShade' : undefined));
   if (skirted) skirt(vox, s, 'pants', { bottom: Y.knee + 1, flare: 1.4, zFlare: 1.1 });
   // Worn thin: holes (the skin through them) and frayed hems.
@@ -917,12 +927,44 @@ function palette(s: Spec): Palette {
   const cloth = t.shine ? { rough: 0.42 } : { rough: 0.85 };
   P.add('skin', skin, { rough: 0.62 });
   P.add('skinShade', shade(skin, 0.8), { rough: 0.62 });
-  P.add('skinCrease', shade(skin, 0.8), { rough: 0.62 });
+  P.add('skinLight', mix(skin, 0xffd4a8, .17), { rough: .61 });
+  const glove = rgbOf(look.gloveColor), felt = rgbOf(look.hatColor);
+  const leather = { rough: look.gloves === 'wraps' ? .93 : .56 };
+  P.add('glove', glove, leather);
+  P.add('gloveShade', shade(glove, .79), leather);
+  P.add('gloveDark', shade(glove, .54), leather);
+  P.add('gloveEdge', mix(glove, 0xffdb9b, .24), leather);
+  P.add('trim', rgbOf(look.trim), { rough: .58 });
+  P.add('brass', 0xf3bb59, { rough: .34, metal: .69 });
+  P.add('ivory', 0xffe9b6);
+  P.add('felt', felt);
+  P.add('feltDark', shade(felt,.56));
+  P.add('feltEdge', mix(felt, 0xffdda0, .12));
+  P.add('outerEdge', mix(top, 0xffca78, .31));
+  P.add('outerShade', shade(top,.74));
+  P.add('hem', mix(shade(top,.54), 0x340e2e, .27));
+  P.add('plate', mix(top, 0xdfebff, .13), { metal: .27, rough: .39 });
+  P.add('accentEdge', mix(accent, 0xffffff, .33));
+  // An open jacket exposes the accent-coloured undershirt. Reverse the embroidery
+  // there and keep custom outfits legible even when the two dyes are similar.
+  const backing = lightness(t.open ? accent : top);
+  const dye = t.open ? top : accent;
+  const ink = backing > 0.54 ? 0x261837 : 0xffedc9;
+  const thread = Math.abs(lightness(dye) - backing) < 0.22 ? mix(dye, ink, 0.72) : dye;
+  P.add('thread', thread);
+  P.add('threadShade', shade(thread, 0.8));
+  P.add('threadLight', mix(thread, 0xffffff, 0.33));
+  P.add('stitch', backing > 0.72 ? 0x412449 : 0xffe9b6);
   P.add('blush', mix(skin, 0xe0607a, 0.3), { rough: 0.62 });
   P.add('freckle', mix(skin, 0x8a4a2a, 0.3), { rough: 0.62 });
   P.add('stubble', mix(skin, hairC, 0.28), { rough: 0.7 });
   P.add('hair', hairC, { rough: look.hair === 'slick' || look.hair === 'pomp' || look.hair === 'long' ? 0.32 : 0.7 });
-  P.add('hairDark', shade(hairC, 0.72), { rough: 0.55 });
+  P.add('hairDark', mix(shade(hairC, 0.64), 0x301e38, 0.15), { rough: 0.55 });
+  P.add('hairMid', mix(hairC, 0xffc68c, 0.11), { rough: 0.52 });
+  P.add('hairLight', mix(hairC, 0xffce98, 0.24), { rough: 0.52 });
+  P.add('irisLight', mix(rgbOf(look.eyes), 0xf7c878, 0.26), { rough: 0.21 });
+  P.add('eyeShine', 0xfffefa, { glow: 0.1, rough: 0.24 });
+  P.add('cheek', mix(skin, 0xe95a50, 0.24));
   P.add('hairTie', 0x2a2a2e, { rough: 0.6 });
   P.add('beard', shade(hairC, 1.05), { rough: 0.7 });
   P.add('beardDark', shade(hairC, 0.8), { rough: 0.7 });
@@ -930,7 +972,7 @@ function palette(s: Spec): Palette {
   P.add('lash', 0x141010, { rough: 0.5 });
   P.add('eye', rgbOf(look.eyes), { rough: 0.15, glow: glow ? 1 : 0 });
   P.add('white', glow ? rgbOf(look.eyes) : 0xf2eee6, { rough: 0.3, glow: glow ? 0.8 : 0 });
-  P.add('mouth', shade(skin, 0.6), { rough: 0.5 });
+  P.add('mouth', mix(shade(skin, 0.48), 0x5c2436, 0.42), { rough: 0.5 });
   P.add('lips', look.face === 'lipstick' ? 0xc2182b : shade(skin, 0.72), { rough: 0.3 });
   P.add('glass', 0x101014, { rough: 0.06, metal: 0.4 });
   P.add('frame', 0x2a2a30, { rough: 0.3, metal: 0.7 });
@@ -958,8 +1000,8 @@ function palette(s: Spec): Palette {
   P.add('lace', lightness(shoes) > 0.55 ? 0x161616 : 0xf4f1ea, { rough: 0.8 });
   P.add('socket', 0x141012, { rough: 0.8 });
   P.add('teeth', mix(skin, 0xffffff, 0.45), { rough: 0.4 });
-  P.add('hat', accent, { rough: 0.85 });
-  P.add('hatBand', shade(accent, 0.62), { rough: 0.6 });
+  P.add('hat', felt, { rough: 0.85 });
+  P.add('hatBand', shade(felt, 0.62), { rough: 0.6 });
   P.add('gold', 0xe0b83a, { rough: 0.22, metal: 1 });
   P.add('gem', 0xe0283a, { rough: 0.1, glow: 0.7 });
   P.add('belt', 0x2e1d14, { rough: 0.4 });
@@ -977,15 +1019,21 @@ const FLAT = new Set(['eye', 'white', 'lash', 'brow', 'mouth', 'lips', 'blush', 
 // The figure
 
 /** A character as a mesh: skinned rigidly on the rig's bones, in metres, and its atlas. */
-export interface CharacterMesh {
-  /** Where each joint is (metres, the model's space: +x its left, +z ahead, y up from the soles). */
-  joints: Record<CharacterJoint, P3>;
-  /** Four corners a quad: positions (metres), normals, UVs (v down from the atlas's top), each corner's bone (an index into `BONES`). */
+export interface CharacterGeometry {
+  /** Positions (metres), normals, UVs (v down from the atlas's top), each corner's bone (an index into `BONES`). */
   position: Float32Array;
   normal: Float32Array;
   uv: Float32Array;
   bone: Uint8Array;
   index: Uint32Array;
+  motion: DetailJoint[];
+}
+
+export interface CharacterMesh extends CharacterGeometry {
+  /** Where each joint is (metres, the model's space: +x its left, +z ahead, y up from the soles). */
+  joints: Record<CharacterJoint, P3>;
+  /** Optional compact geometry for far-away players, sharing material and skeleton. */
+  distant?: CharacterGeometry;
   atlas: { width: number; height: number; albedo: Uint8Array; mr: Uint8Array; glow: Uint8Array };
   /** Anything glows. */
   glows: boolean;
@@ -1032,36 +1080,69 @@ export function characterVoxels(look: Required<CharacterLook>): { vox: Voxels; p
 }
 
 /** Build a character from its look (the plain look's where it's silent). */
-export function buildCharacter(look: CharacterLook): CharacterMesh {
+export function buildCharacter(look: CharacterLook, includeDistance = false): CharacterMesh {
   const full = { ...PLAIN_LOOK, ...look } as Required<CharacterLook>;
-  const { vox, palette: P, joints: J, wear } = characterVoxels(full);
+  const { vox, palette, joints: rest, wear } = characterVoxels(full);
   const list = faces(vox);
-  const A = atlas(list, P);
-  const boneOf = new Map<string, number>(BONES.map((j, i) => [j, i]));
-  const n = list.length;
-  const position = new Float32Array(n * 12);
-  const normal = new Float32Array(n * 12);
-  const uv = new Float32Array(n * 8);
-  const bone = new Uint8Array(n * 4);
-  const index = new Uint32Array(n * 6);
-  list.forEach((f, q) => {
-    const corners = quadCorners(f);
-    const d = DIRS[f.dir].n;
-    const b = boneOf.get(f.part) ?? 0;
-    for (let c = 0; c < 4; c++) {
-      const v = q * 4 + c;
+  const tiles = atlas(list, palette);
+  const joints = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, v.map(x => x * VOXEL) as P3])) as Record<CharacterJoint, P3>;
+  const build = BUILDS[full.build + (full.curvy ? 'Curvy' : '')] ?? BUILDS.broad;
+  const depth = 4 + Math.max(build.belly, build.bust);
+  if (full.outerwear === 'poncho' || full.neckwear !== 'none') wear.back[2] = -(depth + 1.1) * VOXEL;
+  if (full.outerwear === 'plated' || full.outerwear === 'vest') wear.back[2] = -5.25 * VOXEL;
+  const make = (fs: Face[], far: boolean) => pack(fs, tiles, rest, detailsFor(full, build.sh, depth, build.leg, TOPS[full.top]?.sleeves === 'long', far), far);
+  const distant = includeDistance ? make(faces(vox, null, true), true) : undefined;
+  const glows = [...palette.colours.values()].some(c => c.glow > 0);
+  const { width, height, albedo, mr, glow } = tiles;
+  return { ...make(list, false), joints, distant, atlas: { width, height, albedo, mr, glow }, glows, wear };
+}
+
+const boneOf = new Map<string, number>(BONES.map((j, i) => [j, i]));
+
+/** Pack voxel quads and garment polygons into a single indexed mesh. */
+function pack(list: Face[], atlas: Atlas, rest: Record<CharacterJoint, P3>, detail: ReturnType<typeof detailsFor>, far: boolean): CharacterGeometry {
+  let n = list.length * 4;
+  let count = list.length * 6;
+  for (const patch of detail.patches) {
+    n += patch.points.length;
+    count += (patch.points.length - 2) * 3;
+  }
+  const position = new Float32Array(n * 3);
+  const normal = new Float32Array(n * 3);
+  const uv = new Float32Array(n * 2);
+  const bone = new Uint8Array(n);
+  const index = new Uint32Array(count);
+  let v = 0, k = 0;
+  function polygon(points: number[][], colour: string, part: string, direction: readonly number[], origin?: P3, tex?: [number, number][]) {
+    const base = v;
+    for (let i = 0; i < points.length; i++, v++) {
       for (let a = 0; a < 3; a++) {
-        position[v * 3 + a] = corners[c][a] * VOXEL;
-        normal[v * 3 + a] = d[a];
+        position[v * 3 + a] = (points[i][a] + (origin?.[a] ?? 0)) * VOXEL;
+        normal[v * 3 + a] = direction[a];
       }
-      uv[v * 2] = A.uvs[q][c][0];
-      uv[v * 2 + 1] = A.uvs[q][c][1];
-      bone[v] = b;
+      const sample = tex ? tex[i] : atlas.swatch.get(colour)!;
+      uv[v * 2] = sample[0];
+      uv[v * 2 + 1] = sample[1];
+      bone[v] = boneOf.get(part)!;
+      if (i > 1) {
+        index[k++] = base;
+        index[k++] = v - 1;
+        index[k++] = v;
+      }
     }
-    index.set([q * 4, q * 4 + 1, q * 4 + 2, q * 4, q * 4 + 2, q * 4 + 3], q * 6);
-  });
-  const joints = Object.fromEntries(Object.entries(J).map(([k, v]) => [k, v.map((x) => x * VOXEL) as P3])) as Record<CharacterJoint, P3>;
-  let glows = false;
-  for (const c of P.colours.values()) glows ||= c.glow > 0;
-  return { joints, position, normal, uv, bone, index, atlas: A, glows, wear };
+  }
+  list.forEach((f, i) => polygon(quadCorners(f), f.colour, f.part, DIRS[f.dir].n, undefined, far ? undefined : atlas.uvs[i]));
+  const start: number[] = [];
+  for (const { part, colour, points } of detail.patches) {
+    start.push(v);
+    const [a,b,c] = points;
+    const ux=b[0]-a[0], uy=b[1]-a[1], uz=b[2]-a[2];
+    const vx=c[0]-a[0], vy=c[1]-a[1], vz=c[2]-a[2];
+    const x=uy*vz-uz*vy, y=uz*vx-ux*vz, z=ux*vy-uy*vx;
+    const l=Math.hypot(x,y,z) || 1;
+    polygon(points, colour, part, [x/l,y/l,z/l],rest[part]);
+  }
+  start.push(v);
+  const motion=detail.joints.map(j=>({...j,first:start[j.first],end:start[j.end],offset:j.offset.map(x=>x*VOXEL) as P3}));
+  return { position, normal, uv, bone, index, motion };
 }

@@ -7,7 +7,7 @@ import { surfaceUniforms } from '../client/gltf';
 /**
  * How the first-person layer draws (see `ViewLayer`, `client/api/view.ts`): its own scene and
  * lens over the world, and its materials. Everything in it is lit by one light, the probe at the
- * player's eyes, with a key light from the upper right; its depth is squeezed into the nearest
+ * player's eyes, with the sun transformed to view space and a soft fill; its depth is squeezed into the nearest
  * hundredth of the depth buffer, so it's never inside a wall.
  *
  * - Blocks: a cube's faces from the block texture array by face (or a block model's own faces),
@@ -28,6 +28,7 @@ in float layer;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform mat3 normalMatrix;
+uniform vec3 uKey;
 out vec2 vUv;
 out float vShade;
 flat out int vFace;
@@ -37,7 +38,7 @@ void main() {
   vFace = int(face + 0.5);
   vLayer = layer;
   vec3 n = normalize(normalMatrix * normal);
-  vShade = 0.55 + 0.45 * clamp(dot(n, normalize(vec3(0.35, 0.9, 0.45))), 0.0, 1.0);
+  vShade = 0.55 + 0.45 * clamp(dot(n, uKey), 0.0, 1.0);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   ${DEPTH}
 }`;
@@ -80,18 +81,39 @@ in vec2 uv;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform mat3 normalMatrix;
+uniform vec3 uKey;
 out vec2 vUv;
 out float vShade;
 out vec3 vView;
 out vec3 vN;
+#ifdef CONTACT
+in vec3 crease;
+out vec3 vCrease;
+out vec3 vLocal;
+#endif
+#ifdef FINGERS
+in vec3 fold;
+uniform float uRelax;
+#endif
 void main() {
   vUv = uv;
-  vec3 n = normalize(normalMatrix * normal);
-  // Key light from the upper right, soft fill from the camera.
-  float key = clamp(dot(n, normalize(vec3(0.45, 0.85, 0.35))), 0.0, 1.0);
+  vec3 p = position;
+  vec3 local = normal;
+  #ifdef CONTACT
+  vCrease = crease;
+  vLocal = position;
+  #endif
+  #ifdef FINGERS
+  float angle = fold.z * uRelax;
+  mat2 rot = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
+  p.xz = rot * (p.xz - fold.xy) + fold.xy;
+  local.xz = rot * local.xz;
+  #endif
+  vec3 n = normalize(normalMatrix * local);
+  float key = max(dot(n,uKey), 0.0);
   float fill = clamp(n.z, 0.0, 1.0);
   vShade = 0.42 + 0.45 * key + 0.18 * fill;
-  vec4 viewPos = modelViewMatrix * vec4(position, 1.0);
+  vec4 viewPos = modelViewMatrix * vec4(p, 1.0);
   vView = viewPos.xyz;
   vN = n;
   gl_Position = projectionMatrix * viewPos;
@@ -100,6 +122,14 @@ void main() {
 
 const spriteFrag = /* glsl */ `
 precision highp float;
+uniform vec3 uKey;
+#ifdef CONTACT
+uniform vec3 uRight;
+uniform vec3 uLeft;
+in vec3 vCrease;
+in vec3 vLocal;
+uniform vec4 uFinish;
+#endif
 uniform sampler2D uAtlas;
 uniform sampler2D uEmissive;
 uniform sampler2D uMaterialMap; // glTF metallic-roughness: G roughness, B metalness
@@ -117,14 +147,34 @@ void main() {
   vec4 mr = texture(uMaterialMap, vUv);
   float metal = clamp(uMaterial.x * mr.b, 0.0, 1.0);
   float rough = clamp(uMaterial.y * mr.g, 0.06, 1.0);
-  vec3 c = a.rgb * (1.0 - metal) * uLight * vShade;
+  vec3 N = normalize(gl_FrontFacing ? vN : -vN);
+  vec3 V = normalize(-vView);
+  float shade = vShade;
+  #ifdef CONTACT
+  float rim = 0.;
+  if (uFinish.w > 0.) {
+    // Roll the normal toward each hard edge over a few pixels. Gradients of a triangle's
+    // barycentric coordinates point away from its edges. Masked edges have zero gradient.
+    vec3 dx = dFdx(vCrease), dy = dFdy(vCrease);
+    vec3 scale = inversesqrt(max(dx*dx + dy*dy, vec3(1e-10)));
+    vec3 d = vCrease * scale;
+    vec3 roll = 1. - smoothstep(vec3(.15), vec3(2.65), d);
+    vec2 outward = -vec2(dot(dx * scale, roll), dot(dy * scale, roll));
+    vec3 tangent = vec3(outward, 0.);
+    tangent -= dot(tangent, N) * N;
+    N = normalize(N + tangent * min(1., 2. * uFinish.w));
+    shade = .42 + .45 * max(dot(N,uKey),0.) + .18 * clamp(N.z,0.,1.);
+    rim = 1. - smoothstep(.1, 1.75, min(d.x,min(d.y,d.z)));
+    // A satin surface for painted props, including unlit, flat-colour source meshes.
+    rough = min(rough, 1. - .64 * uFinish.w);
+  }
+  #endif
+  vec3 c = a.rgb * (1.0 - metal) * uLight * shade;
   if (metal > 0.001 || rough < 0.97) {
     // The same key light shining off it, and a studio's bright top and dark floor in it.
-    vec3 N = normalize(gl_FrontFacing ? vN : -vN);
-    vec3 V = normalize(-vView);
-    vec3 L = normalize(vec3(0.45, 0.85, 0.35));
+    vec3 L = uKey;
     vec3 H = normalize(L + V);
-    float NoV = max(dot(N, V), 1e-3);
+    float NoV = clamp(dot(N, V), 1e-3, 1.);
     float NoL = max(dot(N, L), 0.0);
     float NoH = max(dot(N, H), 0.0);
     float al = rough * rough;
@@ -133,14 +183,31 @@ void main() {
     float D = a2 / (PI * d * d + 1e-7);
     float Vis = 0.5 / (NoL * sqrt(NoV * NoV * (1.0 - a2) + a2) + NoV * sqrt(NoL * NoL * (1.0 - a2) + a2) + 1e-5);
     vec3 F0 = mix(vec3(0.04), a.rgb, metal);
-    vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(V, H), 0.0), 5.0);
+    vec3 F = F0 + (1.0 - F0) * pow(1.0 - clamp(dot(V, H), 0.0, 1.0), 5.0);
     c += uLight * 1.4 * D * Vis * F * NoL;
     vec3 R = reflect(-V, N);
     float up = smoothstep(-0.35, 0.65, R.y);
-    vec3 env = uLight * mix(mix(0.12, 1.25, up), 0.55, rough);
+    // A broad horizon reflection separates brushed metal from cloth in low light.
+    vec3 sky = mix(vec3(.18,.14,.12), vec3(1.12,1.25,1.38), up);
+    float horizon = 1. - smoothstep(.025,.34,abs(R.y-.18));
+    sky += horizon * vec3(.42,.48,.57);
+    vec3 env = uLight * mix(sky, vec3(.69), rough*rough);
     vec3 Fv = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NoV, 5.0);
     c += env * Fv * mix(1.0, 0.4, rough);
   }
+  #ifdef CONTACT
+  if (uFinish.w > 0.) {
+    // A subtle brushed finish locked to the model, even during movement.
+    vec3 cell = floor(vLocal * vec3(620., 710., 120.));
+    vec3 h = fract(cell * .1031);
+    h += dot(h, h.yzx + 33.33);
+    float grain = fract((h.x+h.y)*h.z) - .5;
+    c *= 1. + grain * uFinish.w * mix(.09,.36,metal);
+    c += uFinish.rgb * uLight * uFinish.w * (rim * (.34 + .36 * metal) * shade + .025 * max(N.y,0.));
+  }
+  float nearest = min(distance(vView,uRight), distance(vView,uLeft));
+  c *= mix(.62, 1.0, smoothstep(.027,.119,nearest));
+  #endif
   fragColor = vec4(c + a.rgb * texture(uEmissive, vUv).r * 3.0, 1.0);
 }`;
 
@@ -156,6 +223,8 @@ export class ViewScene {
   readonly camera = new THREE.PerspectiveCamera(70, 1, 0.02, 10);
   /** The light at the player's eyes (every material's `uLight`). */
   readonly light = new THREE.Vector3(1, 1, 1);
+  readonly key = new THREE.Vector3(.45,.85,.35).normalize();
+  readonly contact = { L: new THREE.Vector3(0,0,10), R: new THREE.Vector3(0,0,10) };
   /** Blocks (a cube's faces), blocks drawn flat (plants: both sides), items and models, arms. */
   readonly blockMaterial: THREE.RawShaderMaterial;
   readonly crossMaterial: THREE.RawShaderMaterial;
@@ -176,6 +245,7 @@ export class ViewScene {
       uTintMode: { value: 0 },
       uCutout: { value: 0 },
       uLight: { value: this.light },
+      uKey: { value: this.key },
     };
     const blockMaterial = (side: THREE.Side) =>
       new THREE.RawShaderMaterial({ vertexShader: blockVert, fragmentShader: blockFrag, glslVersion: THREE.GLSL3, side, uniforms: blockUniforms });
@@ -187,19 +257,26 @@ export class ViewScene {
     plane.setAttribute('face', new THREE.BufferAttribute(new Float32Array(4), 1));
     plane.setAttribute('layer', new THREE.BufferAttribute(new Float32Array(4).fill(-1), 1));
     this.crossMaterial = blockMaterial(THREE.DoubleSide);
-    this.itemMaterial = this.litMaterial(THREE.DoubleSide);
+    this.itemMaterial = this.litMaterial(THREE.DoubleSide, false, true);
     this.armMaterial = this.litMaterial(THREE.FrontSide);
   }
 
   /** A textured material lit by the probe (items both sides, arms front only). */
-  litMaterial(side: THREE.Side): THREE.RawShaderMaterial {
-    return new THREE.RawShaderMaterial({
+  litMaterial(side: THREE.Side, fingers = false, contact = false): THREE.RawShaderMaterial {
+    const material = new THREE.RawShaderMaterial({
+      defines: { ...(fingers ? { FINGERS: 1 } : {}), ...(contact ? { CONTACT: 1 } : {}) },
       vertexShader: spriteVert,
       fragmentShader: spriteFrag,
       glslVersion: THREE.GLSL3,
       side,
-      uniforms: { uAtlas: { value: null }, uEmissive: { value: null }, ...surfaceUniforms(), uLight: { value: this.light } },
+      uniforms: { uAtlas: { value: null }, uEmissive: { value: null }, ...surfaceUniforms(),
+        uLight: { value: this.light }, uKey: { value: this.key },
+        ...(fingers ? { uRelax: { value: 0 } } : {}),
+        ...(contact ? { uFinish: { value: new THREE.Vector4(0,0,0,0) }, uRight: { value: this.contact.R }, uLeft: { value: this.contact.L } } : {})
+      },
     });
+    if (contact) Object.assign(material.defaultAttributeValues, { crease: [1, 1, 1] });
+    return material;
   }
 
   /** The block material's uniforms for a block (its faces' layers, how it's tinted, cut out). */

@@ -6,7 +6,7 @@ Every game is played on a game server: its rules run there, and each player's br
 
 | File | Made with | Runs | What goes in it |
 | --- | --- | --- | --- |
-| `meta.ts` | `defineMeta` | the launcher, and both sides | what the home page lists: `id`, `title`, `tagline`, `accent`, `cover`, `controls`, `gamepad`, `instances`, `achievements`. Tiny, and it imports nothing but `@platform` (and its cover picture, by URL) |
+| `meta.ts` | `defineMeta` | the launcher, and both sides | what the home page lists: `id`, `title`, `tagline`, `tags`, `accent`, `cover`, `controls`, `gamepad`, `instances`, `achievements`. Tiny, and it imports nothing but `@platform` (and its cover picture, by URL) |
 | `shared.ts` | `defineShared` | the server and every screen | what both sides must agree on: `world` (terrain, `structures`, `terraform`, `destructible`), `blocks` and their painters, `player` (movement, abilities, hotbar, skin, model), `guns`, `vehicles`, `hud`, `cheats`. Data, and pure functions both run the same way (structure builders, block painters, vehicles' and abilities' steps). It starts from the meta: `defineShared({ ...meta, world: { ... } })` |
 | `server.ts` | `defineServer(shared, { setup, start, update })` | the server only | the rules: items and entities, events, bots, scoring, the HUD calls. Never sent to a browser |
 | `client.ts` | `defineClient(shared, { ... })` (`@platform/client`) | each player's screen only | what the screen does of its own: the kits it uses (`@platform/client/kits`), and its own code (see "Client code") |
@@ -56,7 +56,7 @@ src/games/
     modes.ts            the modes (free-for-all, Team Deathmatch, The Briefcase), the teams, the rotation
     match.ts            the match as the server's parts share it: the fighters, the mode, the map, the score
     briefcase.ts        The Briefcase's rounds: planting and cracking the case, one life a round, the bots' roles
-    shared.ts           the maps, movement, the fighters' models, the HUD theme, its own blocks (blocks.ts)
+    shared.ts           the maps, movement, avatar poses, the HUD theme, its own blocks (blocks.ts)
     weapons.ts          what the guns (kind 'gun'), the katana and the lethals (kind 'throwable') do
     client.ts           the kits it uses, listed; its looks and voices (client/)
     client/looks.ts     how each weapon looks: its model, icon, first-person hold, tracer, trail, sounds
@@ -64,7 +64,7 @@ src/games/
     bots.ts             bot fighters (game.bots) on the navGrid kit, the mode saying who's fair game and where to go
     map.ts maps/        the maps, far apart in one void world: Jackrabbit Lane (a Nuketown-style street) and
                         Big Kahuna Burger (a burger joint, its lot, a motel round a drained pool), as Blueprints
-    models/             the guns and fighters as GLB files (tools/ writes them; the guns reached only by client code)
+    models/             item art and fallback portraits as GLB files (tools/ writes them)
     art.ts              the pulp wardrobe (skins painted in code)
     hud.css hud.ts      its HUD: the comic-book theme (hud.theme.css), its corner widget, the team modes' bar, the vote's card
     progression.ts      XP, levels 1 to 30 and what they unlock, kept for each account (player.store); the loadout's locks
@@ -116,6 +116,10 @@ src/games/
 
 ## Hello, game
 
+**+ Create** on the home page opens [Blockyard Studio](STUDIO.md). Its ZIP contains a working example of each of the four files. The same public API works in those files and in games checked into this repository.
+
+The [remote editor](REMOTE.md) shares drafts between Studio and MCP clients. Agents can look up the public API with `read_api`, edit several files in one call and preview the resulting game on the server. For a working pressure plate puzzle and a remote-control driving course, try [Lantern Square and Rover Rally](CREATORS.md). Both use the public `mountScene` kit. `game.physics` supplies rigid bodies, joints, ropes and motorized axles. The same guide covers collaborating, optional voice relays and credit purchases.
+
 `src/games/heart-hunt/` is a complete game in about 70 lines. It builds a pedestal as a blueprint, flattens the land around it, scatters ten glowing hearts, counts pickups, shows a victory screen and awards three achievements (its meta lists them: see "Achievements"). What the launcher shows (`meta.ts`):
 
 ```ts
@@ -125,6 +129,8 @@ export default defineMeta({ id: 'heart-hunt', title: 'Heart Hunt', tagline: 'A g
 ```
 
 The home page shows the game on show large, with its `tagline`, over its world, and a card for every game along the bottom, in its `accent` colour. A card shows the game's `cover` if it has one: a 16:9 shot of the game (about 960×540, a WebP or JPEG under 100 KB) with no HUD or title on it, imported by URL (`import cover from './cover.webp?url'`, then `cover` in the meta). The same picture, blurred, fills the page while the game's world loads. The first few `controls` show under Play (the rest on asking), and the pause menu lists them all under How to play.
+
+**Browse games** searches the title, id, tagline and optional `tags` in `meta.ts`. Use short labels players would search for, such as `tags: ['Basketball', 'Sports', '2v2']`. Put the most descriptive one first, since narrow cards show only the first tag. The **Community** view also searches creators’ names. **Playing now** uses public player counts from `/games` and excludes people watching the preview or playing in private rooms.
 
 The world and the player, which the server and every screen read (`shared.ts`):
 
@@ -503,7 +509,7 @@ The server runs the game at 30 steps a second whether or not anyone's watching a
 
 **Accounts.** Players sign in with Discord, on the game server: the home page's "Sign in with Discord" goes to its `/auth/discord` and back, and the server keeps accounts and their sessions in `data/accounts.sqlite`. The session is an HttpOnly cookie on the server's own address, which is under the site's domain (`play.blockyard.gg` for `blockyard.gg`), so the site's requests and connections carry it and no page script can read it. The server takes a sign-in only from the site's pages (`SITE_ORIGINS`; in development, any `http://localhost` page). Discord's application is the environment's `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`; without them only a development server signs in, as a made-up account (`/auth/dev?name=Ann`, which the home page's button uses in development). `GET /me` says who's signed in, `POST /me/name` renames them (once a day), `POST /auth/logout` signs out, and `DELETE /me` deletes the account and everything games kept for it.
 
-**Games of one's own.** A match game can let players start a game of their own instead of joining the public one: set `instances: true` on the game (Bed Wars, the Arena and Starfighter do). Its home page on a server then offers "Start a private game" under Play. It opens a separate copy of the game (its own world, its own match, the bots filling the empty places) at an address of its own (`?game=bedwars&room=k3x9f2`); "Copy invite link" (or Invite friends in the pause menu) hands that address to friends, and "Back to the public game" goes back. Such a game keeps no world or places, but it shares the game's `game.store` with the public one, so all-time numbers count wherever they were earned. It stops a minute after the last player leaves. Each game on a server runs in a worker thread of its own, so the variables your game keeps in its module are its own in each copy; leave `instances` off for games that are one shared world (Sandbox). A server runs up to 8 games at once (`--rooms`, about 30 to 50 MB each), and one address may have 3 of its own going. A full public game overflows the same way: with 16 people in it (playing, or watching from the home page), the next arrival gets a new copy of the public game, still `'public'` to the game, keeping no world, gone a minute after it empties, whose address (`&shard=2`) an invite link carries; a game without `instances` is full instead. A game knows which it is from `game.room`: `'public'`, or the room's code; its screens from `client.rooms.current`. A screen can send its player to another room of the game (`client.rooms.go(code)`, or `go(null)` for the public game: the page's address follows, and the game starts again there at its home page) and copy a room's link for a friend (`client.rooms.copyLink(code)`), so a game whose matches outlive a visit can give each an address of its own (Blockilization plays each saved game in a room named for it). Call of Blocky's public room goes round its modes and maps match by match, while in a room of one's own the players pick them (a menu on M); Bed Wars waits in a lobby before each match (a glass box over the map: pick a team by standing on its pad, vote on the map, get ready), which starts on its own after 30 seconds in the public room and once everyone's ready in one's own, whose players also choose the team size and the bots; in either, the people playing can vote to skip the match that's on (V, or `/skip`: more than half of them, bots not counted, and the next is on).
+**Games of one's own.** A match game can let players start a game of their own instead of joining the public one: set `instances: true` on the game (Bed Wars, the Arena and Starfighter do). Its home page on a server then offers "Start a private game" under Play. It opens a separate copy of the game (its own world, its own match, the bots filling the empty places) at an address of its own (`?game=bedwars&room=k3x9f2`); "Copy invite link" (or Invite friends in the pause menu) hands that address to friends, and "Back to the public game" goes back. Such a game keeps no world or places, but it shares the game's `game.store` with the public one, so all-time numbers count wherever they were earned. It stops a minute after the last player leaves. Each game on a server runs in a worker thread of its own, so the variables your game keeps in its module are its own in each copy; leave `instances` off for games that are one shared world (Sandbox). A server runs up to 8 games at once (`--rooms`, about 30 to 50 MB each), and one address may have 3 of its own going. When the server needs a slot, it saves and closes the oldest empty main public room. Occupied rooms, private matches and overflow rooms keep their slots. A full public game overflows the same way: with 16 people in it (playing, or watching from the home page), the next arrival gets a new copy of the public game, still `'public'` to the game, keeping no world, gone a minute after it empties, whose address (`&shard=2`) an invite link carries; a game without `instances` is full instead. A game knows which it is from `game.room`: `'public'`, or the room's code; its screens from `client.rooms.current`. A screen can send its player to another room of the game (`client.rooms.go(code)`, or `go(null)` for the public game: the page's address follows, and the game starts again there at its home page) and copy a room's link for a friend (`client.rooms.copyLink(code)`), so a game whose matches outlive a visit can give each an address of its own (Blockilization plays each saved game in a room named for it). Call of Blocky's public room goes round its modes and maps match by match, while in a room of one's own the players pick them (a menu on M); Bed Wars waits in a lobby before each match (a glass box over the map: pick a team by standing on its pad, vote on the map, get ready), which starts on its own after 30 seconds in the public room and once everyone's ready in one's own, whose players also choose the team size and the bots; in either, the people playing can vote to skip the match that's on (V, or `/skip`: more than half of them, bots not counted, and the next is on).
 
 How a game written for one player behaves with company depends on how it's written: a game that only talks to `game.player` gives the others a world to walk around in, while one that uses `game.players`, `player.hud` and the named player in callbacks works for everyone.
 
@@ -729,7 +735,20 @@ defineMeta({
 
 On a touch screen the home page and the pause menu show the touch controls' hints, the settings have a Touch tab (look sensitivity, field of view, invert look, aim assist), and the HUD is drawn to fit the screen: its panels at `--hud-zoom` (about half on a phone, from the screen's size), the feed and the top corners' widgets clear of the pause and ⋯ buttons, the hotbar between the stick and the buttons, a radar of the HUD's own under the ⋯ button, and the rounds and throwables by the buttons. Upright on a phone, a game asks to be turned sideways (it can be waved off). A game's own HUD panels (a client kit's layers, a widget's CSS) can do the same with the page's classes: `body.touch-mode` on a touch screen, `body.touch-playing` while the touch controls have the game, and `var(--hud-zoom)`; a zoomed element's own lengths are drawn zoomed, so place it with `calc(62px / var(--hud-zoom))`. Client code reads `client.input.device` (`'mouse' | 'pad' | 'touch'`): golf, for one, takes a thumb's flick as a full swing.
 
-A phone or tablet starts on lighter graphics (8 chunks, no shadows, MSAA, god rays or reflections, 0.7 of the screen's pixels), auto quality going down from there and back up while there's room, and a game's `world.viewDistance` raises it to 12 at most.
+A phone or tablet starts with lighter graphics. The browser uses the same performance controls as the desktop.
+
+## Graphics and performance
+
+The map, scene and model viewers in Studio support an optional WebGPU renderer. In a running game, the **WebGPU detail** setting uses an optional WGSL sharpening pass over the WebGL2 scene. The browser keeps its WebGL2 renderer if the extra pass is unsupported or the GPU device is lost. Performance mode bypasses this pass.
+
+Open **Esc → Settings → Graphics**. The browser saves your choices across games. **Performance mode** and **Auto quality** work independently. Turn off Performance mode to restore the previous effect settings.
+
+- **Performance mode** starts on when the browser reports up to four logical processors, up to six on a touch device, or up to 4 GB of memory. Treat these hints as a starting point. A previously saved manual configuration with automatic quality off keeps its choices.
+- The lighter profile caps 3D resolution at 80% and the drawing buffer at 819,200 pixels. It uses ambient occlusion and block lighting, single-pass translucent water, lighter filtering, and simpler distant characters. It skips the shadow map, MSAA, bloom, light shafts and clouds. The HUD and menus keep their native text resolution.
+- Ordinary worlds load up to six chunks in each direction in this profile. Games can still request longer sightlines with `world.viewDistance`, up to 12 on handhelds and in Performance mode. If your arena is small, set `world.maxViewDistance` to avoid streaming terrain outside it. Simulation and multiplayer rules stay the same.
+- **Auto quality** measures frame times during play, lowers detail when a scene is slow and gradually restores it when there is room. In Performance mode it adjusts resolution from 80% down to 40%, bounded by the user's slider. Turn this off to compare a fixed scene at a fixed resolution.
+
+Use **F3** to check the effective resolution, frame rate, worker count, loaded columns, triangles and draw calls. For a repeatable comparison, use the same viewport, camera, map, server and graphics choices. Wait for the nearby terrain to load and test both a stationary view and movement through a new area. Run the graphics checks with `npm run test:headless -- tests/headless/quality.ts`.
 
 ## Bots
 
@@ -1103,7 +1122,28 @@ const z = game.entities.spawn('zombie', { x: 10, y: 71, z: 0 });
 
 People and humanoid monsters are best made characters (`Models.character`, under Avatars and cosmetics): the platform's style, on the rig, holding what they're given (`held`). Box models (`Models.humanoid`, `Models.spider`) use the Minecraft skin UV layout, so any 64×64 humanoid skin works, from your own atlas; `extras` adds parts of your own to a box humanoid (`parent: 'head'` for a hat).
 
+## Decorative scenery
+
+Use `scenery` in `defineClient` for repeated details such as pennants, planters and lanterns. Make a `Blueprint` with ordinary block names. Each placement is a world position and optional yaw in radians. `scale` measures one of the decoration's blocks in metres. `pivot` gives the point in its local grid to put there.
+
+```ts
+const planter = new Blueprint({ x: 0, y: 0, z: 0 }, { x: 5, y: 4, z: 3 });
+planter.fill({ x: 0, y: 0, z: 0 }, { x: 4, y: 1, z: 2 }, 'oak_planks');
+planter.fill({ x: 0, y: 2, z: 0 }, { x: 4, y: 3, z: 2 }, 'oak_leaves');
+
+export default defineClient(shared, {
+  scenery: [{
+    blueprint: planter, scale: 0.15, pivot: { x: 2.5, y: 0, z: 1.5 },
+    placements: [{ x: 3, y: 70, z: 5 }, { x: -3, y: 70, z: 5, yaw: 1.57 }],
+  }],
+});
+```
+
+The client groups nearby placements into batches, bakes ambient occlusion and stops drawing distant groups (`distance` defaults to 56 metres). These details have no collision or network state. Put any surface that affects play in `shared.world`.
+
 ## glTF and GLB models
+
+Open **Models** in [Studio](STUDIO.md) to inspect a self-contained GLB. For a held item with several materials, keep UV0 inside the unit square. The loader packs material colours, texture data and finishes into atlases up to 2048 pixels across to share one draw. The optional `finish` in `HeldModels.gltf(url, { finish: { edge: '#ffcd89', strength: 0.4 } })` adds fine surface detail and edge highlights in first person. Shared coplanar triangle edges stay hidden.
 
 Models made in Blockbench or Blender (`.gltf` with its textures inside, or `.glb`) work as props and as figures. Import the file with `?url` so the build ships it, then use its address:
 
@@ -1160,7 +1200,7 @@ game.items.define('cutlass', {
   - **Skinned characters.** A skinned mesh (one mesh on a skeleton of bones) works like rigid parts: the rig turns the bones, and the platform's shading skins the mesh and its shadow on the GPU. A skinned player's first-person arms are cut from the skin into rigid pieces (each triangle goes with the bone that weighs most on it). One skinned mesh with one material (every part on its joint's bone, its colours in one texture) draws a whole figure in one call, and one more for its shadow: Call of Blocky's voxel fighters are built so (`src/games/callofblocky/tools/fighters/build.mjs`).
   - **Clips over the rig.** `player.animate('wave', { layer: 'upper', loop: true })` or `entity.animate('victory')` plays one of the model's clips over the rig's animation, on every screen (one that sees it late starts it part way through): over the `full` body (the default), the `upper` body (the spine and all on it: the legs keep walking), or a list of joints each with all that hangs from it (`['upperArmR']`); once or looping; faded in and out over `fade` seconds (0.2); at a `speed`. What's held goes with the right hand wherever a clip takes it. `player.animate(null)` or `entity.animate('none')` fades it out. Figures that aren't humanoids play clips the same way, over their idle and walk.
 - **Compressed files.** A file may be packed as `gltfpack` packs them: its vertices in fewer bytes (`KHR_mesh_quantization`: positions and normals as small integers, the node or bind matrices scaling them back) and its buffers compressed (`EXT_meshopt_compression`). Call of Blocky's fighters are both: a fighter of 7,000 triangles is about 70 KB.
-- **Materials.** glTF's metallic-roughness is honoured, as factors or a `metallicRoughnessTexture` (G roughness, B metalness). Metal and glossy parts catch the sun and reflect the sky, on figures, held items (only a held model's first material is used) and in the first-person hand. Fully rough non-metal materials, like Blockbench's defaults, look as they always have.
+- **Materials.** glTF's metallic-roughness is honoured, as factors or a `metallicRoughnessTexture` (G roughness, B metalness). Metal and glossy parts catch the sun and reflect the sky, on figures, held items and in the first-person hand. Fully rough non-metal materials, like Blockbench's defaults, look as they always have.
 - `tests/headless/_export-models.ts` writes Blockyard's own box models out as glTF files (a node per part, the skin, and their walk, run and swing as animations). Open one in Blockbench, change it, and load it back.
 - In development, `?game=gallery` shows a room of glTF props, figures, a player model and glTF items, and humanoids on the rig (rigid, skinned and a Mixamo-style skeleton) waving and cheering with clips (`src/games/gallery/`); `npm run server -- gallery` hosts it for several players.
 
@@ -1302,10 +1342,49 @@ Achievements are the game's own: they don't add up across games. The home page s
 
 Every player has a **look** that travels with them from game to game, chosen in the locker on the home page (the face beside their name):
 
-- **An avatar**: who they are, one of the platform's characters (below): a build, skin tone, hair, a face (lashes, freckles, specs, a beard …), eye colour, a top, bottoms and shoes, each in its colours. It's who they are in every game that doesn't dress its players itself (no `player.model` or `player.skin` of its own, and before any `player.setModel` / `setSkin`): Sandbox, Skyship, Sky Obby, the Arena, Heart Hunt, Bed Wars (in its team's kit). A guest makes one too (kept in the browser; their first is a random person); a signed-in player's is kept for their account. Bots get someone of their own.
-- **Cosmetics** (signed in): a hat, something on the back, a title under their name and a name tag colour. They're shown in every game, on every kind of body: hats and back items sit on the head and between the shoulders of any figure on the humanoid rig (the platform's characters, Call of Blocky's and Blockfront's fighters, a glTF model of your own), scaled to each head; under a hat, a character's hair is cut close. A game can leave slots out: `cosmeticSlots: ['title', 'tag']` in its meta (a team colour the game sets with `player.color` always wins over a tag's).
+Players create their **avatar** in the Locker. Guests keep it in this browser and signed-in players keep it on their account. Bots get their own looks. Faces, hair, skin tone and build travel between games. The Locker also lets players try on game outfits without changing their avatar or unlocking any items.
 
-**Characters.** The platform's people are micro-voxel figures in Call of Blocky's and Blockfront's style (26 voxels a metre, lean: a big head on a neck, long legs, arms of an even width with fists their width, on the humanoid rig: docs/HUMANOID.md), built on each screen from a look: players' avatars are ones, and a game can make its own townsfolk and monsters the same way:
+### Dressing the player
+
+Use `uniform` in `meta.ts` for clothing everyone starts with. Give the Locker a list of named looks under `wardrobe`. Choose which ones a player actually wears in your server code.
+
+```ts
+// meta.ts
+import { defineMeta } from '@platform';
+
+export default defineMeta({
+  id: 'trail-club',
+  title: 'Trail Club',
+  uniform: { top: 'jacket', gloves: 'leather', gloveColor: '#703e30' },
+  wardrobe: [
+    { name: 'Summit', uniform: { hat: 'beanie', hatColor: '#bf4a39' } },
+    { name: 'Valley', uniform: { neckwear: 'scarf', accent: '#42d2a0' } },
+  ],
+});
+```
+
+1. Spread the meta into `defineShared({ ...meta, ... })`. Leave `player.model` and `player.skin` unset for the regular avatar. Optional `player.avatarStyle` adjusts `poses` or `firstPerson` on the same body.
+2. Call `player.setUniform({ hat: 'beanie', hatColor: '#bf4a39' })` on the server for a role, team or unlocked outfit. This replaces the previous role selection. The player keeps the jacket and gloves above. `player.setUniform(null)` returns to the game's base outfit, or the player's own clothes where nothing was set. The engine filters out identity fields at runtime.
+3. A worn hat takes precedence over a uniform hat. The `hatHair` flag trims hair under a separately attached helmet. `cosmeticSlots` can restrict which earned or platform accessories appear in a game. A team colour from `player.color` takes precedence over a name tag colour.
+4. A special form can temporarily take over with `player.setModel(model)`. Clear it with `player.setModel(null)`. A custom skin takes precedence over the regular avatar too. See Blockfront II's special roles and Bed Wars' team kits.
+
+Use `player.avatarLook` for the player's own appearance in server-side artwork. For a menu portrait of the local player, an icon can supply `{ gltf: fallbackUrl, uniform: outfit }`. Use the complete outfit here, including the game defaults.
+
+For an open selection of outfits, import `outfitPicker` from `@platform/kits`. Store `let picker: ReturnType<typeof outfitPicker>` at module scope, call `picker = outfitPicker(game, shared)` in `setup` and `picker.update()` in `update`. It equips the first entry on join, shows a picker when the player is ready and opens it again on **O**. `picker.show(player)` also opens it. All listed entries are available to everyone in this kit. Keep unlocks and restricted roles in your own server logic.
+
+In a HUD widget, `<img data-outfit="{{$i}}" alt="">` inside a `data-each` list displays the local player's avatar in the corresponding entry of `wardrobe`. The attribute accepts an index from 0 to 31. A game with only a base uniform can use `data-outfit="0"`. The platform renders the portrait locally, with the same framing as in the Locker. See High Noon's `hud.ts` for a complete picker.
+
+| Outfit piece | Choices |
+| --- | --- |
+| `gloves`, `gloveColor` | `bare`, `leather`, `wraps`, `padded`, `fingerless` |
+| `hat`, `hatColor` | `none`, `cap`, `beanie`, `brim`, `pilot`, `fedora`, `crown` |
+| `outerwear` | `none`, `poncho`, `vest`, `plated`, `varsity` |
+| `neckwear` | `none`, `bandana`, `scarf`, `bowtie` |
+| `trim`, `accent` | Hex colours for details and panels |
+
+### Characters
+
+The screen builds the figure on the shared [humanoid rig](HUMANOID.md). The same builder can create townsfolk and monsters.
 
 ```ts
 game.entities.define('zombie', {
@@ -1316,10 +1395,9 @@ game.entities.define('zombie', {
 game.entities.define('guard', { name: 'Guard', model: Models.character({ build: 'heavy', hair: 'crew', top: 'tunic', topColor: '#2f5fb8' }), held: 'iron_sword' /* ... */ });
 ```
 
-- A look (`CharacterLook`) is styles by name and colours as CSS hex, all optional: `build` (`slim`, `broad`, `heavy`, and `curvy`), `skin`, `eyes`, `hair` (`short`, `crew`, `buzz`, `slick`, `swept`, `long`, `pomp`, `bob`, `pony`, `bun`, `afro`, `mohawk`, `bald`) and `hairColor`, `facialHair`, `face` (`lashes`, `lipstick`, `freckles`, `shades`, `specs`; for monsters `glow`, eyes glowing their colour, and `skull`), `top` (`tee`, `shirt`, `hoodie`, `sweater`, `suit`, `jacket`, `track`, `camp`, `aloha`, `tank`, `tunic`, `apron`; `ribs`, a skeleton's) with `topColor` and `accent` (a tie, stripes, panels, a print, the trim), `bottom` (`trousers`, `jeans`, `shorts`, `skirt`, `joggers`) and `bottomColor`, `shoes` (`sneakers`, `shoes`, `boots`, `flats`) and `shoeColor`, `hat` (`crown`, `fedora`, `cap`) and `ragged` (holes and frayed hems). `Models.character(look, { scale })` makes one bigger (the Arena's Warden is 1.95).
-- `player.setUniform({ top: 'tunic', topColor: '#c23a30' })` dresses a player's avatar in the game's colours (a team's kit: their top, bottoms and shoes, styles and colours) over what they chose; who they are stays theirs. Null gives them their own clothes back. Bed Wars' teams are dressed that way. `hatHair: true` cuts their hair close, for a helmet or a hat the game hangs on their head itself (Block Ice's helmets, on the rig's head joint).
+- A look (`CharacterLook`) is styles by name and colours as CSS hex, all optional: `build` (`slim`, `broad`, `heavy`, and `curvy`), `skin`, `eyes`, `hair` (`short`, `crew`, `buzz`, `slick`, `swept`, `long`, `pomp`, `bob`, `pony`, `bun`, `afro`, `mohawk`, `bald`) and `hairColor`, `facialHair`, `face` (`lashes`, `lipstick`, `freckles`, `shades`, `specs`; for monsters `glow`, eyes glowing their colour, and `skull`), `top` (`tee`, `shirt`, `hoodie`, `sweater`, `suit`, `jacket`, `track`, `camp`, `aloha`, `tank`, `tunic`, `apron`; `ribs`, a skeleton's) with `topColor` and `accent` (a tie, stripes, panels, a print, the trim), `bottom` (`trousers`, `jeans`, `shorts`, `skirt`, `joggers`) and `bottomColor`, `shoes` (`sneakers`, `shoes`, `boots`, `flats`) and `shoeColor`, the outfit pieces above and `ragged` (holes and frayed hems). `Models.character(look, { scale })` makes one bigger (the Arena's Warden is 1.95).
 - An entity holds an item in its right hand with `held` (in its definition, or `entity.held = 'stone_sword'` as it gears up), as a player's figure does.
-- Each is one mesh and one draw call (a few thousand triangles), built in a few milliseconds the first time its look is seen; they fight, hold guns and swords, and wear what's worn as the fighters do.
+- Each generated body uses one mesh and one draw. The engine switches to a simpler mesh at distance. Separate hats, back items and props have their own draws. `player.animate('wave')`, `'nod'`, `'tip_hat'`, `'standoff'` and `'victory'` are available to every generated character.
 
 Every player's body is on the humanoid rig (docs/HUMANOID.md): a character, a glTF model, or a game's own box humanoid in a skin of its own (`Models.humanoid({ skeleton: true })`: its body, arms and legs jointed at the waist, elbows and knees), so the figures kit animates every player the same way and what they wear follows their joints.
 

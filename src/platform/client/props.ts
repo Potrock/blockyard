@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Scenery } from '../api/client';
 import type { VoxelWorld } from '@engine/voxel_engine.js';
 import type { BlockRef, Vec3 } from '../api/types';
 import { Blueprint } from '../api/blueprint';
@@ -84,6 +86,7 @@ const tmpColor = new THREE.Color();
 export class PropView {
   private shown = new Map<number, Shown>();
   private local = new Set<Shown>();
+  private decor: { shown: Shown; center: THREE.Vector3; limit: number }[] = [];
   private geometries = new Map<number, THREE.BufferGeometry>();
   private cubes = new Map<string, THREE.BufferGeometry>();
   private shadow: THREE.RawShaderMaterial;
@@ -185,6 +188,34 @@ export class PropView {
     g.setIndex(idx);
     g.computeBoundingSphere();
     return g;
+  }
+
+  /** Bake decorations once. Each nearby group shares a light probe, material and draw call. */
+  scenery(entries: readonly Scenery[]) {
+    const groups = new Map<string, { origin: THREE.Vector3; parts: THREE.BufferGeometry[]; distance: number }>();
+    for (const { blueprint, scale, pivot, placements, distance = 56 } of entries) {
+      if (!placements.length) continue;
+      const model = this.mesh(blueprint, { scale, pivot });
+      for (const { x, y, z, yaw = 0 } of placements) {
+        const key = [Math.floor(x / 16), Math.floor(y / 8), Math.floor(z / 16), distance].join('/');
+        let group = groups.get(key);
+        if (!group) groups.set(key, (group = { origin: new THREE.Vector3(x,y,z), parts: [], distance }));
+        const p = group.origin;
+        group.parts.push(model.clone().rotateY(yaw).translate(x-p.x,y-p.y,z-p.z));
+      }
+      model.dispose();
+    }
+    for (const { parts, origin, distance } of groups.values()) {
+      const geo = mergeGeometries(parts);
+      for (const part of parts) part.dispose();
+      if (!geo) continue;
+      geo.computeBoundingSphere();
+      const { center, radius } = geo.boundingSphere!;
+      const shown = this.blockMesh(geo);
+      shown.object.position.copy(origin);
+      shown.object.name = 'scenery';
+      this.decor.push({ shown, center: center.clone().add(origin), limit: (distance + radius) ** 2 });
+    }
   }
 
   private blockMesh(geometry: THREE.BufferGeometry): Shown {
@@ -344,6 +375,10 @@ export class PropView {
     }
     for (const v of this.shown.values()) this.probe(v, dt);
     for (const v of this.local) this.probe(v, dt);
+    for (const { shown, center, limit } of this.decor) {
+      shown.object.visible = center.distanceToSquared(time.camera) <= limit;
+      if (shown.object.visible) this.probe(shown, dt);
+    }
   }
 
   /** Where a prop is drawn now, with `offset` in its own space; false if it isn't drawn. */

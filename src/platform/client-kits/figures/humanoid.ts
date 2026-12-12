@@ -7,6 +7,8 @@ import { DEFAULT_POSES, resolvePoses, type Poses } from './poses';
 export interface HumanoidOptions {
   /** Poses for every humanoid (under each model's own `poses`, and each item's `hold.poses`). */
   poses?: HumanoidPoses;
+  /** Sample nearby terrain beneath each foot. Disable for flying or custom gravity. */
+  footPlacement?: boolean;
 }
 
 /**
@@ -29,6 +31,7 @@ export function humanoid(opts: HumanoidOptions = {}): ClientKit {
   return {
     name: 'figures.humanoid',
     frame(client: Client) {
+      let probes=opts.footPlacement===false ? 0 : 6;
       for (const fig of client.figures.all) {
         if (!fig.rig) {
           // Not on the rig: what it holds, in its fist (once, when it changes).
@@ -38,7 +41,7 @@ export function humanoid(opts: HumanoidOptions = {}): ClientKit {
         }
         let p = posers.get(fig);
         if (!p) posers.set(fig, (p = new Poser(fig, fig.rig, resolvePoses(fig.spec.gltf?.poses, base))));
-        p.frame();
+        if(p.frame(probes>0?client:undefined))probes--;
         fig.posed = true;
       }
     },
@@ -97,6 +100,15 @@ class Poser {
   private heldPoses: Poses;
   private last = -1;
   private phase = 0;
+  private airborne=0;
+  private running=0;
+  private landing=0;
+  private offGround=false;
+  private nextProbe=0;
+  private probe?:Client;
+  private sole={L:0,R:0};
+  private ground={L:0,R:0};
+  private blend=1;
   private sprint = 0;
   private reload = 0;
   private reloadT = 0;
@@ -124,12 +136,28 @@ class Poser {
   }
 
   /** This frame's pose, from what the figure is doing. */
-  frame() {
+  frame(client?:Client) {
     const s = this.fig.state;
     const dt = this.last < 0 ? 0 : clamp(s.time - this.last, 0, 0.1);
+    const first=this.last<0 || this.last>s.time || s.time-this.last>.5;
+    this.blend=first?1:1-Math.exp(-16*dt);
+    this.airborne+=((s.air?1:0)-this.airborne)*this.blend;
+    this.landing=!first&&this.offGround&&!s.air?1:this.landing*Math.exp(-12*dt);
+    this.offGround=!!s.air;
+    this.probe=undefined;
+    if(first)this.nextProbe=0;
+    if(client?.world?.raycast&&client.camera&&s.time>=this.nextProbe&&!s.air&&s.dying===0&&s.posture<1.2){
+      const p=this.fig.root.position,c=client.camera.position;
+      if((p.x-c.x)**2+(p.y-c.y)**2+(p.z-c.z)**2<14*14){
+        this.probe=client;
+        this.nextProbe=s.time+(s.walkAmount>.05?1/18:.18);
+      }
+    }
+    if(!this.probe && (s.air || s.time>this.nextProbe+.15))this.ground.L=this.ground.R=0;
     this.last = s.time;
     if (this.fig.held !== this.heldFrom) this.hold(this.fig.held);
     this.pose(s, dt);
+    return !!this.probe;
   }
 
   /** Something in hand (null: empty-handed): a model on the chest, placed by the pose; a sprite in the fist. */
@@ -188,8 +216,9 @@ class Poser {
     const slide = clamp01(s.posture - 1);
     const speed = s.speed ?? 0;
     const moving = s.walkAmount;
-    const run = clamp01((speed - G.run[0]) / (G.run[1] - G.run[0]));
-    const air = s.air ? 1 : 0;
+    this.running+=(clamp01((speed - G.run[0]) / (G.run[1] - G.run[0]))-this.running)*this.blend;
+    const run=this.running;
+    const air=this.airborne;
     const look = clamp(-s.headPitch, -1.25, 1.25);
     const held = this.held?.info.kind ?? null;
     const twoHanded = held === 'gun' || held === 'melee';
@@ -217,8 +246,13 @@ class Poser {
 
     // The hips: down to crouch and further to slide, a bob and a sway as it steps, leaning back to slide.
     const bob = moving * pace(G.bob, run) * (1 - Math.cos(ph * 2)) * 0.5;
-    hips.position.set(hipRest.x + Math.sin(ph) * G.sway * moving * (1 - run), hipRest.y - crouch * G.crouch - slide * 0.12 - bob, hipRest.z - slide * 0.05);
-    rot(q1, -0.55 * slide, 0, 0);
+    const grounded = (1 - air) * (1 - slide);
+    const weight = Math.sin(ph) * moving * (1 - run * .7) * grounded;
+    const settle = Math.sin(s.time * 1.35) * (1 - moving) * grounded * (1 - crouch);
+    const roll = weight * .038 + settle * .012;
+    const turn = Math.cos(ph) * moving * (.065 + .06 * run) * grounded;
+    hips.position.set(hipRest.x + G.sway * weight + .009 * settle, hipRest.y - crouch * G.crouch - slide * .12 - bob - this.landing*.085, hipRest.z - slide * .05);
+    rot(q1, -0.55 * slide, -turn, roll);
     hips.quaternion.multiply(q1);
     // The back: leaning into a run, a crouch; a twist to shoulder a gun; breathing.
     const lean = moving * pace(G.lean, run) + crouch * 0.16 * (1 - slide) + 0.3 * slide;
@@ -227,11 +261,11 @@ class Poser {
     // Leaning out to peek: tipped over sideways at the spine (positive to its right), just far
     // enough that its eyes go out `lean`, as far as its head's hitbox does.
     const tip = s.lean ? Math.asin(clamp(s.lean / this.lever(), -0.95, 0.95)) : 0;
-    rot(q1, lean * 0.45, twist * 0.4, tip);
+    rot(q1, lean * 0.45, twist * 0.4 + turn, tip - roll * .7);
     j.spine.quaternion.multiply(q1);
     // Aiming, the chest takes part of the look (the gun takes the rest, about the shoulders).
     const chestLook = twoHanded ? look * 0.35 * (1 - this.sprint) : look * 0.2;
-    rot(q1, lean * 0.55 + breathe - chestLook, twist * 0.6, 0);
+    rot(q1, lean * 0.55 + breathe - chestLook, twist * 0.6 + (twoHanded ? 0 : turn * .8), -roll * .4);
     j.chest.quaternion.multiply(q1);
     this.body.updateWorldMatrix(true, false);
     this.rig.root.updateMatrixWorld(true);
@@ -380,7 +414,7 @@ class Poser {
   /** Empty-handed (or one thing in the fist): the arms swing as it walks. */
   private swingArms(s: Readonly<FigureState>, ph: number, moving: number, run: number, air: number) {
     const j = this.j;
-    const swing = Math.sin(ph) * moving * pace(this.poses.gait.armSwing, run);
+    const swing = Math.cos(ph) * moving * pace(this.poses.gait.armSwing, run);
     const throws = this.held?.info.throws === true;
     const attack = !throws && s.attackT < 0.35 ? Math.sin((s.attackT / 0.35) * Math.PI) : 0;
     // A throw (in half a second): the arm cocked back over the shoulder, the other out ahead,
@@ -414,7 +448,12 @@ class Poser {
       dx /= dl;
       dz /= dl;
     }
-    const step = moving * pace(G.step, run) * (1 - crouch * 0.4);
+    const stride = pace(G.stride, run);
+    const reach = pace(G.step, run) * (1 - crouch * .4);
+    const step = moving * reach;
+    // Near mid-stance the ankle travels backwards at ground speed. At the ends of the
+    // support window, ease into the natural reach limit so short legs never snap straight.
+    const contact = clamp(reach / Math.max(.01, 2 * stride), .01, .25);
     const lift = moving * pace(G.lift, run) * (1 - slide);
     const ankle = this.ankle;
     for (const side of ['L', 'R'] as const) {
@@ -423,11 +462,19 @@ class Poser {
       const t = ((ph / (Math.PI * 2) + (side === 'L' ? 0 : 0.5)) % 1 + 1) % 1;
       let along: number;
       let up = 0;
-      if (t < 0.5) along = step * (0.5 - t * 2);
-      else {
-        const u = (t - 0.5) * 2;
-        along = step * (smooth(u) - 0.5);
-        up = Math.sin(u * Math.PI) * lift;
+      let toe = 0;
+      if (t < .5) {
+        const distance = Math.abs(t - .25);
+        const lock = 1 - smooth(clamp01((distance - .7 * contact) / (.3 * contact)));
+        const track = (.25 - t) * stride;
+        const arc = .5 * step * Math.cos(t * Math.PI * 2);
+        along = arc + (track - arc) * lock * moving;
+      } else {
+        const u = (t - .5) * 2;
+        along = step * (smooth(u) - .5);
+        const swing = Math.sin(Math.PI * u);
+        up = swing * swing * lift;
+        toe = up * (1.8 * Math.cos(Math.PI * u) - .6);
       }
       const x = sign * (G.width + 0.05 * crouch) + dx * along;
       let z = dz * along;
@@ -444,8 +491,15 @@ class Poser {
         z += (side === 'L' ? 0.12 : -0.1) * air;
       }
       const target = this.body.localToWorld(v1.set(x, y, z));
-      // Level feet, toes up a little as they swing through.
-      const footQ = q1.copy(bodyQ).multiply(rot(q2, -up * 1.2, 0, 0));
+      if(this.probe){
+        const floor=this.fig.root.position.y;
+        const hit=this.probe.world.raycast({x:target.x,y:floor+.52,z:target.z},{x:0,y:-1,z:0},.84);
+        this.ground[side]=hit&&hit.normal.y>.5?clamp(.52-hit.distance,-.16,.34):0;
+      }
+      this.sole[side]+=(this.ground[side]-this.sole[side])*this.blend;
+      target.y+=this.sole[side]*(1-air)*(1-slide);
+      // Lift the heel, then bring the toes up before the next contact.
+      const footQ = q1.copy(bodyQ).multiply(rot(q2, toe * (1 - air), 0, 0));
       this.limb(side, target, footQ, v2.set(sign * 0.12, 0, 1).applyQuaternion(bodyQ), true);
     }
   }

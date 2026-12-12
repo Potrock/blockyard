@@ -1,18 +1,12 @@
-import { defineShared, Models } from '@platform';
-import { ATLAS, skinOrigin } from './art';
+import { defineShared } from '@platform';
 import { BLOCKS } from './blocks';
 import hudCss from './hud.css?raw';
 import { MAPS, WORLD } from './map';
 import meta from './meta';
 import { peek } from './peek';
-import { FIGHTERS as FIGHTER_MODELS } from './models/fighters';
 import { chopperVehicle, missileVehicle } from './streaks/flight';
-import { FIGHTER_STYLE } from './style';
 
 export const COLORS = { gold: '#ffcc00', red: '#e63946', ink: '#111111', cream: '#fdf1d6', pink: '#ff5c8a', teal: '#1fa3a0' };
-
-/** Each outfit's fighter (in the same order as `OUTFITS`): a model on the platform's humanoid rig, animated by it. */
-export const fighterModel = (outfit: number) => Models.gltf(FIGHTER_MODELS[outfit % FIGHTER_MODELS.length].url, { rig: 'humanoid', ...FIGHTER_STYLE });
 
 /**
  * The maps (every screen builds them all, far apart in one world, and shoots into them: map.ts),
@@ -38,6 +32,7 @@ export const shared = defineShared({
     // spawn at their map's spawns; a match on another map moves this there: `world.spawn`).
     spawn: { x: MAPS[0].home.x, y: MAPS[0].home.y, z: MAPS[0].home.z },
     spawnYaw: MAPS[0].home.yaw,
+    showcase: { eye: { x: -26, y: 79, z: 4 }, target: { x: 9, y: 73, z: -15 } },
     time: WORLD.time,
     freezeTime: true,
     // Walls, roofs, cars, the diner: shot into, pixel by pixel (each gun's `carve`). The ground
@@ -52,9 +47,6 @@ export const shared = defineShared({
     pvp: true,
     fallDamage: false,
     hotbar: 'items',
-    skin: skinOrigin(0),
-    skinAtlas: ATLAS,
-    model: fighterModel(0),
     movement: {
       walk: 6,
       sprint: 8.4,

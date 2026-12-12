@@ -27,13 +27,20 @@ export function terrainKit(st: GolfState): ClientKit {
   };
   const byId = new Map(chunks.map((c) => [c.id, c]));
   const workers: Worker[] = [];
+  const urls: string[] = [];
+  const model = (bytes: Uint8Array<ArrayBuffer>) => {
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'model/gltf-binary' }));
+    urls.push(url);
+    return HeldModels.gltf(url);
+  };
   let next = 0;
+  let scannedX = NaN;
+  let scannedZ = NaN;
   let busy = 0;
   let client: Client | null = null;
 
   const done = (c: Chunk, bytes: Uint8Array<ArrayBuffer>) => {
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'model/gltf-binary' }));
-    client?.items.look(c.id, { hold: { model: HeldModels.gltf(url) } });
+    client?.items.look(c.id, { hold: { model: model(bytes) } });
     c.state = 'made';
   };
   const make = (c: Chunk) => {
@@ -43,22 +50,24 @@ export function terrainKit(st: GolfState): ClientKit {
       workers[next++ % workers.length].postMessage({ id: c.id, x0: c.x0, z0: c.z0, shaped: c.shaped });
     } else done(c, chunkFile(c.x0, c.z0, c.shaped));
   };
-  const nearest = (x: number, z: number) =>
-    chunks
-      .filter((c) => c.state === 'none' && Math.hypot(c.cx - x, c.cz - z) < RANGE)
-      .sort((a, b) => Math.hypot(a.cx - x, a.cz - z) - Math.hypot(b.cx - x, b.cz - z));
+  const nearest = (x: number, z: number) => {
+    const distanceSq = (c: Chunk) => (c.cx - x) ** 2 + (c.cz - z) ** 2;
+    return chunks
+      .filter((c) => c.state === 'none' && distanceSq(c) < RANGE * RANGE)
+      .sort((a, b) => distanceSq(a) - distanceSq(b));
+  };
 
   return {
     name: 'golf.terrain',
     setup(c) {
       client = c;
       for (const [i, f] of flags.entries()) {
-        const url = URL.createObjectURL(new Blob([flagFile(i)], { type: 'model/gltf-binary' }));
-        c.items.look(f.id, { hold: { model: HeldModels.gltf(url) } });
+        c.items.look(f.id, { hold: { model: model(flagFile(i)) } });
       }
-      // Two workers make the squares, round the camera first.
+      // These workers share the CPU with the engine's terrain workers.
+      const count = (globalThis.navigator?.hardwareConcurrency ?? 2) <= 4 ? 1 : 2;
       try {
-        for (let i = 0; i < 2; i++) {
+        for (let i = 0; i < count; i++) {
           const w = new Worker(new URL('./terrain-worker.ts', import.meta.url), { type: 'module' });
           w.onmessage = (e: MessageEvent<{ id: string; bytes: Uint8Array<ArrayBuffer> }>) => {
             busy--;
@@ -68,7 +77,7 @@ export function terrainKit(st: GolfState): ClientKit {
           workers.push(w);
         }
       } catch {
-        workers.length = 0;
+        // Keep any worker already started. With none, build one square per frame.
       }
     },
     frame(c) {
@@ -95,14 +104,22 @@ export function terrainKit(st: GolfState): ClientKit {
       }
       // Ask for the nearest still to make: a few at a time in the worker (or one a frame without).
       const cam = c.camera.position;
-      for (const chunk of nearest(cam.x, cam.z)) {
-        if (workers.length && busy >= 4) break;
-        make(chunk);
-        if (!workers.length) break;
+      const capacity = workers.length ? workers.length * 2 - busy : 1;
+      if (capacity <= 0 || (cam.x === scannedX && cam.z === scannedZ)) return;
+      const pending = nearest(cam.x, cam.z);
+      for (let i = 0; i < Math.min(capacity, pending.length); i++) make(pending[i]);
+      if (pending.length <= capacity) {
+        scannedX = cam.x;
+        scannedZ = cam.z;
       }
     },
     dispose() {
-      for (const w of workers) w.terminate();
+      for (const w of workers) {
+        w.onmessage = null;
+        w.terminate();
+      }
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.length = 0;
       for (const chunk of chunks) if (chunk.node) client?.scene.remove(chunk.node);
       for (const f of flags) if (f.node) client?.scene.remove(f.node);
     },

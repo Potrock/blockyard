@@ -6,6 +6,7 @@ export default defineMeta({
   id: 'sandbox',
   title: 'Sandbox',
   tagline: 'Build anything in an endless world',
+  tags: ['Creative', 'Building', 'Open world'],
   accent: '#7fd46b',
   cover,
   controls: [

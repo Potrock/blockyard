@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { BONES, JOINTS, JOINT_PARENT, buildCharacter, type CharacterJoint, type CharacterMesh } from '../character/build';
+import { BONES, JOINTS, JOINT_PARENT, buildCharacter, type CharacterJoint, type CharacterMesh, type CharacterGeometry } from '../character/build';
+import { gestures } from './gestures';
+import type { DetailJoint } from '../character/tailoring';
 import { characterLook, type CharacterLook } from '../character/look';
 
 /**
@@ -11,7 +13,7 @@ import { characterLook, type CharacterLook } from '../character/look';
  */
 export function characterModel(url: string): GLTF | null {
   const look = characterLook(url);
-  return look ? characterScene(buildCharacter(look)).gltf : null;
+  return look ? characterScene(buildCharacter(look, true)).gltf : null;
 }
 
 /** A look built into a scene (the locker's preview): the root, its mesh, its joints by name. */
@@ -31,21 +33,8 @@ export function characterScene(m: CharacterMesh): { gltf: GLTF; root: THREE.Grou
     (parent ? nodes[parent] : root).add(node);
     nodes[j] = node;
   }
-  const geometry = new THREE.BufferGeometry();
-  const count = m.position.length / 3;
-  const index = new Uint16Array(count * 4);
-  const weight = new Float32Array(count * 4);
-  for (let v = 0; v < count; v++) {
-    index[v * 4] = m.bone[v];
-    weight[v * 4] = 1;
-  }
-  geometry.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2));
-  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(index, 4));
-  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weight, 4));
-  geometry.setIndex(new THREE.BufferAttribute(count < 65536 ? new Uint16Array(m.index) : m.index, 1));
-  geometry.computeBoundingSphere();
+  const geometry = skinnedGeometry(m);
+  if (m.distant) distantGeometry.set(geometry, skinnedGeometry(m.distant));
   const { width, height } = m.atlas;
   const texture = (data: Uint8Array, srgb: boolean) => {
     const t = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
@@ -63,10 +52,62 @@ export function characterScene(m: CharacterMesh): { gltf: GLTF; root: THREE.Grou
   const mesh = new THREE.SkinnedMesh(geometry, material);
   mesh.name = 'body';
   root.add(mesh);
+  const extras = m.motion.map((motion, i) => {
+    const b = new THREE.Bone();
+    b.name = 'detail_' + i;
+    b.userData.motion = motion;
+    b.position.fromArray(motion.offset);
+    nodes[motion.parent].add(b);
+    return b;
+  });
   root.updateMatrixWorld(true);
-  mesh.bind(new THREE.Skeleton(BONES.map((b) => nodes[b] as THREE.Bone)));
-  const gltf = { scene: root, scenes: [root], animations: [], cameras: [], asset: { version: '2.0', generator: 'Blockyard characters' }, parser: null, userData: {} } as unknown as GLTF;
+  mesh.bind(new THREE.Skeleton([...BONES.map((b) => nodes[b] as THREE.Bone), ...extras]));
+  animateDetails(extras, 0, 0, 0, true);
+  const gltf = { scene: root, scenes: [root], animations: gestures, cameras: [], asset: { version: '2.0', generator: 'Blockyard characters' }, parser: null, userData: {} } as unknown as GLTF;
   return { gltf, root, mesh, nodes };
 }
 
 export type { CharacterLook };
+
+/** Clones share the two geometries. Avoid putting buffers in Object3D.userData (copied as JSON). */
+export const distantGeometry = new WeakMap<THREE.BufferGeometry,THREE.BufferGeometry>();
+
+function skinnedGeometry(m: CharacterGeometry) {
+  const geometry = new THREE.BufferGeometry();
+  const count = m.position.length / 3;
+  // Each vertex belongs to one joint. Four byte indices and four normalized byte weights
+  // keep the standard skinning attributes and save 16 bytes per vertex at both detail levels.
+  const index = BONES.length + m.motion.length > 256 ? new Uint16Array(count * 4) : new Uint8Array(count * 4);
+  const weight = new Uint8Array(count * 4);
+  for (let v = 0; v < count; v++) {
+    index[v * 4] = m.bone[v];
+    weight[v * 4] = 255;
+  }
+  m.motion.forEach(({ first, end }, i) => {
+    for (let v = first; v < end; v++) index[v * 4] = BONES.length + i;
+  });
+  geometry.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2));
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(index, 4));
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weight, 4, true));
+  geometry.setIndex(new THREE.BufferAttribute(count < 65536 ? new Uint16Array(m.index) : m.index, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** Small motions use the figure clock so replay pauses and still frames stay still. */
+export function animateDetails(parts: readonly THREE.Bone[], time: number, stride: number, moving: number, carrying: boolean, expression=0) {
+  const blink = Math.max(0, 1 - Math.abs((time % 4.17) - 2.54) / .092);
+  const relax = carrying ? 0 : (.62 + .08*Math.sin(time*2.6)) * (1 - .48*moving);
+  for (const b of parts) {
+    const motion = b.userData.motion as DetailJoint;
+    if (motion.kind === 'digit') b.rotation.y = relax * motion.turn;
+    else if (motion.kind === 'eyelids') b.scale.y = .015 + .985*Math.max(blink,Math.max(0,-expression)*.27);
+    else if (motion.kind==='brow'){
+      b.rotation.z=motion.turn*(-.2*expression+.045*Math.sin(time*1.8));
+      b.position.y=motion.offset[1]+.018*expression+.003*Math.sin(time*2.6+motion.turn*.4);
+    }
+    else b.rotation.x = motion.turn*(.17*Math.sin(time*2.6) + moving*(.37+Math.sin(stride*2-.52)));
+  }
+}

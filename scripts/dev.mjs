@@ -18,6 +18,8 @@ const flag = (name) => {
 };
 const pagePort = flag('port') ?? process.env.DEV_PORT;
 const serverPort = flag('server-port') ?? process.env.DEV_SERVER_PORT;
+// Non-browser editors have no Origin header. Give their preview links the chosen local site.
+if (pagePort && !process.env.SITE_ORIGINS) process.env.SITE_ORIGINS = 'http://localhost:' + pagePort;
 // What's left is for the game server.
 const rest = args.filter((a, i) => !['--port', '--server-port'].includes(a) && !['--port', '--server-port'].includes(args[i - 1]));
 

@@ -1,8 +1,10 @@
 import { h } from './dom';
 import { characterView } from './characterview';
 import { AVATAR_COLORS, AVATAR_OPTIONS, AVATAR_PRESETS, avatarCode, avatarLook, presetAvatar, randomAvatar, type Avatar } from '../avatar';
-import type { Cosmetic } from '../cosmetics';
-import type { CosmeticSlot } from '../api/types';
+import { shownSlots, type Cosmetic } from '../cosmetics';
+import { outfits, type Outfit } from '../character/wardrobe';
+import type { ViewOptions } from './characterview';
+import type { CosmeticSlot, GameMeta } from '../api/types';
 
 /** What they wear, as the locker changes it. */
 export interface Look {
@@ -10,12 +12,13 @@ export interface Look {
   wear: string[];
 }
 
-type Tab = 'avatar' | CosmeticSlot;
+type Tab = 'avatar' | 'outfits' | CosmeticSlot;
 
 const TABS: [Tab, string][] = [
   ['avatar', 'Avatar'],
+  ['outfits', 'Game outfits'],
   ['hat', 'Hats'],
-  ['back', 'On the back'],
+  ['back', 'Back'],
   ['title', 'Titles'],
   ['tag', 'Name tags'],
 ];
@@ -59,6 +62,13 @@ export class Locker {
   private toYaw = 0;
   private drag: { x: number; yaw: number } | null = null;
   private frame = 0;
+  private painting = 0;
+  private lastFrame = 0;
+  private focus: ViewOptions['focus'] = 'body';
+  private focusBar = h('div.locker-focus');
+  private trying: Outfit | null = null;
+  private games: { meta: GameMeta; pieces: Outfit[] }[] = [];
+  private selected = 0;
   private look: Look = { avatar: presetAvatar(), wear: [] };
   private owned = new Set<string>();
   private signedIn = false;
@@ -67,7 +77,7 @@ export class Locker {
   onSave: ((look: Look) => void) | null = null;
   onSignIn: (() => void) | null = null;
 
-  constructor(private catalog: ReadonlyMap<string, Cosmetic>) {
+  constructor(private catalog: ReadonlyMap<string, Cosmetic>, private library: () => GameMeta[]) {
     const turn = h('button.locker-turn', { onclick: () => (this.toYaw = Math.round(this.toYaw / Math.PI + 1) * Math.PI) }, 'Turn around');
     // Drag the figure round.
     this.preview.width = 432;
@@ -89,7 +99,7 @@ export class Locker {
       h(
         'div.locker-main',
         {},
-        h('div.locker-stage', {}, this.preview, h('div.locker-tagline'), turn),
+        h('div.locker-stage', {}, this.preview, h('div.locker-tools', {}, h('div.locker-tagline'), this.focusBar, turn)),
         h('div.locker-side', {}, this.tabBar, this.body, this.note, done),
       ),
     );
@@ -110,6 +120,12 @@ export class Locker {
     this.signedIn = opts.signedIn;
     this.owned = new Set(opts.owned);
     this.name = opts.name;
+    this.games = this.library().map((meta) => ({ meta, pieces: outfits(meta) })).filter((g) => g.pieces.length);
+    this.selected = 0;
+    this.tab = 'avatar';
+    this.trying = null;
+    this.focus = 'body';
+    this.renderFocus();
     this.yaw = this.toYaw = 0.35;
     this.renderTabs();
     this.render();
@@ -118,22 +134,53 @@ export class Locker {
     this.frame = requestAnimationFrame(this.spin);
   }
 
+  /** Finish loading owned items without losing edits made while the Locker was opening. */
+  updateOwned(ids: readonly string[]) {
+    if (!this.open) return;
+    this.owned = new Set(ids);
+    if (this.tab !== 'avatar' && this.tab !== 'outfits') this.render();
+  }
+
   close() {
     this.root.classList.add('hidden');
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.painting);
     characterView().release();
   }
 
   /** The preview, a frame at a time while it's open: the figure easing round to where it's turned. */
-  private spin = () => {
+  private spin = (now: number) => {
     if (!this.open) return;
+    this.frame = requestAnimationFrame(this.spin);
+    const still = !this.drag && Math.abs(this.toYaw - this.yaw) < .001;
+    if (still && (now - this.lastFrame < 50 || matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    this.lastFrame = now;
     this.yaw += (this.toYaw - this.yaw) * 0.18;
     this.drawFigure();
-    this.frame = requestAnimationFrame(this.spin);
   };
 
+  private renderFocus() {
+    this.focusBar.replaceChildren(...(['body', 'face', 'hands'] as const).map((part) =>
+      h('button.locker-chip', {
+        'aria-pressed': String(this.focus === part),
+        onclick: () => {
+          this.focus = part;
+          this.toYaw = part === 'hands' ? 1.12 : .3;
+          this.renderFocus();
+          this.drawFigure();
+        },
+      }, part[0].toUpperCase() + part.slice(1))));
+  }
+
+  private accessories() {
+    const slots = this.trying ? shownSlots(this.games[this.selected].meta) : null;
+    return this.look.wear.map((id) => this.catalog.get(id)).filter((c): c is Cosmetic => !!c && (!slots || slots.has(c.slot)));
+  }
+
   private drawFigure() {
-    characterView().draw(this.preview, avatarLook(this.look.avatar), this.look.wear.map((id) => this.catalog.get(id)).filter((c): c is Cosmetic => !!c), { yaw: this.yaw });
+    characterView().draw(this.preview, avatarLook(this.look.avatar, this.trying?.uniform), this.accessories(), {
+      yaw: this.yaw, focus: this.focus, time: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : performance.now() / 1000,
+    });
   }
 
   private save() {
@@ -143,7 +190,15 @@ export class Locker {
 
   private renderTabs() {
     this.tabBar.replaceChildren(
-      ...TABS.map(([t, label]) => h(`button.pause-tab${t === this.tab ? '.active' : ''}`, { onclick: () => ((this.tab = t), this.renderTabs(), this.render()) }, label)),
+      ...TABS.filter(([t]) => t !== 'outfits' || this.games.length).map(([t, label]) => h(`button.pause-tab${t === this.tab ? '.active' : ''}`, {
+        onclick: () => {
+          this.tab = t;
+          this.trying = t === 'outfits' ? this.games[this.selected].pieces[0] : null;
+          this.renderTabs();
+          this.render();
+          this.body.scrollTop = 0;
+        },
+      }, label)),
     );
   }
 
@@ -159,15 +214,50 @@ export class Locker {
   private draw() {
     this.drawFigure();
     const tag = this.panel.querySelector('.locker-tagline') as HTMLElement;
-    const title = this.worn('title')?.text;
-    tag.replaceChildren(h('span.locker-name', { style: `color: ${this.worn('tag')?.color ?? '#ffffff'}` }, this.name || 'You'), ...(title ? [h('span.locker-sub', {}, title)] : []));
+    const accessories = this.accessories();
+    const title = this.trying?.name ?? accessories.find((a) => a.slot === 'title')?.text;
+    tag.replaceChildren(h('span.locker-name', { style: `color: ${accessories.find((a) => a.slot === 'tag')?.color ?? '#ffffff'}` }, this.name || 'You'), ...(title ? [h('span.locker-sub', {}, title)] : []));
   }
 
   private render() {
+    cancelAnimationFrame(this.painting);
     this.draw();
     this.note.replaceChildren();
+    if (this.tab === 'outfits') return this.renderOutfits();
     if (this.tab === 'avatar') return this.renderAvatar();
     this.renderSlot(this.tab);
+  }
+
+  private renderOutfits() {
+    const { pieces } = this.games[this.selected];
+    const selector = h('select.locker-game', { 'aria-label': 'Game', onchange: () => {
+      this.selected = selector.selectedIndex;
+      this.trying = this.games[this.selected].pieces[0];
+      this.render();
+      this.body.scrollTop = 0;
+      this.body.querySelector('select')?.focus();
+    } }, ...this.games.map(({ meta }, i) => h('option', { selected: this.selected === i }, meta.title))) as HTMLSelectElement;
+    const grid = h('div.locker-outfits');
+    const pictures = pieces.map((piece) => {
+      const canvas = h('canvas', { width: 160, height: 220 }) as HTMLCanvasElement;
+      const card = h('button.locker-outfit', { 'aria-pressed': String(this.trying === piece), onclick: () => {
+        this.trying = piece;
+        for (const other of grid.children) other.setAttribute('aria-pressed', String(card === other));
+        this.draw();
+      } }, canvas, h('span', {}, piece.name));
+      grid.append(card);
+      return canvas;
+    });
+    this.body.replaceChildren(selector, grid);
+    this.note.textContent = 'Preview only. Each game chooses the outfit you wear. Your avatar and unlocks stay the same.';
+    const wear = this.accessories();
+    let i = 0;
+    const paint = () => {
+      if (!this.open) return;
+      characterView().draw(pictures[i], avatarLook(this.look.avatar, pieces[i].uniform), wear, { yaw: .32 });
+      if (++i < pieces.length) this.painting = requestAnimationFrame(paint);
+    };
+    this.painting = requestAnimationFrame(paint);
   }
 
   private renderAvatar() {
@@ -204,11 +294,12 @@ export class Locker {
       row('Eyes', swatches('eyes', AVATAR_COLORS.eyes, AVATAR_OPTIONS.eyes)),
       row('Top', chips('top'), swatches('topColor', AVATAR_COLORS.cloth, AVATAR_OPTIONS.topColor)),
       row('Trim', swatches('accent', AVATAR_COLORS.cloth, AVATAR_OPTIONS.accent)),
+      row('Gloves', chips('gloves'), ...(a.gloves ? [swatches('gloveColor', AVATAR_COLORS.cloth, AVATAR_OPTIONS.gloveColor)] : [])),
       row('Bottoms', chips('bottom'), swatches('bottomColor', AVATAR_COLORS.cloth, AVATAR_OPTIONS.bottomColor)),
       row('Shoes', chips('shoes'), swatches('shoeColor', AVATAR_COLORS.shoes, AVATAR_OPTIONS.shoeColor)),
       h('button.locker-chip.locker-random', { onclick: () => ((this.look.avatar = randomAvatar()), this.render()) }, 'Surprise me'),
     );
-    this.note.textContent = 'This is you in every game that doesn’t dress its players itself (a team game puts you in its colours). Games with outfits of their own keep them, and show your hat, title and name tag.';
+    this.note.textContent = 'Your face and build travel with you. Try on game outfits to see how your avatar looks in different worlds.';
   }
 
   private renderSlot(slot: CosmeticSlot) {

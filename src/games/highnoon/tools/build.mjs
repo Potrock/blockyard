@@ -18,7 +18,7 @@
  *
  * Every model uses one material: a palette texture (a 32 x 32 PNG of 4 x 4 cells, one colour each,
  * sampled NEAREST) and its metallic-roughness twin (G roughness, B metalness), each part's UVs at
- * its colour's cell. (A held model uses only its first material, so everything goes in one.)
+ * its colour's cell.
  */
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';

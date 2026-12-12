@@ -535,11 +535,11 @@ fn enc(n: f32) -> u8 {
 // Stone family
 // ============================================================================
 
-const STONE_PAL: [u32; 7] = [0x5b5b5f, 0x656569, 0x6f6f73, 0x79797d, 0x838387, 0x8d8d91, 0x97979b];
+const STONE_PAL: [u32; 7] = [0x586079, 0x626c80, 0x6e778c, 0x777f91, 0x838b9b, 0x9299a5, 0xa4acb8];
 
 fn stone_levels() -> [i32; P] {
     let f = field(|x, y, fx, fy| {
-        0.36 * fbm(fx, fy, 4, 4, 2, 11) + 0.32 * vnoise(fx, fy, 2, 8, 12) + 0.32 * rnd(x, y, 13)
+        0.55 * fbm(fx, fy, 2, 3, 2, 11) + 0.38 * vnoise(fx, fy, 2, 7, 12) + 0.07 * rnd(x, y, 13)
     });
     let e = equalize(&f);
     let mut lv = [0i32; P];
@@ -745,12 +745,12 @@ fn deepslate_top() -> Tx {
 // Soil: dirt, grass, sand, gravel, clay, snow, podzol
 // ============================================================================
 
-const DIRT_PAL: [u32; 6] = [0x4a3122, 0x583b29, 0x664531, 0x735039, 0x815b42, 0x8f674b];
+const DIRT_PAL: [u32; 6] = [0x6a3940, 0x81473e, 0x91533f, 0x9b5d45, 0xa9684d, 0xbe8260];
 
 fn dirt() -> Tx {
     let mut t = Tx::new(12, 1.0);
     let f = field(|x, y, fx, fy| {
-        0.35 * fbm(fx, fy, 4, 4, 2, 21) + 0.25 * vnoise(fx, fy, 8, 8, 22) + 0.4 * rnd(x, y, 23)
+        0.6 * fbm(fx, fy, 3, 5, 2, 21) + 0.32 * vnoise(fx, fy, 4, 6, 22) + 0.08 * rnd(x, y, 23)
     });
     let e = equalize(&f);
     for i in 0..P {
@@ -780,11 +780,11 @@ fn dirt() -> Tx {
     t
 }
 
-const GRASS_GREY: [u32; 7] = [0x848484, 0x929292, 0xa0a0a0, 0xaeaeae, 0xbcbcbc, 0xc9c9c9, 0xd4d4d4];
+const GRASS_GREY: [u32; 7] = [0xa2a2a2, 0xb2b2b2, 0xbebebe, 0xc6c6c6, 0xcccccc, 0xd8d8d8, 0xe8e8e8];
 
 fn grass_levels(seed: u32) -> [i32; P] {
     let f = field(|x, y, fx, fy| {
-        0.3 * fbm(fx, fy, 4, 4, 2, seed) + 0.2 * vnoise(fx, fy, 8, 8, seed + 1) + 0.5 * rnd(x, y, seed + 2)
+        0.73 * vnoise(fx, fy, 3, 4, seed) + 0.2 * vnoise(fx, fy, 5, 6, seed + 1) + 0.07 * rnd(x, y, seed + 2)
     });
     let e = equalize(&f);
     let mut lv = [0; P];
@@ -792,7 +792,7 @@ fn grass_levels(seed: u32) -> [i32; P] {
         lv[i] = quant(e[i], &[0.06, 0.2, 0.4, 0.62, 0.8, 0.93]);
     }
     let mut r = Rng::new(seed + 3);
-    for _ in 0..12 {
+    for _ in 0..4 {
         let (x, y) = (r.i(0, 15), r.i(0, 15));
         lv[idx(x, y)] = 5 + r.i(0, 1);
         lv[idx(x, y + 1)] = r.i(0, 1);
@@ -801,7 +801,7 @@ fn grass_levels(seed: u32) -> [i32; P] {
 }
 
 fn grass_top() -> Tx {
-    let mut t = Tx::new(10, 0.7);
+    let mut t = Tx::new(10, 0.33);
     let lv = grass_levels(31);
     for i in 0..P {
         t.c[i] = pick(&GRASS_GREY, lv[i]);
@@ -831,12 +831,12 @@ fn fringe_depth(seed: u32) -> [i32; TEX_SIZE] {
 
 fn grass_side() -> Tx {
     let mut t = dirt();
-    let d = fringe_depth(41);
+    let d = [5, 5, 6, 6, 5, 4, 4, 4, 5, 6, 7, 6, 6, 5, 4, 5];
     for x in 0..S {
         let dep = d[x as usize];
         for y in 0..dep {
             let i = idx(x, y);
-            let mut l = 2 + (rnd(x, y, 42) * 3.2) as i32;
+            let mut l = 3 + (rnd(x / 3, y / 2, 42) * 2.9) as i32;
             if y == 0 {
                 l += 1;
             }
@@ -961,11 +961,11 @@ fn podzol_side() -> Tx {
     t
 }
 
-const SAND_PAL: [u32; 6] = [0xc6b47c, 0xd0c088, 0xd9ca93, 0xe0d29d, 0xe7daa8, 0xede1b3];
+const SAND_PAL: [u32; 6] = [0xc99761, 0xdaaf72, 0xe6bd80, 0xebc78b, 0xf2d296, 0xfadfaa];
 
 fn sand() -> Tx {
     let mut t = Tx::new(10, 0.35);
-    let f = field(|x, y, fx, fy| 0.25 * fbm(fx, fy, 4, 4, 2, 71) + 0.75 * rnd(x, y, 72));
+    let f = field(|x, y, fx, fy| 0.7 * vnoise(fx, fy, 2, 5, 71) + 0.2 * vnoise(fx, fy, 3, 7, 70) + 0.1 * rnd(x, y, 72));
     let e = equalize(&f);
     for i in 0..P {
         let l = quant(e[i], &[0.04, 0.15, 0.42, 0.72, 0.93]);
@@ -1166,12 +1166,12 @@ fn bricks() -> Tx {
     t
 }
 
-const SBRICK_PAL: [u32; 7] = [0x5e5e60, 0x6a6a6c, 0x757577, 0x808082, 0x8b8b8d, 0x979799, 0xa3a3a5];
-const SBRICK_MORTAR: [u32; 2] = [0x3f3f41, 0x4a4a4c];
+const SBRICK_PAL: [u32; 7] = [0x6b758d, 0x7e889e, 0x919aad, 0x98a1b2, 0xa9b1be, 0xbac0ca, 0xcfcfd3];
+const SBRICK_MORTAR: [u32; 2] = [0x636a80, 0x656d84];
 
 fn stone_bricks() -> Tx {
-    let mut t = Tx::new(55, 2.2);
-    let f = field(|x, y, fx, fy| 0.6 * fbm(fx, fy, 4, 4, 2, 411) + 0.4 * rnd(x, y, 412));
+    let mut t = Tx::new(55, 1.16);
+    let f = field(|x, y, fx, fy| 0.90 * fbm(fx, fy, 3, 3, 2, 411) + 0.10 * rnd(x, y, 412));
     for i in 0..P {
         let (x, y) = xy(i);
         let row = y / 8;
@@ -1183,7 +1183,7 @@ fn stone_bricks() -> Tx {
             t.h[i] = 0.0;
             continue;
         }
-        let mut v = 2.2 + 2.2 * (f[i] - 0.5) * 2.0 * 0.6;
+        let mut v = 2.4 + 1.9 * (f[i] - 0.5);
         let mut h = 1.0;
         if ly == 0 || lx == 0 {
             v = 5.3;
@@ -1283,54 +1283,43 @@ fn sandstone_top() -> Tx {
 // Wood: planks, logs, bookshelf
 // ============================================================================
 
-const OAK_PLANK_PAL: [u32; 6] = [0x7a5c34, 0x896a3d, 0x9a7947, 0xa98651, 0xb6925b, 0xc29e66];
-const SPRUCE_PLANK_PAL: [u32; 6] = [0x4c3620, 0x584027, 0x654a2d, 0x715434, 0x7d5e3b, 0x896843];
-const BIRCH_PLANK_PAL: [u32; 6] = [0xae9864, 0xbba671, 0xc7b27d, 0xd1bd88, 0xdbc893, 0xe4d29e];
+const OAK_PLANK_PAL: [u32; 6] = [0x965236, 0xb2693e, 0xc57e49, 0xd18e54, 0xe5a869, 0xf3c486];
+const SPRUCE_PLANK_PAL: [u32; 6] = [0x472937, 0x5d3540, 0x70443d, 0x7c5043, 0x93624b, 0xac795a];
+const BIRCH_PLANK_PAL: [u32; 6] = [0xae744a, 0xc48d5f, 0xd5a674, 0xe3b987, 0xf1cb96, 0xf9deb0];
 
 fn planks(pal: &[u32; 6], seam: u32, seed: u32) -> Tx {
-    let mut t = Tx::new(40, 1.6);
-    let mut r = Rng::new(seed);
-    let mut joints = [0i32; 4];
-    let base = r.i(0, 15);
-    for (k, j) in joints.iter_mut().enumerate() {
-        *j = (base + [0, 8, 4, 12][k] + r.i(-1, 1)).rem_euclid(16);
-    }
-    let tones: Vec<f32> = (0..4).map(|_| r.f() * 1.0 - 0.5).collect();
+    // Two broad boards. The broken highlight follows the grain and never
+    // crosses a seam. Avoid a full grid of black nail heads at mid distance.
+    let mut t = Tx::new(52, 0.9);
     for i in 0..P {
         let (x, y) = xy(i);
-        let k = (y / 4) as usize;
-        let ry = y % 4;
-        if ry == 3 {
-            t.c[i] = mulc(hexc(seam), 0.92 + 0.16 * rnd(x, y, seed + 1));
-            t.h[i] = 0.0;
-            continue;
-        }
-        if x == joints[k] {
-            t.c[i] = mixc(hexc(seam), pick(pal, 0), 0.5);
-            t.h[i] = 0.25;
-            continue;
-        }
-        let grain = vnoise(x as f32 + 0.5 + k as f32 * 5.0, y as f32 + 0.5, 2, 16, seed + 2);
-        let mut v = 2.6 + tones[k] + 2.4 * (grain - 0.5) + 0.9 * (rnd(x, y, seed + 3) - 0.5);
-        if ry == 0 {
-            v += 0.7;
-        }
-        if ry == 2 {
-            v -= 0.6;
-        }
-        let l = (v.round() as i32).clamp(0, 5);
-        t.c[i] = pick(pal, l);
-        t.h[i] = 0.85 + 0.15 * grain;
-        // a nail two pixels either side of each board joint
-        if y == 4 * k as i32 + 1 && ((x - joints[k]).rem_euclid(16) == 2 || (joints[k] - x).rem_euclid(16) == 2) {
-            t.c[i] = mixc(hexc(seam), pick(pal, 1), 0.35);
-            t.h[i] = 0.5;
+        let row = y / 8;
+        let u = (x + row * 8 + (seed % 4) as i32) % 16;
+        let v = y % 8;
+        let grain = vnoise(x as f32, y as f32, 2, 10, seed);
+        let level = if v == 0 || u == 1 {
+            if v == 0 && (2..=10).contains(&u) { 5 } else { 4 }
+        } else if v == 6 || u == 15 {
+            1
+        } else if (v == 2 && u == 3) || (v == 5 && u == 13) {
+            0
+        } else if (v == 3 && (4..=7).contains(&u)) || (v == 4 && (8..=11).contains(&u)) {
+            2 + row
+        } else {
+            if grain > 0.62 { 4 } else if grain < 0.32 { 2 } else { 3 }
+        };
+        if v == 7 || u == 0 {
+            t.c[i] = mixc(hexc(seam), pick(pal, 0), 0.65);
+            t.h[i] = 0.16;
+        } else {
+            t.c[i] = pick(pal, level);
+            t.h[i] = if v == 0 || v == 6 || u == 15 { 0.72 } else { 0.94 };
         }
     }
     t
 }
 
-const OAK_BARK: [u32; 5] = [0x41301c, 0x4f3b23, 0x5d4629, 0x6a5130, 0x795d38];
+const OAK_BARK: [u32; 5] = [0x502c36, 0x63373c, 0x72433c, 0x825241, 0x96654a];
 const SPRUCE_BARK: [u32; 5] = [0x2c1e11, 0x382716, 0x44301c, 0x503a22, 0x5d4429];
 const BIRCH_BARK: [u32; 5] = [0xb8b6ad, 0xc7c5bc, 0xd5d3ca, 0xe0ded6, 0xeae8e1];
 const OAK_RING: [u32; 5] = [0x7a5b33, 0x8d6c3d, 0xa07b48, 0xb08952, 0xbd955c];
@@ -1523,7 +1512,7 @@ struct LeafStyle {
 }
 
 const OAK_LEAF: LeafStyle = LeafStyle {
-    pal: [0x626262, 0x787878, 0x8e8e8e, 0xa4a4a4, 0xbababa, 0xcdcdcd],
+    pal: [0x929292, 0xa7a7a7, 0xb6b6b6, 0xc5c5c5, 0xd6d6d6, 0xe9e9e9],
     seed: 111,
     n: 22,
     min_d: 2.6,
@@ -1572,7 +1561,7 @@ fn leaves(s: &LeafStyle) -> Tx {
 }
 
 const SPRUCE_LEAF: LeafStyle = LeafStyle {
-    pal: [0x3e6e45, 0x4d7f53, 0x5c9061, 0x6ca16f, 0x80b480, 0x97c795],
+    pal: [0x28586a, 0x32696b, 0x397973, 0x4a8a71, 0x5fa177, 0x83b879],
     seed: 301,
     n: 14,
     min_d: 3.4,
@@ -1777,26 +1766,35 @@ fn ice() -> Tx {
     t
 }
 
-const GLOW_PAL: [u32; 7] = [0x5e3a14, 0x8a5a20, 0xb27a2c, 0xd89c3c, 0xf0bf55, 0xfbdc7e, 0xfff1bd];
+const GLOW_PAL: [u32; 7] = [0x673739, 0x935036, 0xc57432, 0xf2a33d, 0xffc954, 0xffe593, 0xfff7cc];
 
 fn glowstone() -> Tx {
-    let mut t = Tx::new(90, 1.4);
-    let mut r = Rng::new(391);
-    let sites = scatter(&mut r, 10, 3.8, 0.85, 1.25);
-    let tone: Vec<f32> = sites.iter().map(|_| r.f()).collect();
+    // Inlaid amber lens with a stepped brass bezel and a four-point glint.
+    let mut t = Tx::new(115, 0.95);
+    t.wrap = false;
     for i in 0..P {
         let (x, y) = xy(i);
-        let n = worley(&sites, x as f32 + 0.5, y as f32 + 0.5);
-        let edge = n.f2 - n.f1;
-        let l = if edge < 0.85 {
-            (rnd(x, y, 393) < 0.4) as i32
+        let u = x.min(15 - x);
+        let v = y.min(15 - y);
+        let edge = u.min(v);
+        let level = if edge == 0 {
+            0
+        } else if u == 2 && v == 2 {
+            5
+        } else if edge == 1 || u + v < 7 {
+            if y < 8 { 3 } else { 2 }
+        } else if edge == 2 || u + v == 7 {
+            1
+        } else if u + v >= 13 || u == 7 || v == 7 {
+            6
+        } else if u + v >= 10 {
+            5
         } else {
-            let v = 6.5 - n.f1 * 1.5 - (1.0 - tone[n.id]) * 2.0 + (rnd(x, y, 392) - 0.5) * 0.9;
-            (v.round() as i32).clamp(2, 6)
+            4
         };
-        t.c[i] = pick(&GLOW_PAL, l);
-        t.em[i] = (180.0 + 75.0 * l as f32 / 6.0).round() as u8;
-        t.h[i] = l as f32 / 6.0;
+        t.c[i] = pick(&GLOW_PAL, level);
+        t.em[i] = [0, 0, 0, 15, 48, 130, 235][level as usize];
+        t.h[i] = [0.2, 0.38, 0.81, 0.9, 0.64, 0.78, 0.92][level as usize];
     }
     t
 }

@@ -1,0 +1,108 @@
+.club,
+.party-mic {
+  background: #161922;
+  color: #edf0fa;
+  border: 1px solid #383e50;
+  border-radius: 16px;
+  font: 14px/1.45 var(--sans);
+  box-shadow: 0 24px 72px #05091388;
+}
+.club {
+  margin: auto;
+  padding: 0;
+  width: min(580px, 94vw);
+  max-height: 85dvh;
+  overflow: auto;
+}
+.club::backdrop {
+  background: #070b149c;
+}
+.club header,
+.club-tabs,
+.club-row,
+.party-mic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.club header {
+  padding: 20px 22px 8px;
+  justify-content: space-between;
+}
+.club h2,
+.club h3,
+.club p {
+  margin: 0;
+}
+.club h3 {
+  font-size: 16px;
+  margin-top: 8px;
+}
+.club strong {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.club p,
+.club-body {
+  color: #bfc6d5;
+  overflow-wrap: anywhere;
+}
+.club-tabs {
+  padding: 8px 22px 16px;
+  border-bottom: 1px solid #323747;
+}
+.club-tabs button:last-child {
+  margin-left: auto;
+}
+.club-body {
+  padding: 16px 22px 24px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.club strong,
+.club h3 {
+  color: white;
+}
+.club :is(button, input, select, a),
+.party-mic button {
+  border-radius: 8px;
+  padding: 9px 12px;
+  background: #252a37;
+  border: 1px solid #3d4352;
+  color: white;
+  font: inherit;
+  max-width: 100%;
+  cursor: pointer;
+}
+.club input {
+  background: #0f131e;
+  flex: 1;
+  min-width: 115px;
+  cursor: text;
+}
+.club button:hover,
+.party-mic button:hover {
+  background: #363d52;
+}
+.club button.primary,
+.club a {
+  background: #9bdfbb;
+  color: #0b2b20;
+  font-weight: 700;
+}
+.club .club-note:not(:empty) {
+  padding: 14px 22px 0;
+  color: #f4ce94;
+}
+.party-mic {
+  z-index: 1200;
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  padding: 8px 12px;
+}
+.party-mic span {
+  color: #a2efcc;
+}

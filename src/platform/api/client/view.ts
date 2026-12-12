@@ -161,6 +161,8 @@ export interface HumanoidViewArms {
 
 /** One side of a humanoid's arms. */
 export interface ViewArm {
+  /** Relax the fingers, from closed (0) to open (1). Rigid models keep their authored pose. */
+  relax?(amount: number): void;
   upper: Node;
   forearm: Node;
   fist: Node;

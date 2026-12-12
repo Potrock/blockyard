@@ -35,7 +35,28 @@ const edge = (x: number, z: number) => inside(x, z) && (!inside(x - 1, z) || !in
 
 /** The envelope: an ellipsoid above the deck. */
 const BAG = { y: 16, z: -2, rx: 6.5, ry: 5, rz: 15 };
-const inBag = (x: number, y: number, z: number) => ((x - 0.5) / BAG.rx) ** 2 + ((y + 0.5 - BAG.y) / BAG.ry) ** 2 + ((z + 0.5 - BAG.z) / BAG.rz) ** 2 <= 1;
+const brass = 'yellow_concrete';
+const navy = 'blue_concrete';
+const ivory = 'white_concrete';
+
+/** Contrasting cuffs, a saffron belly stripe and a compass rose on either broadside. */
+function fabric(y: number, z: number) {
+  const dx = Math.abs(z - BAG.z);
+  const dy = y - BAG.y;
+  if (dx <= 4 && Math.abs(dy) <= 3) {
+    if (dx + Math.abs(dy) <= 1) return 'glowstone';
+    if (dx === 0 || dy === 0 || dx + Math.abs(dy) === 2) return brass;
+    if (dx + Math.abs(dy) <= 4) return ivory;
+  }
+  if (dx >= 13) return navy;
+  if (dx === 12 || dx === 7 || dy === -3) return brass;
+  if (dx === 8 || dx === 9 || dy === 4) return ivory;
+  if (dy <= -4) return 'gray_concrete';
+  return dy < 0 ? 'red_concrete' : 'orange_concrete';
+}
+
+const inBag = (x: number, y: number, z: number) =>
+  ((x - 0.5) / BAG.rx) ** 2 + ((y + 0.5 - BAG.y) / BAG.ry) ** 2 + ((z + 0.5 - BAG.z) / BAG.rz) ** 2 <= 1;
 
 export function airship(): Blueprint {
   const bp = new Blueprint({ x: -10, y: -6, z: BOW - 1 }, { x: 22, y: 32, z: STERN - BOW + 3 });
@@ -45,14 +66,17 @@ export function airship(): Blueprint {
     for (let x = -5; x <= 5; x++) {
       if (!inside(x, z)) continue;
       // Main deck, edged with the hull's planking.
-      set(x, -1, z, edge(x, z) ? 'spruce_planks' : 'oak_planks');
+      set(x, -1, z, edge(x, z) ? brass : Math.abs(x) <= 1 ? 'birch_planks' : 'oak_planks');
       // The hull narrows below, down to the keel.
       for (let d = 1; d <= 3; d++) {
         const w = half(z) - d;
-        if (Math.abs(x) <= w) set(x, -1 - d, z, Math.abs(x) === w || d === 3 ? 'spruce_planks' : 'birch_planks');
+        if (Math.abs(x) <= w) {
+          const port = d === 1 && Math.abs(x) === w && (z + 16) % 4 === 0;
+          set(x, -1 - d, z, port ? 'glowstone' : d === 2 ? 'cyan_concrete' : 'spruce_planks');
+        }
       }
       // Rail round the deck, open amidships for the gangways.
-      if (edge(x, z) && !(Math.abs(z) <= 1 && Math.abs(x) === 5)) set(x, 0, z, 'spruce_planks');
+      if (edge(x, z) && !(Math.abs(z) <= 1 && Math.abs(x) === 5)) set(x, 0, z, 'cyan_concrete');
     }
   for (let z = BOW + 3; z <= STERN - 2; z++) set(0, -5, z, 'spruce_log');
   // Lanterns on the rail at the corners of the main deck, and at the bow.
@@ -75,9 +99,9 @@ export function airship(): Blueprint {
         const door = z === CABIN && x === 0 && y <= 1;
         const window = y === 1 && !door && (z === CABIN ? Math.abs(x) === 3 : z % 2 === 1);
         if (door) set(x, y, z, 'air');
-        else set(x, y, z, window ? 'glass' : 'spruce_planks');
+        else set(x, y, z, window ? 'glass' : y === 2 ? ivory : y === 1 ? 'spruce_log' : 'cyan_concrete');
       }
-      set(x, 3, z, edge(x, z) || z === CABIN ? 'spruce_log' : 'spruce_planks');
+      set(x, 3, z, edge(x, z) || z === CABIN ? 'orange_concrete' : 'oak_planks');
       // The roof deck's rail, open along the front (the steps come up there).
       if (edge(x, z) && z > CABIN) set(x, 4, z, 'spruce_planks');
     }
@@ -100,18 +124,37 @@ export function airship(): Blueprint {
     [4, -9],
     [-4, 4],
     [4, 4],
-  ])
-    for (let y = 0; y < 13; y++) if (!inBag(x, y, z)) set(x, y, z, 'spruce_log');
+  ]) {
+    for (let y = 0; y < 13; y++)
+      if (!inBag(x, y, z)) {
+        const band = y === 0 || y === 4 || y === 10;
+        set(x, y, z, band ? brass : y === 9 ? 'glowstone' : 'spruce_log');
+      }
+    // Cross-bracing above head height, finished with a hanging lamp.
+    for (let i = 1; i <= 3; i++) {
+      const v = x - Math.sign(x) * i;
+      set(v, 8 + i, z, 'spruce_planks');
+      set(v, 9 + i, z, 'oak_planks');
+    }
+    set(0, 11, z, 'spruce_log');
+    set(0, 10, z, 'glowstone');
+  }
 
-  // The envelope: a shell of wool, striped, with a darker keel line and fins at the tail.
+  // The canvas is one cell thick, with fins at the tail.
   for (let y = BAG.y - BAG.ry - 1; y <= BAG.y + BAG.ry + 1; y++)
     for (let z = BAG.z - BAG.rz - 1; z <= BAG.z + BAG.rz + 1; z++)
       for (let x = -7; x <= 8; x++) {
         if (!inBag(x, y, z)) continue;
-        if (inBag(x - 1, y, z) && inBag(x + 1, y, z) && inBag(x, y - 1, z) && inBag(x, y + 1, z) && inBag(x, y, z - 1) && inBag(x, y, z + 1)) continue;
-        const stripe = ((z - BAG.z + 60) % 8 + 8) % 8 === 0;
-        const bottom = y < BAG.y - BAG.ry + 1.5;
-        set(x, y, z, stripe ? 'white_wool' : bottom ? 'black_wool' : 'red_wool');
+        if (
+          inBag(x - 1, y, z) &&
+          inBag(x + 1, y, z) &&
+          inBag(x, y - 1, z) &&
+          inBag(x, y + 1, z) &&
+          inBag(x, y, z - 1) &&
+          inBag(x, y, z + 1)
+        )
+          continue;
+        set(x, y, z, fabric(y, z));
       }
   // Fins on the tail: out from the envelope's sides and up from its top, over its last few blocks.
   for (let z = BAG.z + BAG.rz - 7; z <= BAG.z + BAG.rz - 1; z++) {
@@ -121,10 +164,11 @@ export function airship(): Blueprint {
     const top = Math.floor(BAG.y + BAG.ry * Math.sqrt(k));
     const reach = Math.min(3, BAG.z + BAG.rz - z);
     for (let d = 0; d <= reach; d++) {
-      set(-side - d, BAG.y, z, 'white_wool');
-      set(1 + side + d, BAG.y, z, 'white_wool');
-      set(0, top + d, z, 'white_wool');
-      set(1, top + d, z, 'white_wool');
+      const fin = d === reach ? brass : d === reach - 1 ? ivory : 'cyan_concrete';
+      set(-side - d, BAG.y, z, fin);
+      set(1 + side + d, BAG.y, z, fin);
+      set(0, top + d, z, fin);
+      set(1, top + d, z, fin);
     }
   }
   return bp;
@@ -133,12 +177,13 @@ export function airship(): Blueprint {
 /** The propeller: four spruce blades round a hub, facing along z. */
 export function propeller(): Blueprint {
   const bp = new Blueprint({ x: -3, y: -3, z: 0 }, { x: 7, y: 7, z: 1 });
-  bp.set(0, 0, 0, 'iron_block');
+  bp.set(0, 0, 0, 'glowstone');
   for (let d = 1; d <= 3; d++) {
-    bp.set(d, 0, 0, 'spruce_planks');
-    bp.set(-d, 0, 0, 'spruce_planks');
-    bp.set(0, d, 0, 'spruce_planks');
-    bp.set(0, -d, 0, 'spruce_planks');
+    const blade = d === 3 ? brass : 'spruce_planks';
+    bp.set(d, 0, 0, blade);
+    bp.set(-d, 0, 0, blade);
+    bp.set(0, d, 0, blade);
+    bp.set(0, -d, 0, blade);
   }
   return bp;
 }

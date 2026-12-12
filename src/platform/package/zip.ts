@@ -37,6 +37,23 @@ export function zipFolder(folder: string): Uint8Array {
  * (the zip's top, or the one folder a zip of a folder has). Throws on anything amiss.
  */
 export function unzipGame(zip: Uint8Array, dest: string): string {
+  const { files, root } = readGameZip(zip);
+  writeTree(files,dest);
+  return join(dest, root);
+}
+
+/** Materialize an editor snapshot directly. No ZIP round trip on the live edit path. */
+export function writeTree(files: ReadonlyMap<string, Uint8Array>, dest: string) {
+  for (const [path, bytes] of files) {
+    if (skipped(path) || /[\\:\0]/.test(path) || path.split('/').some(p => !p)) throw new Error('Invalid project path');
+    const file = join(dest, ...path.split('/'));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
+  }
+}
+
+/** Validate and normalize once for both builds and the remote editor, including folder-wrapped ZIPs. */
+export function readGameZip(zip: Uint8Array) {
   let count = 0;
   let declared = 0;
   let files: Record<string, Uint8Array>;
@@ -52,21 +69,19 @@ export function unzipGame(zip: Uint8Array, dest: string): string {
     throw new Error(`not a zip we can read: ${err instanceof Error ? err.message : String(err)}`);
   }
   let total = 0;
-  const kept: string[] = [];
+  const kept = new Map<string, Uint8Array>();
   for (const [raw, bytes] of Object.entries(files)) {
     const path = raw.replace(/\\/g, '/');
     if (path.startsWith('/') || /^[a-zA-Z]:/.test(path) || path.split('/').some((p) => p === '..' || p === '')) throw new Error(`"${raw}" isn't a path inside the zip`);
     if (skipped(path)) continue;
     if ((total += bytes.length) > ZIP_LIMITS.bytes) throw new Error(`more than ${ZIP_LIMITS.bytes / 1024 / 1024} MB unpacked`);
-    const file = join(dest, ...path.split('/'));
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, bytes);
-    kept.push(path);
+    if (kept.has(path)) throw new Error('duplicate file in the zip');
+    kept.set(path, bytes);
   }
   // The game: the shallowest meta.ts.
-  const metas = kept.filter((p) => p === 'meta.ts' || p.endsWith('/meta.ts')).sort((a, b) => a.split('/').length - b.split('/').length);
+  const metas = [...kept.keys()].filter((p) => p === 'meta.ts' || p.endsWith('/meta.ts')).sort((a, b) => a.split('/').length - b.split('/').length);
   if (!metas.length) throw new Error('no meta.ts in it (zip the game\'s folder: meta.ts, shared.ts, server.ts, client.ts…)');
   const depth = metas[0].split('/').length;
   if (metas.filter((p) => p.split('/').length === depth).length > 1) throw new Error(`more than one game in it (${metas.filter((p) => p.split('/').length === depth).join(', ')})`);
-  return join(dest, ...metas[0].split('/').slice(0, -1));
+  return { files: kept, root: metas[0].split('/').slice(0, -1).join('/') };
 }

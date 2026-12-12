@@ -163,7 +163,7 @@ export interface Face {
  * The visible faces of every part (merged where nothing shades them). A face toward another part's
  * voxel is kept, fully occluded; a face two parts both show (their voxels in one cell) is kept once.
  */
-export function faces(vox: Voxels, palette: Palette | null = null): Face[] {
+export function faces(vox: Voxels, palette: Palette | null = null, distant = false): Face[] {
   const out: Face[] = [];
   const all = new Set<number>();
   for (const cells of vox.parts.values()) for (const key of cells.keys()) all.add(key);
@@ -180,6 +180,11 @@ export function faces(vox: Voxels, palette: Palette | null = null): Face[] {
         const fk = `${key},${d}`;
         if (seen.has(fk)) continue;
         seen.add(fk);
+        // At a distance, drop tiny creases and merge coplanar patches even across AO seams.
+        if (distant) {
+          out.push({ part, cell: [i, j, k], dir: d, colour, shade: 1, ao: 0, du: 1, dv: 1 });
+          continue;
+        }
         let ao = 0;
         if (filled(a[0], a[1], a[2])) ao = 15;
         else {
@@ -294,6 +299,7 @@ export interface Atlas {
   glow: Uint8Array;
   /** Per face: corners (0,0), (1,0), (1,1), (0,1) of its (s, t), as UVs (v down from the top). */
   uvs: [number, number][][];
+  swatch: Map<string, [number, number]>;
 }
 
 /**
@@ -307,6 +313,8 @@ export function atlas(list: Face[], palette: Palette, width = 256): Atlas {
     const key = `${f.colour}|${f.shade}|${CANON[f.ao].canon}`;
     if (!tiles.has(key)) tiles.set(key, { colour: f.colour, shade: f.shade, ao: CANON[f.ao].canon, x: 0, y: 0 });
   }
+  // Tailored and distant surfaces read a solid swatch from the same material.
+  for (const colour of order) tiles.set(colour + '|1|0', { colour, shade: 1, ao: 0, x: 0, y: 0 });
   const sorted = [...tiles.values()].sort((a, b) => order.indexOf(a.colour) - order.indexOf(b.colour) || a.shade - b.shade || a.ao - b.ao);
   const perRow = width / TILE;
   const height = 2 ** Math.ceil(Math.log2(Math.max(TILE, Math.ceil(sorted.length / perRow) * TILE)));
@@ -343,7 +351,12 @@ export function atlas(list: Face[], palette: Palette, width = 256): Atlas {
       return [(tile.x + 0.5 + a * (TILE - 1)) / width, (tile.y + 0.5 + b * (TILE - 1)) / height] as [number, number];
     });
   });
-  return { width, height, albedo, mr, glow, uvs };
+  const swatch = new Map<string, [number, number]>();
+  for (const c of order) {
+    const tile = tiles.get(c + '|1|0')!;
+    swatch.set(c, [(tile.x + TILE / 2) / width, (tile.y + TILE / 2) / height]);
+  }
+  return { width, height, albedo, mr, glow, uvs, swatch };
 }
 
 /** A face's quad's corners (voxel units), counter-clockwise from outside. */

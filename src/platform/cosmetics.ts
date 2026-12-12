@@ -71,12 +71,23 @@ export const PLATFORM_COSMETICS: Record<string, CosmeticDef> = {
   tag_sun: { name: 'Sunshine Name Tag', slot: 'tag', color: '#ffd76a', how: 'Yours to wear' },
 };
 
+// An uploaded game's artwork can appear on every screen, even in unrelated games.
+function drawable(def: CosmeticDef): boolean {
+  if (typeof def?.name !== 'string' || (def.how !== undefined && typeof def.how !== 'string')) return false;
+  if (def.slot === 'title') return typeof def.text === 'string';
+  if (def.slot === 'tag') return typeof def.color === 'string' && !/[;{}]/.test(def.color);
+  if (def.slot !== 'hat' && def.slot !== 'back') return false;
+  const boxes = def.model?.boxes;
+  const point = (v: number[]) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  return Array.isArray(boxes) && boxes.length > 0 && boxes.every(b => typeof b?.color === 'string' && point(b.from) && point(b.to));
+}
+
 /** Every cosmetic on the platform, by id: the platform's and each game's. */
 export function cosmeticCatalog(games: readonly Pick<GameMeta, 'id' | 'cosmetics'>[]): Map<string, Cosmetic> {
   const out = new Map<string, Cosmetic>();
   for (const [id, def] of Object.entries(PLATFORM_COSMETICS)) out.set(`blockyard:${id}`, { ...def, id: `blockyard:${id}`, game: null, free: true });
   for (const g of games) {
-    for (const [id, def] of Object.entries(g.cosmetics ?? {})) out.set(`${g.id}:${id}`, { ...def, id: `${g.id}:${id}`, game: g.id, free: false });
+    for (const [id, def] of Object.entries(g.cosmetics ?? {})) if (drawable(def)) out.set(`${g.id}:${id}`, { ...def, id: `${g.id}:${id}`, game: g.id, free: false });
   }
   return out;
 }

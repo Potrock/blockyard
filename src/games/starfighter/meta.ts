@@ -6,6 +6,7 @@ export default defineMeta({
   id: 'starfighter',
   title: 'Starfighter',
   tagline: 'Dogfight Bowties and take down a Star Demolisher',
+  tags: ['Space flight', 'Co-op', 'Arcade'],
   accent: '#ff5a4a',
   cover,
   instances: true,

@@ -4,6 +4,7 @@ import { MAPS, STRUCTURES } from './world';
 
 /** Where people come in: the first map's lobby (the game moves them to the one in use). */
 const LOBBY = MAPS[0].lobby;
+const centre = MAPS[0].center;
 
 /**
  * The block items: the block each places (the server's building rules) and shows as (each
@@ -28,6 +29,15 @@ export const shared = defineShared({
     structures: STRUCTURES,
     spawn: LOBBY.spawn,
     spawnYaw: LOBBY.yaw,
+    showcase: {
+      eye: { x: centre.x + 16, y: centre.y + 15, z: centre.z + 29 },
+      target: { x: centre.x - 10, y: centre.y + 3, z: centre.z + 6 },
+      drift: 3,
+      portrait: {
+        eye: { x: centre.x + 24, y: centre.y + 23, z: centre.z + 42 },
+        target: { x: centre.x, y: centre.y - 7, z: centre.z },
+      },
+    },
     time: 0.36,
     freezeTime: true,
     viewDistance: 8,

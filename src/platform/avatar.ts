@@ -1,4 +1,4 @@
-import { STYLES, type CharacterLook, type Uniform } from './character/look';
+import { STYLES, uniformOver, type CharacterLook, type Uniform } from './character/look';
 
 /**
  * A player's avatar: the person they are in every game that doesn't dress its players itself, one
@@ -23,10 +23,14 @@ export interface Avatar {
   bottomColor: number;
   shoes: number;
   shoeColor: number;
+  gloves: number;
+  gloveColor: number;
 }
 
 /** The choices, in the order the code keeps them. */
-export const AVATAR_FIELDS = ['build', 'curvy', 'tone', 'hair', 'hairColor', 'facialHair', 'face', 'eyes', 'top', 'topColor', 'accent', 'bottom', 'bottomColor', 'shoes', 'shoeColor'] as const;
+const ORIGINAL_FIELDS = ['build', 'curvy', 'tone', 'hair', 'hairColor', 'facialHair', 'face', 'eyes', 'top', 'topColor', 'accent', 'bottom', 'bottomColor', 'shoes', 'shoeColor'] as const;
+
+export const AVATAR_FIELDS = [...ORIGINAL_FIELDS, 'gloves', 'gloveColor'] as const;
 
 const CLOTH = ['Teal', 'Red', 'Orange', 'Yellow', 'Green', 'Forest', 'Sky', 'Navy', 'Purple', 'Pink', 'White', 'Grey', 'Charcoal', 'Black', 'Denim', 'Tan'];
 
@@ -46,6 +50,8 @@ export const AVATAR_OPTIONS: Record<keyof Avatar, readonly string[]> = {
   bottom: ['Trousers', 'Jeans', 'Shorts', 'Skirt', 'Joggers'],
   bottomColor: CLOTH,
   shoes: ['Sneakers', 'Shoes', 'Boots', 'Flats'],
+  gloves: ['Bare', 'Leather', 'Wraps', 'Padded', 'Fingerless'],
+  gloveColor: CLOTH,
   shoeColor: ['Black', 'White', 'Brown', 'Red', 'Blue', 'Green'],
 };
 
@@ -59,7 +65,7 @@ export const AVATAR_COLORS = {
 };
 
 /** The default avatar: the platform's plain person (`PLAIN_LOOK`: a teal tee, jeans, dark hair). */
-export const DEFAULT_AVATAR: Avatar = { build: 1, curvy: 0, tone: 2, hair: 0, hairColor: 1, facialHair: 0, face: 0, eyes: 0, top: 0, topColor: 0, accent: 10, bottom: 1, bottomColor: 14, shoes: 0, shoeColor: 0 };
+export const DEFAULT_AVATAR: Avatar = { build: 1, curvy: 0, tone: 2, hair: 0, hairColor: 1, facialHair: 0, face: 0, eyes: 0, top: 0, topColor: 0, accent: 10, bottom: 1, bottomColor: 14, shoes: 0, shoeColor: 0, gloves: 0, gloveColor: 13 };
 
 /**
  * Ready-made people to pick instead of building one (the locker's first row), each a whole outfit
@@ -68,19 +74,19 @@ export const DEFAULT_AVATAR: Avatar = { build: 1, curvy: 0, tone: 2, hair: 0, ha
 export const AVATAR_PRESETS: { name: string; avatar: Avatar }[] = [
   { name: 'Classic', avatar: DEFAULT_AVATAR },
   // An afro, a red hoodie with white strings, charcoal joggers, white sneakers.
-  { name: 'Hoodie', avatar: { build: 0, curvy: 0, tone: 5, hair: 10, hairColor: 0, facialHair: 0, face: 0, eyes: 0, top: 2, topColor: 1, accent: 10, bottom: 4, bottomColor: 12, shoes: 0, shoeColor: 1 } },
+  { name: 'Hoodie', avatar: { build: 0, curvy: 0, tone: 5, hair: 10, hairColor: 0, facialHair: 0, face: 0, eyes: 0, top: 2, topColor: 1, accent: 10, bottom: 4, bottomColor: 12, shoes: 0, shoeColor: 1, gloves: 0, gloveColor: 13 } },
   // A blond ponytail and freckles, a yellow tee, denim shorts, red sneakers.
-  { name: 'Skater', avatar: { build: 0, curvy: 1, tone: 1, hair: 8, hairColor: 5, facialHair: 0, face: 3, eyes: 3, top: 0, topColor: 3, accent: 13, bottom: 2, bottomColor: 14, shoes: 0, shoeColor: 3 } },
+  { name: 'Skater', avatar: { build: 0, curvy: 1, tone: 1, hair: 8, hairColor: 5, facialHair: 0, face: 3, eyes: 3, top: 0, topColor: 3, accent: 13, bottom: 2, bottomColor: 14, shoes: 0, shoeColor: 3, gloves: 0, gloveColor: 13 } },
   // A crew cut and goatee, a navy suit, black shoes.
-  { name: 'Sharp', avatar: { build: 1, curvy: 0, tone: 6, hair: 1, hairColor: 0, facialHair: 3, face: 0, eyes: 0, top: 4, topColor: 7, accent: 10, bottom: 0, bottomColor: 7, shoes: 1, shoeColor: 0 } },
+  { name: 'Sharp', avatar: { build: 1, curvy: 0, tone: 6, hair: 1, hairColor: 0, facialHair: 3, face: 0, eyes: 0, top: 4, topColor: 7, accent: 10, bottom: 0, bottomColor: 7, shoes: 1, shoeColor: 0, gloves: 0, gloveColor: 13 } },
   // Swept brown hair and stubble, a tan jacket over green, forest trousers, brown boots.
-  { name: 'Explorer', avatar: { build: 1, curvy: 0, tone: 3, hair: 4, hairColor: 2, facialHair: 1, face: 0, eyes: 1, top: 5, topColor: 15, accent: 5, bottom: 0, bottomColor: 5, shoes: 2, shoeColor: 2 } },
+  { name: 'Explorer', avatar: { build: 1, curvy: 0, tone: 3, hair: 4, hairColor: 2, facialHair: 1, face: 0, eyes: 1, top: 5, topColor: 15, accent: 5, bottom: 0, bottomColor: 5, shoes: 2, shoeColor: 2, gloves: 0, gloveColor: 13 } },
   // A pink mohawk and shades, a black tank top, charcoal jeans, black boots.
-  { name: 'Punk', avatar: { build: 0, curvy: 0, tone: 0, hair: 11, hairColor: 8, facialHair: 0, face: 4, eyes: 2, top: 9, topColor: 13, accent: 1, bottom: 1, bottomColor: 12, shoes: 2, shoeColor: 0 } },
+  { name: 'Punk', avatar: { build: 0, curvy: 0, tone: 0, hair: 11, hairColor: 8, facialHair: 0, face: 4, eyes: 2, top: 9, topColor: 13, accent: 1, bottom: 1, bottomColor: 12, shoes: 2, shoeColor: 0, gloves: 0, gloveColor: 13 } },
   // A dark bob and specs, a purple sweater, a charcoal skirt, black flats.
-  { name: 'Scholar', avatar: { build: 0, curvy: 1, tone: 4, hair: 7, hairColor: 1, facialHair: 0, face: 5, eyes: 4, top: 3, topColor: 8, accent: 10, bottom: 3, bottomColor: 12, shoes: 3, shoeColor: 0 } },
+  { name: 'Scholar', avatar: { build: 0, curvy: 1, tone: 4, hair: 7, hairColor: 1, facialHair: 0, face: 5, eyes: 4, top: 3, topColor: 8, accent: 10, bottom: 3, bottomColor: 12, shoes: 3, shoeColor: 0, gloves: 0, gloveColor: 13 } },
   // Grey hair and a beard, an orange aloha shirt, tan shorts, white sneakers.
-  { name: 'Vacation', avatar: { build: 2, curvy: 0, tone: 2, hair: 0, hairColor: 7, facialHair: 4, face: 0, eyes: 3, top: 8, topColor: 2, accent: 0, bottom: 2, bottomColor: 15, shoes: 0, shoeColor: 1 } },
+  { name: 'Vacation', avatar: { build: 2, curvy: 0, tone: 2, hair: 0, hairColor: 7, facialHair: 4, face: 0, eyes: 3, top: 8, topColor: 2, accent: 0, bottom: 2, bottomColor: 15, shoes: 0, shoeColor: 1, gloves: 0, gloveColor: 13 } },
 ];
 
 /** One of the ready-made people, at random (a copy, theirs to change). */
@@ -90,9 +96,11 @@ export function presetAvatar(rnd: () => number = Math.random): Avatar {
 
 const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
 
-/** An avatar as its code: `b` and a digit per choice. */
+/** Keep existing codes stable. A custom glove choice adds two digits in format c. */
 export function avatarCode(a: Avatar): string {
-  return `b${AVATAR_FIELDS.map((f) => DIGITS[clampChoice(f, a[f])]).join('')}`;
+  const extended = a.gloves !== DEFAULT_AVATAR.gloves || a.gloveColor !== DEFAULT_AVATAR.gloveColor;
+  const fields = extended ? AVATAR_FIELDS : ORIGINAL_FIELDS;
+  return (extended ? 'c' : 'b') + fields.map((f) => DIGITS[clampChoice(f, a[f])]).join('');
 }
 
 /**
@@ -102,9 +110,10 @@ export function avatarCode(a: Avatar): string {
 export function parseAvatar(code: string | null | undefined): Avatar | null {
   if (typeof code !== 'string') return null;
   if (code.length === 10 && code[0] === 'a') return fromFirst(code);
-  if (code.length !== AVATAR_FIELDS.length + 1 || code[0] !== 'b') return null;
+  const fields = code[0] === 'c' ? AVATAR_FIELDS : code[0] === 'b' ? ORIGINAL_FIELDS : null;
+  if (!fields || code.length !== fields.length + 1) return null;
   const out = { ...DEFAULT_AVATAR };
-  for (let i = 0; i < AVATAR_FIELDS.length; i++) {
+  for (let i = 0; i < fields.length; i++) {
     const v = DIGITS.indexOf(code[i + 1]);
     if (v < 0) return null;
     out[AVATAR_FIELDS[i]] = clampChoice(AVATAR_FIELDS[i], v);
@@ -158,10 +167,11 @@ export function avatarLook(avatar: Avatar | string | null | undefined, uniform?:
     bottom: STYLES.bottom[a.bottom],
     bottomColor: hex(AVATAR_COLORS.cloth[a.bottomColor]),
     shoes: STYLES.shoes[a.shoes],
+    gloves: STYLES.gloves[a.gloves],
+    gloveColor: hex(AVATAR_COLORS.cloth[a.gloveColor]),
     shoeColor: hex(AVATAR_COLORS.shoes[a.shoeColor]),
   };
-  if (uniform) for (const [k, v] of Object.entries(uniform)) if (v !== undefined && v !== null) (look as Record<string, unknown>)[k] = v;
-  return look;
+  return uniform ? { ...look, ...uniformOver(uniform) } : look;
 }
 
 export type { Uniform };
@@ -171,6 +181,7 @@ export function randomAvatar(rnd: () => number = Math.random): Avatar {
   const out = { ...DEFAULT_AVATAR };
   for (const f of AVATAR_FIELDS) out[f] = Math.floor(rnd() * AVATAR_OPTIONS[f].length);
   // (Mostly hair, and mostly a plain face: bald, beards and make-up are choices, not rolls of the dice.)
+  if (rnd() < 0.75) out.gloves = 0;
   if (out.hair === 12 && rnd() < 0.8) out.hair = 0;
   if (rnd() < 0.55) out.facialHair = 0;
   if (rnd() < 0.5) out.face = 0;

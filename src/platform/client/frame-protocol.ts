@@ -17,6 +17,7 @@ export interface FramedGame extends GameControls {
 export type FrameToShell =
   /** Loaded: ready for `init`. */
   | { t: 'ready' }
+  | { t: 'previewError'; text: string }
   /** The home page's calls (the runtime's `HomeScreen`). */
   | { t: 'show'; game: FramedGame }
   | { t: 'select'; id: string; title?: string }
@@ -41,6 +42,8 @@ export type FrameToShell =
 export type ShellToFrame =
   /** What it starts with: the settings kept, and the name and avatar to play as. */
   | { t: 'init'; kept: Record<string, string>; name: string; avatar: string }
+  /** The website has covered the entire game with Studio. */
+  | { t: 'cover'; covered: boolean }
   /** Play, as `name` (the home page's button or Enter). */
   | { t: 'play'; name: string; avatar: string }
   /** A room of one's own (`own`), or back to the public game. */

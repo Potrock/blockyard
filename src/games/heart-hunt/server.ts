@@ -29,10 +29,10 @@ export default defineServer(shared, {
       at: 'top',
       html: `<div class="pill"><span data-each="hearts" class="{{.}}">♥</span> <b>{{found}} / 10</b></div>`,
       css: `.pill { display: flex; align-items: center; gap: 3px; padding: 5px 14px; border-radius: 999px;
-                    background: rgba(10, 13, 20, 0.55); color: #f2f4f8; font: 600 20px var(--sans) }
-            .found { color: #ff5a7a; text-shadow: 0 0 8px rgba(255, 90, 122, 0.7) }
-            .missing { color: rgba(255, 255, 255, 0.22) }
-            b { margin-left: 8px; font-size: 13px }`,
+                    background: #3d1a34df; border: 2px solid #ffd2ba; color: #fff4ed; font: 600 20px var(--sans) }
+            .found { color: #ff5682; text-shadow: 0 0 8px #ff5273 }
+            .missing { color: #aa7b8c }
+            b { margin-left: 8px; font-size: 14px; font-variant-numeric: tabular-nums }`,
     });
   },
 
@@ -41,10 +41,18 @@ export default defineServer(shared, {
     won = false;
     for (let i = 0; i < 10; i++) {
       const a = game.rng.range(0, Math.PI * 2);
-      const r = game.rng.range(8, 36);
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      game.items.spawnPickup('heart', { x, y: game.world.surfaceY(x, z) + 1.5, z }, { beam: '#ff5a7a', despawn: 1e9 });
+      let r = game.rng.range(8, 36);
+      let x = Math.cos(a) * r;
+      let z = Math.sin(a) * r;
+      let ground = game.world.surfaceY(x, z);
+      // Keep pickups off the lanterns, trees and jewel, and out of arm's reach at spawn.
+      while (r < 20 && (ground > 69 || Math.hypot(x - 0.5, z - 12.5) < 3)) {
+        r += 1;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        ground = game.world.surfaceY(x, z);
+      }
+      game.items.spawnPickup('heart', { x, y: ground + 1.5, z }, { beam: '#ff5a7a', despawn: 1e9 });
     }
     game.hud.banner('Heart Hunt', 'Follow the beams');
   },

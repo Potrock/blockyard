@@ -28,6 +28,15 @@ export const shared = defineShared({
     },
     spawn: { x: first.cartTee.x, y: first.tee.y + 1, z: first.cartTee.z + 2 },
     spawnYaw: first.tee.yaw,
+    showcase: {
+      eye: { x: first.tee.x + 21, y: first.tee.y + 15, z: first.tee.z - 16 },
+      target: { x: first.tee.x - 13, y: first.tee.y, z: first.tee.z - 54 },
+      drift: 3,
+      portrait: {
+        eye: { x: first.tee.x + 19, y: first.tee.y + 25, z: first.tee.z - 16 },
+        target: { x: first.tee.x + 4, y: first.tee.y - 4, z: first.tee.z - 49 },
+      },
+    },
     time: 0.36,
     freezeTime: true,
     viewDistance: 12,

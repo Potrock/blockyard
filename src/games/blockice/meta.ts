@@ -1,10 +1,24 @@
-import { defineMeta } from '@platform';
+import { defineMeta, type Uniform } from '@platform';
 import cover from './cover.webp?url';
+
+export const KITS = {
+  yetis: { id: 'yetis', city: 'Iceberg Bay', name: 'Yetis', abbr: 'IBY', color: '#3fa9f5', trim: '#ffffff', pants: '#1d3f73', helmet: '#1d3f73', },
+  blades: { id: 'blades', city: 'Blocktown', name: 'Blades', abbr: 'BTB', color: '#ff7a1a', trim: '#16181f', pants: '#16181f', helmet: '#16181f', },
+  rhinos: { id: 'rhinos', city: 'Redstone', name: 'Rhinos', abbr: 'RSR', color: '#d8262e', trim: '#f2f2f2', pants: '#2a2c33', helmet: '#d8262e', },
+  jacks: { id: 'jacks', city: 'Pinewood', name: 'Lumberjacks', abbr: 'PWL', color: '#1f8a4c', trim: '#ffd23f', pants: '#123d26', helmet: '#123d26', },
+};
+
+/** A team's kit, over a player's own look: the sweater, the breezers, the skates, and their hair cut close under the helmet. */
+export function uniformOf(t: (typeof KITS)[keyof typeof KITS]): Uniform {
+  return { top: 'sweater', topColor: t.color, accent: t.trim, bottom: 'shorts', bottomColor: t.pants, shoes: 'boots', shoeColor: '#15161b', hatHair: true, gloves: 'padded', gloveColor: t.color, trim: t.trim };
+}
 
 export default defineMeta({
   id: 'blockice',
   title: 'Block Ice',
+  wardrobe: Object.values(KITS).map((team) => ({ name: team.name, uniform: uniformOf(team) })),
   tagline: 'Two on two on ice, big heads, bigger hits. Turbo up the wing, rattle the glass, light the lamp.',
+  tags: ['Hockey', 'Sports', '2v2'],
   accent: '#3fa9f5',
   cover,
   controls: [

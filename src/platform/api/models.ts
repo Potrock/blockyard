@@ -6,7 +6,7 @@ import type { GltfSpec, HeldModelSpec, HumanoidJoint, ModelPart, ModelSpec } fro
  * fighters' numbers: things held bigger, to read against the big heads).
  */
 export const CHARACTER_STYLE: Pick<GltfSpec, 'firstPerson' | 'poses'> = {
-  firstPerson: { scale: 1.0, hands: 0.62 },
+  firstPerson: { scale: 0.88, hands: 1.08 },
   poses: { heldScale: 0.68, pistolUnder: 0.6, gait: { width: 0.15 }, rifle: { hip: [-0.13, -0.22, 0.32], ads: [-0.05, -0.12, 0.36] } },
 };
 
@@ -167,8 +167,8 @@ export const HeldModels = {
    * `grip2` the other hand's: each over the empty node the file marks (`grip`, `grip2`), in first
    * person and in figures' hands alike.
    */
-  gltf(url: string, opts: { grip?: [number, number, number]; grip2?: [number, number, number]; rotation?: [number, number, number]; scale?: number } = {}): HeldModelSpec {
-    return { parts: [], grip: opts.grip, grip2: opts.grip2, gltf: { url, rotation: opts.rotation, scale: opts.scale } };
+  gltf(url: string, opts: { grip?: [number, number, number]; grip2?: [number, number, number]; rotation?: [number, number, number]; scale?: number; finish?: { edge: string; strength?: number } } = {}): HeldModelSpec {
+    return { parts: [], grip: opts.grip, grip2: opts.grip2, gltf: { url, rotation: opts.rotation, scale: opts.scale, finish: opts.finish } };
   },
   woodenSword: sword(0),
   stoneSword: sword(1),

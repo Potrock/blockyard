@@ -8,6 +8,10 @@ import cover from './cover.webp?url';
 export default defineMeta({
   id: 'siege-night',
   title: 'Siege Night',
+  uniform: {
+    top: 'jacket', topColor: '#636a47', accent: '#e4b371', bottom: 'trousers', bottomColor: '#4b4a3a', shoes: 'boots',
+    shoeColor: '#1a1a1c', hat: 'cap', hatColor: '#4c543c', outerwear: 'vest', gloves: 'padded', gloveColor: '#302e30',
+  },
   tagline: 'Keep the VIP alive until extraction',
   accent: '#d9a441',
   cover,

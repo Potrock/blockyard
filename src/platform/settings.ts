@@ -5,6 +5,9 @@ import type { RenderSettings } from './render/pipeline';
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high' | 'ultra';
 
 export interface Settings {
+  webgpu?: boolean;
+  /** A reversible upper bound on the work per frame for integrated graphics and small devices. */
+  performanceMode: boolean;
   renderDistance: number;
   shadows: ShadowQuality;
   msaa: boolean;
@@ -45,10 +48,22 @@ export function isHandheld(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
 }
 
+/** Browser hints are coarse and sometimes absent. Only use them for the initial choice. */
+export function preferPerformance(cores: number | undefined, memoryGB: number | undefined, handheld: boolean): boolean {
+  return !!((cores && cores <= (handheld ? 6 : 4)) || (memoryGB && memoryGB <= 4));
+}
+
+export function terrainWorkers(cores: number, handheld: boolean, performanceMode: boolean): number {
+  const limit = performanceMode ? 2 : handheld ? 3 : 8;
+  return Math.max(1, Math.min(limit, (cores || 4) - 2));
+}
+
 export function defaultSettings(): Settings {
   const dpr = window.devicePixelRatio || 1;
   const handheld = isHandheld();
   return {
+    webgpu:false,
+    performanceMode: preferPerformance(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory, handheld),
     renderDistance: handheld ? 8 : 12,
     shadows: handheld ? 'off' : 'high',
     msaa: !handheld,
@@ -80,6 +95,8 @@ export function loadSettings(): Settings {
     const raw = kept.get(KEY);
     if (raw) {
       const saved = JSON.parse(raw);
+      // Preserve hand-tuned settings saved before the performance switch existed.
+      if (saved?.autoQuality === false && saved.performanceMode === undefined) d.performanceMode = false;
       return { ...d, ...saved, keys: sanitize(saved?.keys) };
     }
   } catch {
@@ -89,7 +106,7 @@ export function loadSettings(): Settings {
 }
 
 /** The settings auto quality works within: a change to any of them starts it again from the top. */
-export const GRAPHICS: (keyof Settings)[] = ['shadows', 'msaa', 'bloom', 'godrays', 'ssr', 'clouds', 'renderScale', 'autoQuality'];
+export const GRAPHICS: (keyof Settings)[] = ['performanceMode','webgpu', 'shadows', 'msaa', 'bloom', 'godrays', 'ssr', 'clouds', 'renderScale', 'autoQuality'];
 
 export function saveSettings(s: Settings) {
   kept.set(KEY, JSON.stringify(s));
@@ -106,13 +123,16 @@ const SHADOW: Record<ShadowQuality, [number, number]> = {
 export function toRenderSettings(s: Settings): RenderSettings {
   const [res, dist] = SHADOW[s.shadows];
   return {
+    webgpu: !!s.webgpu&&!s.performanceMode,
+    performanceMode: s.performanceMode,
     msaa: s.msaa ? 4 : 0,
     shadowRes: res,
     shadowDistance: dist,
     bloom: s.bloom,
     godrays: s.godrays,
     ssr: s.ssr,
-    renderScale: s.renderScale,
+    // In performance mode the outer drawing buffer is already scaled (canvasRatio).
+    renderScale: s.performanceMode ? 1 : s.renderScale,
     clouds: s.clouds,
   };
 }

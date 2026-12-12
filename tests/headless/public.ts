@@ -110,4 +110,28 @@ export default async function publicServer() {
   } finally {
     await srv.close();
   }
+
+  // Switching games on a small host shouldn't take the five-minute idle timeout.
+  const saved = new Map<string, MemoryStore>();
+  const small = await serve({
+    games: defs, port: 0, seed: 7, wasm, limits: { rooms: 1 },
+    store: (g) => saved.get(g) ?? saved.set(g, new MemoryStore()).get(g)!, log: () => {},
+  });
+  try {
+    const first = client(small.port, 'sandbox', 'First');
+    await wait(400);
+    check(first.welcome?.game === 'sandbox', 'first public room starts');
+    const busy = await client(small.port, 'bedwars', 'Second').closed;
+    check(busy.code === CLOSE_FULL && first.ws.readyState === WebSocket.OPEN, 'an occupied room stays in place');
+    first.ws.close();
+    await first.closed;
+    await wait(80);
+    const next = client(small.port, 'bedwars', 'Next');
+    await wait(450);
+    check(next.welcome?.game === 'bedwars' && small.rooms === 1 && !small.host('sandbox'), 'an empty public room yields its slot');
+    check(saved.get('sandbox')?.world()?.seed === 7, 'reclaimed public world saved');
+    next.ws.close();
+  } finally {
+    await small.close();
+  }
 }

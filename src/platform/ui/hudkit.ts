@@ -171,7 +171,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
   onWidgetAction: ((widget: string, action: string, value: string) => void) | null = null;
   onWidgetClosed: ((widget: string) => void) | null = null;
 
-  constructor(parent: HTMLElement, private iconFor: (ref: IconRef) => string) {
+  constructor(parent: HTMLElement, private iconFor: (ref: IconRef) => string, private outfitFor?: (index: number) => string) {
     this.hearts = h('div.hearts');
     this.bannerEl = h('div.banner');
     this.objectiveEl = h('div.objective');
@@ -974,7 +974,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
   widget(name: string, data: unknown) {
     const def = this.widgetDefs.get(name);
     if (!def) return;
-    const view = new WidgetView(def, mergeData({}, plainRecord(data)), (action, value) => this.onWidgetAction?.(name, action, value), this.local);
+    const view = new WidgetView(def, mergeData({}, plainRecord(data)), (action, value) => this.onWidgetAction?.(name, action, value), this.local, this.outfitFor);
     const was = this.widgetsUp.get(name);
     if (def.modal && was?.screen) {
       was.view.root.replaceWith(view.root);

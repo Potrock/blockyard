@@ -6,6 +6,9 @@ import { Refused, SocketLink } from './client/link';
 import { FrameBuffer } from './client/interp';
 import type { ReplayPlayback } from './client/replay';
 import { ReplayView } from './client/replays';
+import { avatarLook } from './avatar';
+import { characterUrl, uniformOver, type Uniform } from './character/look';
+import { characterView } from './ui/characterview';
 import { Avatars, standIn } from './client/avatars';
 import { Debris } from './client/debris';
 import { DevTools } from './client/devtools';
@@ -54,14 +57,14 @@ import { MESSAGE_MAX, newRoomCode, ROOM_CODE, type DevReply, type HostBatch, typ
 import { sanitizeGameMessage } from './net/validate';
 import { clipFrame, type ClipFrame } from './sim/entities';
 import { Inventory as BlockPicker } from './ui/screens';
-import { cosmeticCatalog } from './cosmetics';
+import { cosmeticGame, WearCatalog } from './client/wear';
 import { entryOf, packagedEntry, packagedVersion, webOrigin } from './client/packaged';
 import { errorContext } from './client/errors';
 import { copyRoomLink, TitleScreen, type HomeScreen } from './ui/home';
 import { PauseMenu } from './ui/pause';
 import { blockIcon } from './ui/icons';
-import { GRAPHICS, isHandheld, loadSettings, saveSettings, toRenderSettings, type Settings } from './settings';
-import { AutoQuality, savedQuality, saveQuality, type Look } from './quality';
+import { GRAPHICS, isHandheld, loadSettings, saveSettings, terrainWorkers, toRenderSettings, type Settings } from './settings';
+import { AutoQuality, canvasRatio, savedQuality, saveQuality, type Look } from './quality';
 import type { BlockRef, IconRef, ItemDefinition, ItemStack, PadAction, PadButton, SharedDefinition, Vec3 } from './api/types';
 import type { Client, ClientDefinition, ClientEvent, ClientGame, ClientTrace, GameEntry, Me } from './api/client';
 import { ClientRuntime } from './client/api/client';
@@ -86,6 +89,7 @@ interface Carry {
 /** An uploaded game to run in a sandboxed frame instead of in this page (see `Runtime.frames`). */
 export interface FrameOpen {
   id: string;
+  version?: string;
   room: string | null;
   shard: number;
   /** The game server (its socket address). */
@@ -286,12 +290,14 @@ export class Runtime {
     const keys = gameKeys(this.tune);
     this.input.padBindings = padBindings(def.gamepad);
     this.input.keysFor = keys;
-    // The title screen asks for a name and says who's on; a game with rooms of players' own
-    // offers one (or, in one, the link to it and the way back).
-    const room = link.welcome.room && link.welcome.room !== 'public' ? link.welcome.room : null;
-    this.room = room;
-    const online = { server: new URL(link.url).origin, game: def.id, room, onRoom: def.instances ? (own: boolean) => this.switchGame(def.id, own ? newRoomCode() : null) : undefined };
+    this.room = link.welcome.room && link.welcome.room !== 'public' ? link.welcome.room : null;
     this.title = title;
+  }
+
+  private showTitle() {
+    const { def, link, room } = this;
+    const keys = this.input.keysFor;
+    const online = { server: new URL(link.url).origin, game: def.id, room, onRoom: def.instances ? (own: boolean) => this.switchGame(def.id, own ? newRoomCode() : null) : undefined };
     const uploaded = !!packagedVersion([...this.games, ...this.hidden].find((g) => g.meta.id === def.id));
     this.title.show({ current: def.id, title: def.title, onPlay: () => this.play(), onPick: (id) => this.switchGame(id), controls: def.controls, pad: padHints(def, this.walker, keys), touch: touchHints(touchButtons(def, this.walker, keys, this.walker), this.walker, this.walker), walks: this.walker, keys: { bound: this.settings.keys, game: keys }, online, uploaded });
   }
@@ -330,7 +336,7 @@ export class Runtime {
     const address = () => (base ? `${base}/${listed.meta.id}${own ? `/${own}` : shard > 1 ? `?shard=${shard}` : ''}` : given);
     if (!address()) throw new Error('No game server to play on: open with ?server=ws://host:port, or build with VITE_GAME_SERVER.');
     // The home page at once, showing the game loading (it stays up when switching games).
-    const title = carried?.title ?? new TitleScreen(ui, games.map((g) => g.meta));
+    const title = carried?.title ?? new TitleScreen(ui, games.map((g) => g.meta), (id) => find(id)?.meta);
     // Uploaded games the server lists join the catalog (after the page's own), as the home page finds them.
     title.onListed = (entries) => {
       for (const e of entries) {
@@ -347,7 +353,7 @@ export class Runtime {
     errorContext.version = packagedVersion(listed) ?? null;
     // An uploaded game, on a page that runs those in a sandboxed frame: the frame takes it from here.
     if (Runtime.frames && base && packagedVersion(listed)) {
-      Runtime.frames({ id: listed.meta.id, room: own, shard, server: base, carry: carried ?? { title }, canvas, ui, games, hidden });
+      Runtime.frames({ id: listed.meta.id, version: packagedVersion(listed), room: own, shard, server: base, carry: carried ?? { title }, canvas, ui, games, hidden });
       return null;
     }
     // Its client code loads while the connection opens (a server's own address names the game
@@ -387,7 +393,7 @@ export class Runtime {
         history.replaceState(null, '', to);
         title.select(entry.meta.id, entry.meta.title);
         if (Runtime.frames && base && packagedVersion(entry)) {
-          Runtime.frames({ id: entry.meta.id, room: null, shard: 0, server: base, carry: carried ?? { title }, canvas, ui, games, hidden });
+          Runtime.frames({ id: entry.meta.id, version: packagedVersion(entry), room: null, shard: 0, server: base, carry: carried ?? { title }, canvas, ui, games, hidden });
           return null;
         }
         early = base ? entry.load() : null;
@@ -426,7 +432,7 @@ export class Runtime {
     }
     const rt = new Runtime(canvas, ui, game.shared, game.client, games, hidden, link, title, carried);
     await rt.init();
-    Runtime.onStart?.(rt);
+    if (!rt.switching) Runtime.onStart?.(rt);
     return rt;
   }
 
@@ -434,6 +440,8 @@ export class Runtime {
    * Run uploaded games in a sandboxed frame (the site's page sets this: ui/frame-host.ts): `start`
    * hands such a game over instead of running its code here.
    */
+  static resumePreview = false;
+  static previewError?: (err: unknown) => void;
   static frames: ((o: FrameOpen) => void) | null = null;
 
   /**
@@ -493,8 +501,8 @@ export class Runtime {
     this.carving = destructible ? { ids: destructibleIds(this.registry, destructible), above: destructible.above ?? -1 } : null;
     this.title.progress(0.06, 'Generating textures…');
     const worldCfg = worldGenConfig(def, (b) => this.blockId(b));
-    // (A phone or tablet: three at most, each a copy of the engine in memory it has little of.)
-    const workers = Math.max(2, Math.min(isHandheld() ? 3 : 8, (navigator.hardwareConcurrency || 4) - 2));
+    // Each worker needs its own WebAssembly memory. Leave CPU time for rendering and input.
+    const workers = terrainWorkers(navigator.hardwareConcurrency, this.handheld, this.settings.performanceMode);
     const poolPromise = WorkerPool.create(module, this.seed, workers, worldCfg, this.blocks.json);
     // The game's own block textures after the built-in ones (images fetched meanwhile).
     const own = this.blocks.textures.length ? { ...(await paintGameTextures(this.blocks.textures, builtinTextures(), this.blocks.textureNames)), key: this.blocks.textureKey } : undefined;
@@ -515,7 +523,11 @@ export class Runtime {
     } else {
       const noise = createNoiseTexture();
       const torchLayer = this.registry.byName.get('torch')?.tex[0] ?? 0;
-      this.renderer = new Renderer(this.canvas, toRenderSettings(this.settings), noise, torchLayer);
+      // Apply remembered quality before allocating a shadow map or compiling a shader.
+      this.quality.enabled = this.settings.autoQuality;
+      this.quality.reset(savedQuality());
+      const initial = this.quality.apply(this.settings, deviceDpr());
+      this.renderer = new Renderer(this.canvas, toRenderSettings(initial.settings), noise, torchLayer);
       this.renderer.fxScene.matrixWorldAutoUpdate = true;
       this.textures = createBlockTextures(this.renderer.gl, own);
       this.biome = new BiomeMap(this.renderer.gl);
@@ -533,6 +545,10 @@ export class Runtime {
     this.loadEntityAtlas();
 
     this.pool = await poolPromise;
+    // The title can immediately switch to a game picked during loading. At this point all
+    // asynchronous setup has finished and shutdown can hand the renderer to the next game.
+    this.showTitle();
+    if (this.switching) return;
     this.chunks = new ChunkManager(this.pool, this.renderer, biome, this.viewDistance(this.settings));
     this.chunks.occlusion = this.settings.occlusion;
     const world = this.chunks.world;
@@ -544,18 +560,13 @@ export class Runtime {
     this.renderer.opaqueScene.add(this.particles.points);
     this.debris = new Debris({ world, registry: this.registry, textures: this.textures, particles: this.particles, scene: this.renderer.opaqueScene, sunDir: this.renderer.uniforms.uSunDir });
 
-    const icons = new Map<number, string>();
-    for (const b of this.registry.blocks) {
-      if (b.id === 0) continue;
-      // A bed's icon shows it whole: the head too.
-      const head = b.model === 'bed' ? variant(this.registry, b, { part: 'head' }) ?? undefined : undefined;
-      // A game's block that faces a way shows its front (the icon's left is the south face).
-      const shown = b.id >= firstGameBlock() && b.state.facing ? (variant(this.registry, b, { facing: 'south' }) ?? b) : b;
-      icons.set(b.id, blockIcon(shown, this.textures.albedoData, head));
-    }
-    this.blockIcons = icons;
-    this.hud = new Hud(this.ui, this.registry, icons);
-    this.gameHud = new GameHud(this.ui, (ref) => this.iconOf(ref, 96));
+    const iconOf = (id: number) => this.blockPicture(id);
+    this.hud = new Hud(this.ui, this.registry, iconOf);
+    this.gameHud = new GameHud(this.ui, (ref) => this.iconOf(ref, 96), (index) => {
+      const outfit = def.wardrobe?.[index];
+      if (outfit) return this.outfitPicture(uniformOver(def.uniform, outfit.uniform));
+      return index === 0 && def.uniform ? this.outfitPicture(def.uniform) : '';
+    });
     this.gameHud.onHighlight = (at, progress) => this.setHighlight(at, progress);
     // Markers and radar blips that follow things: where this screen draws them, every frame.
     this.gameHud.locate = {
@@ -593,7 +604,7 @@ export class Runtime {
     this.gameHud.player = this.playerId;
     this.gameHud.setHealthStyle(def.hud?.health ?? 'hearts');
     this.unTheme = applyTheme(this.ui, def.hud?.theme);
-    if (!this.walker) this.hud.setHotbarVisible(false);
+    if (!this.walker || def.hud?.hotbar === false) this.hud.setHotbarVisible(false);
     this.devTools = new DevTools(this.ui, {
       def,
       renderer: this.renderer,
@@ -627,9 +638,10 @@ export class Runtime {
       content: this.content,
       gltf: this.graphics.gltf,
     });
-    this.entityView = new EntityView(this.graphics, this.renderer.entityScene, world, this.content);
+    if (this.clientDef.scenery) this.propView.scenery(this.clientDef.scenery);
+    this.entityView = new EntityView(this.graphics, this.renderer.entityScene, world, this.content, this.camera.position);
     // Every cosmetic on the platform (the platform's own and each game's), for what players wear.
-    const cosmetics = cosmeticCatalog([...this.games, ...this.hidden].map((g) => g.meta));
+    const cosmetics = new WearCatalog([...this.games, ...this.hidden].map((g) => g.meta), (id) => cosmeticGame(webOrigin(this.link.url), id));
     this.entityView.cosmetic = (id) => cosmetics.get(id);
     this.pickupView = new PickupView({
       graphics: this.graphics,
@@ -716,7 +728,7 @@ export class Runtime {
     this.link.onBatch = (b) => this.receive(b);
 
     if (def.player?.build) {
-      this.picker = new BlockPicker(this.ui, this.registry, icons, () => this.closePicker());
+      this.picker = new BlockPicker(this.ui, this.registry, iconOf, () => this.closePicker());
       this.picker.onPick = (id) => {
         this.link.send({ t: 'message', msg: { t: 'creativePick', player: this.playerId ?? '', block: id } });
         this.hud.showToast(this.registry.blocks[id]?.label ?? '');
@@ -807,7 +819,6 @@ export class Runtime {
     };
 
     this.applySettings(this.settings, false);
-    this.resize();
     this.renderer.warmup(this.camera);
     // The game's code for this screen: its kits and its own frame.
     const view = this.view;
@@ -916,7 +927,7 @@ export class Runtime {
     this.early = [];
     this.clientStarted = false;
     this.title.progress(0.1, 'Generating terrain…');
-    requestAnimationFrame((t) => this.frame(t));
+    requestAnimationFrame(this.tick);
   }
 
   /**
@@ -1246,6 +1257,10 @@ export class Runtime {
     if (ready >= 0.999 && !models) {
       this.worldReady = true;
       this.title.setReady();
+      if (Runtime.resumePreview) {
+        Runtime.resumePreview = false;
+        this.beginPlay();
+      }
       this.canvas.classList.remove('fading');
     }
   }
@@ -1358,6 +1373,10 @@ export class Runtime {
    */
   private onPadButton(b: PadButton, a: PadAction) {
     if (this.mode === 'console') return;
+    if (this.mode === 'title' && (b === 'B' || a === 'pause')) {
+      const dialog = this.title.root.querySelector('dialog[open]');
+      if (dialog instanceof HTMLDialogElement) return dialog.close();
+    }
     const back = () => {
       if (this.mode === 'paused') {
         if (!this.pause.back()) this.resume();
@@ -1425,6 +1444,39 @@ export class Runtime {
   // The local player's HUD and hand, from the frame
   // ---------------------------------------------------------------------------------------------
 
+  private readonly portraits = new Map<string, string>();
+
+  /** Static portraits use the Locker's light and framing. Keep only this game's recent pictures. */
+  private outfitPicture(uniform: Uniform) {
+    const look = avatarLook(this.title.avatar(), uniform);
+    const key = characterUrl(look);
+    const hit = this.portraits.get(key);
+    if (hit !== undefined) return hit;
+    const canvas = document.createElement('canvas');
+    canvas.width = 172;
+    canvas.height = 240;
+    const shown = characterView().draw(canvas, look, [], { yaw: .32 });
+    const picture = shown ? canvas.toDataURL() : '';
+    if (this.portraits.size >= 32) this.portraits.delete(this.portraits.keys().next().value!);
+    this.portraits.set(key, picture);
+    return picture;
+  }
+
+  /** Most games use only a few blocks. Draw and encode their icons on first use. */
+  private blockPicture(id: number): string {
+    const b = this.registry.blocks[id];
+    if (!b || !b.id) return '';
+    const cached = this.blockIcons.get(id);
+    if (cached) return cached;
+    // A bed's icon shows it whole: the head too.
+    const head = b.model === 'bed' ? variant(this.registry, b, { part: 'head' }) ?? undefined : undefined;
+    // A game's block that faces a way shows its front (the icon's left is the south face).
+    const shown = b.id >= firstGameBlock() && b.state.facing ? (variant(this.registry, b, { facing: 'south' }) ?? b) : b;
+    const src = blockIcon(shown, this.textures.albedoData, head);
+    this.blockIcons.set(id, src);
+    return src;
+  }
+
   /** The icon an item shows: its sprite, its block, or a picture of its model (as this screen has it: its look over the server's). */
   private itemIcon(d: ItemDefinition, size: number): string {
     return this.iconOf(d.icon ?? PLACEHOLDER_ICON, size);
@@ -1437,7 +1489,10 @@ export class Runtime {
   private iconOf(ref: IconRef, size: number): string {
     const icon = resolveIcon(ref, (id) => this.content.items.get(id));
     if (!icon) return '';
-    if (typeof icon === 'object' && 'block' in icon) return this.blockIcons.get(this.blockId(icon.block)) ?? '';
+    if (typeof icon === 'object' && 'block' in icon) return this.blockPicture(this.blockId(icon.block));
+    if (typeof icon === 'object' && 'gltf' in icon && icon.uniform) {
+      return this.outfitPicture(icon.uniform) || this.graphics.gltf.icon(icon.gltf, size, icon.view);
+    }
     return this.graphics.icon(icon, size);
   }
 
@@ -1475,7 +1530,7 @@ export class Runtime {
     const spectating = !!me.spectating;
     if (hud && spectating !== this.shown.spectating) {
       this.shown.spectating = spectating;
-      this.hud.setHotbarVisible(this.walker && !spectating);
+      this.hud.setHotbarVisible(this.walker && !spectating && this.def.hud?.hotbar !== false);
     }
     const hearts = me.mortal && !spectating ? me.maxHealth : 0;
     const health = `${me.health}|${hearts}`;
@@ -1537,12 +1592,14 @@ export class Runtime {
 
   /**
    * The player's render distance, raised to the game's minimum (`world.viewDistance`) and held to
-   * its maximum (`world.maxViewDistance`). A phone or tablet is raised to 12 at most: its memory
-   * and graphics chip won't hold a desktop's view.
+   * its maximum (`world.maxViewDistance`). Keep long sightlines for games like golf and flight
+   * even on smaller machines. Ordinary worlds need a much smaller streaming radius.
    */
   private viewDistance(s: Settings): number {
     const w = this.def.world;
-    return Math.min(w?.maxViewDistance ?? 24, Math.max(s.renderDistance, Math.min(this.handheld ? 12 : 24, w?.viewDistance ?? 0)));
+    const distance = s.performanceMode ? Math.min(s.renderDistance, 6) : s.renderDistance;
+    const minimum = Math.min(this.handheld || s.performanceMode ? 12 : 24, w?.viewDistance ?? 0);
+    return Math.min(w?.maxViewDistance ?? 24, Math.max(distance, minimum));
   }
   private handheld = isHandheld();
 
@@ -1557,6 +1614,13 @@ export class Runtime {
       saveQuality(0);
     }
     this.look = this.quality.apply(s, deviceDpr());
+    document.body.classList.toggle('performance-mode', s.performanceMode);
+    const samples = Math.min(s.performanceMode ? 1 : 8, this.renderer.gl.capabilities.getMaxAnisotropy());
+    for (const texture of [this.textures.albedo, this.textures.material]) {
+      if (texture.anisotropy === samples) continue;
+      texture.anisotropy = samples;
+      texture.needsUpdate = true;
+    }
     this.renderer.applySettings(toRenderSettings(this.look.settings));
     const rd = this.viewDistance(s);
     if (this.chunks.renderDistance !== rd) this.chunks.setRenderDistance(rd);
@@ -1567,8 +1631,8 @@ export class Runtime {
     this.input.setBindings(s.keys);
     this.sfx.setLevel(s.volume);
     this.replays.applySettings(s);
-    this.link.send({ t: 'env', dayLength: s.dayMinutes * 60 });
-    this.link.send({ t: 'radius', columns: this.hostRadius(s) });
+    if (!was || was.dayMinutes !== s.dayMinutes) this.link.send({ t: 'env', dayLength: s.dayMinutes * 60 });
+    if (!was || this.hostRadius(was) !== this.hostRadius(s)) this.link.send({ t: 'radius', columns: this.hostRadius(s) });
     this.camera.far = Math.max(256, (rd + 1.5) * 16 * 1.08);
     this.camera.updateProjectionMatrix();
     this.renderer.fogEnd = (rd - 0.35) * 16;
@@ -1579,11 +1643,11 @@ export class Runtime {
   private resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const dpr = this.look?.dpr ?? deviceDpr();
+    const dpr = this.look ? canvasRatio(this.look, w, h) : deviceDpr();
     this.renderer.setSize(w, h, dpr);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.particles?.setViewport(h * dpr * (this.look?.settings ?? this.settings).renderScale, this.camera.fov);
+    this.particles?.setViewport(h * dpr * this.renderer.settings.renderScale, this.camera.fov);
     // On a touch screen the HUD's drawn to fit it (style.css: body.touch-mode), a phone's at about half size.
     document.documentElement.style.setProperty('--hud-zoom', String(Math.round(Math.min(1, Math.max(0.5, Math.min(w / 1180, h / 760))) * 100) / 100));
     // And the touch controls bigger on a tablet (a phone's are sized for its thumbs).
@@ -1603,9 +1667,24 @@ export class Runtime {
   // Frame
   // ---------------------------------------------------------------------------------------------
 
-  private frame(now: number) {
+  private readonly tick = (now: number) => {
     if (this.disposed) return;
-    requestAnimationFrame((t) => this.frame(t));
+    const next = requestAnimationFrame(this.tick);
+    try {
+      this.frame(now);
+    } catch (error) {
+      // Avoid spinning on a faulty draft. The outer shell still receives the next working build.
+      if (Runtime.previewError) {
+        cancelAnimationFrame(next);
+        Runtime.previewError(error);
+      }
+      throw error;
+    }
+  };
+
+  private frame(now: number) {
+    // Let Studio have the GPU. Keep the spectator connection and terrain streaming alive.
+    if (this.mode === 'title' && this.title.covered && this.worldReady && now - this.last < 100) return;
     const t0 = performance.now();
     const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     // Frames while playing (not a menu, not a hidden tab) tell auto quality how the graphics keep up.
@@ -1729,7 +1808,18 @@ export class Runtime {
       const head = Math.hypot(this.camera.position.x - me.x, this.camera.position.y - (me.y + 1.5), this.camera.position.z - me.z);
       this.entityView.near = { player: this.view.thirdPerson ? this.playerId : null, opacity: Math.max(0.25, Math.min(1, (head - 0.8) / 0.8)) };
       if (this.mode === 'title') {
-        this.camera.position.y += 22;
+        const shot = this.def.world?.showcase;
+        if (shot) {
+          // Sway within the authored composition. Player aim is restored on entry.
+          const { eye, target } = this.camera.aspect < 1 && shot.portrait ? shot.portrait : shot;
+          if (!this.title.covered) this.titleSpin += dt * 0.12;
+          const drift = shot.drift ?? 1.8;
+          const sway = Math.sin(this.titleSpin) * drift;
+          const dx = eye.x - target.x, dz = eye.z - target.z;
+          const d = Math.max(1, Math.hypot(dx, dz));
+          this.camera.position.set(eye.x + dz * sway / d, eye.y + drift * 0.18 * Math.sin(this.titleSpin * 0.8), eye.z - dx * sway / d);
+          this.camera.lookAt(target.x, target.y, target.z);
+        } else this.camera.position.y += 22;
         this.camera.updateMatrixWorld();
       }
     } else {
@@ -1764,10 +1854,10 @@ export class Runtime {
 
     if (this.walker && !ride && !rp && !this.taken.active) {
       this.view.viewDirection(this.dir);
-      this.chunks.update(me.x, me.z, this.dir.x, this.dir.z);
+      this.chunks.update(me.x, me.z, this.dir.x, this.dir.z, !this.worldReady);
     } else {
       this.camera.getWorldDirection(this.dir);
-      this.chunks.update(this.camera.position.x, this.camera.position.z, this.dir.x, this.dir.z);
+      this.chunks.update(this.camera.position.x, this.camera.position.z, this.dir.x, this.dir.z, !this.worldReady);
     }
 
     // Light probe at the player's eyes drives the held item and particles.
@@ -1793,12 +1883,13 @@ export class Runtime {
     if (!this.clientStarted) this.startClient(me);
     const mine = rp && eyes ? this.replays.me(eyes) : this.meOf(me, dt);
     this.client.frame(dt, mine);
+    this.held.illuminate(this.env.sunDir);
     // The camera as the client code has taken it (or easing back to ours), over the one placed above.
     this.taken.apply(this.camera, dt);
     // (A wrapped world's copies round it now, where the world loads round the camera.)
     if (!(this.walker && !ride && !rp && !this.taken.active)) this.chunks.follow(this.camera.position.x, this.camera.position.z);
     // The figures as client code posed them (the figures kit), animated.
-    this.entityView.finish();
+    this.entityView.finish(this.settings.performanceMode);
     // The world's effects move on by the frame's time (what the client code made just now, too).
     this.particles.setLight(this.light);
     this.particles.update(dt);
@@ -2066,14 +2157,28 @@ export class Runtime {
     };
   }
 
+  private lastDraw = -Infinity;
+
   /** Render, HUD, debug overlay, end of input frame. */
   private present(dt: number, t0: number) {
+    if (this.mode === 'title' && this.title.covered) {
+      this.input.endFrame();
+      return;
+    }
     const medium = this.camera.position.y < 256 ? this.eyeMedium() : 'air';
     this.hud.setMedium(medium);
-    this.renderer.render(this.camera, this.env, this.hooks, medium === 'water' ? 1 : medium === 'lava' ? 2 : 0);
+    // Let terrain workers, network events and input advance independently of expensive draws
+    // behind the loading screen. Gameplay, including client-defined menus, always draws.
+    const interval = !this.worldReady ? 150 : this.mode === 'title' || this.mode === 'paused' ? 32 : 0;
+    const elapsed = t0 - this.lastDraw;
+    if (elapsed >= interval) {
+      this.lastDraw = t0;
+      this.renderer.render(this.camera, this.env, this.hooks, medium === 'water' ? 1 : medium === 'lava' ? 2 : 0);
+    }
     this.gameHud.update(dt, this.camera, window.innerWidth, window.innerHeight);
     const cpu = performance.now() - t0;
-    this.devTools.tick(dt, cpu);
+    // Display actual drawn frames, independent of the simulation's 100 ms step clamp.
+    if (elapsed >= interval) this.devTools.tick(elapsed < 2000 ? elapsed / 1000 : dt, cpu);
     this.input.endFrame();
   }
 

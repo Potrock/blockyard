@@ -9,7 +9,7 @@
 
 import type { Quaternion as MathQuaternion, Vector3 as MathVector3 } from 'three';
 import type { Blueprint } from './blueprint';
-import type { Uniform } from '../character/look';
+import type { CharacterLook, Uniform } from '../character/look';
 import type { ItemKind, ItemKit } from './items';
 
 export interface Vec3 {
@@ -32,6 +32,8 @@ export interface GameMeta {
   title: string;
   /** One line shown under the title in the launcher. */
   tagline?: string;
+  /** Short, searchable descriptions for the game browser, e.g. ['Basketball', 'Sports', '2v2']. */
+  tags?: string[];
   /** Accent colour for the launcher card (CSS colour). */
   accent?: string;
   /**
@@ -81,6 +83,10 @@ export interface GameMeta {
    * game. Their ids are the game's own: `gold_fedora` here is `callofblocky:gold_fedora` everywhere.
    */
   cosmetics?: Record<string, CosmeticDef>;
+  /** Dress shared avatars on entry. A player's setUniform overrides individual pieces. */
+  uniform?: Uniform;
+  /** Outfits to try on in the locker. Previews grant no items or progression. */
+  wardrobe?: readonly { name: string; uniform: Uniform }[];
   /**
    * Which cosmetics show in this game (default: all of them). A game can leave some out (`['title',
    * 'tag']`: no hats in the way of its own headgear), or all (`[]`).
@@ -166,6 +172,9 @@ export interface SharedDefinition extends GameMeta {
 
 /** A game's rules (`src/games/<id>/server.ts`): they run only on the server. */
 export interface ServerDefinition {
+  /** Opt in to preview-only hot updates. Return the object used by your rules. When passed
+   * an existing object, adopt it before the replacement update() is installed. */
+  live?(previous?: unknown): unknown;
   /**
    * Runs once after the engine has loaded and before the world streams in. Register entity
    * types, items and event handlers here.
@@ -195,6 +204,8 @@ export interface GameDefinition extends SharedDefinition, ServerDefinition {}
 
 /** The HUD's look for a game (read by each player's screen, so it's data). */
 export interface HudOptions {
+  /** Hide the inventory strip in games with no selectable items. Defaults to true. */
+  hotbar?: boolean;
   /** The player's own health: Minecraft's hearts (default), a bar with the number, or nothing. */
   health?: 'hearts' | 'bar' | 'none';
   /** Health bars over other players' heads (and creatures'), under their names. */
@@ -259,6 +270,15 @@ export interface WorldOptions {
   spawn?: Vec3 | 'auto';
   /** Initial look direction in radians (0 = looking toward -Z). */
   spawnYaw?: number;
+  /** Optional establishing shot behind the home page. Both points are in world coordinates.
+   * Keep them near spawn so low-distance clients also see a complete scene. Use the optional
+   * portrait framing for tall windows with the game title below the subject. */
+  showcase?: {
+    eye: Vec3;
+    target: Vec3;
+    drift?: number;
+    portrait?: { eye: Vec3; target: Vec3 };
+  };
   /** Time of day at start: 0 = midnight, 0.25 = sunrise, 0.5 = noon, 0.75 = sunset. */
   time?: number;
   freezeTime?: boolean;
@@ -325,6 +345,8 @@ export interface PlayerOptions {
    * `player.setModel`.
    */
   model?: ModelSpec;
+  /** Keep the player's avatar and use the game's own pose and first-person settings. */
+  avatarStyle?: Pick<GltfSpec, 'firstPerson' | 'poses'>;
   /**
    * Players can hurt each other: melee hits and shots land on other players (never the shooter).
    * Off by default, so co-op games have no friendly fire.
@@ -543,6 +565,7 @@ export interface GameContext {
   readonly input: InputApi;
   /** Movable objects: block builds (ships, lifts, vehicles) and glowing bolts. */
   readonly props: PropApi;
+  readonly physics: import('./physics').PhysicsApi;
   /** Players driven by the game's code (see `BotApi`). */
   readonly bots: BotApi;
   /** Messages to the game's own code on players' screens (see `ClientsApi`). */
@@ -1164,6 +1187,8 @@ export type Player = PlayerApi;
 
 /** A player's Blockyard account, as games see it (`player.account`). */
 export interface PlayerAccount {
+  /** Verified pass keys for this game, refreshed on joining play. */
+  passes?: readonly string[];
   /** Stable forever: key what's kept for them by it. */
   id: string;
   /** Their name on the platform (unique); it can change. */
@@ -1322,13 +1347,13 @@ export interface PlayerApi {
    */
   setModel(model: ModelSpec | null): void;
   /**
-   * Dress their avatar in the game's colours (a team's kit): the top, bottoms and shoes, styles and
-   * colours (`{ topColor: '#d33', accent: '#fff' }`), over what they chose; who they are (their
-   * build, face, hair) stays theirs (`hatHair` cuts the hair close, under a helmet the game hangs
-   * on them). Null: their own clothes again. For players in their avatars (a game without
-   * `player.model` or `player.skin`, and none given them with `setModel`).
+   * Replace the player's role or team outfit. Clothing, gloves and accessories go over the
+   * game uniform and the personal avatar. Face and build stay theirs. Null removes the role
+   * outfit. A custom model or skin temporarily takes precedence over this avatar.
    */
   setUniform(uniform: Uniform | null): void;
+  /** Their original avatar, before game-specific clothing. A copy suitable for a portrait or a podium. */
+  readonly avatarLook: Readonly<CharacterLook>;
   /**
    * Play one of their model's animation clips (by name) on their figure, on every screen: an
    * emote, a victory pose, a reload of its own. It blends over the platform's own animation (the
@@ -1444,7 +1469,13 @@ export interface HeldModelSpec {
    * A glTF or GLB model instead of boxes (`HeldModels.gltf`): its file, turned (degrees about X,
    * then Y, then Z) and scaled so it runs along +z to its tip, like the built-in ones.
    */
-  gltf?: { url: string; rotation?: [number, number, number]; scale?: number };
+  gltf?: {
+    url: string;
+    rotation?: [number, number, number];
+    scale?: number;
+    /** In first person, catch light at hard edges. A tint in sRGB hex, and optional strength from 0 to 1. */
+    finish?: { edge: string; strength?: number };
+  };
 }
 
 /**
@@ -1767,9 +1798,10 @@ export type ItemDefinition = ItemBase & { kind: string };
 
 /**
  * An item's own icon: a sprite, a block's picture, or a picture of a glTF model (`{ gltf: url }`,
- * drawn once it has loaded; `view: 'side'` draws it from the side, the way kill feeds show guns).
+ * include `uniform` for a preview on the local player's avatar with the GLB as a fallback).
+ * For an ordinary GLB the icon is drawn once it has loaded; `view: 'side'` draws it from the side, the way kill feeds show guns.
  */
-export type ItemIcon = SpriteRef | { block: string } | { gltf: string; view?: 'iso' | 'side' };
+export type ItemIcon = SpriteRef | { block: string } | { gltf: string; view?: 'iso' | 'side'; uniform?: Uniform };
 
 /**
  * An icon anywhere the HUD shows one (a feed line, a menu entry, a result screen, client code's
@@ -2305,7 +2337,8 @@ export type WidgetAnchor = 'top-left' | 'top' | 'top-right' | 'left' | 'center' 
  * the item's fields, `.` for the item itself, `$i` / `$n` for its place from 0 / 1);
  * `data-if="cond"` shows an element while `cond` holds (`uav`, `!uav`, `kills >= 3`,
  * `state == 'low'`); `data-each="rows"` repeats an element for each item of a list (a
- * scoreboard's rows). Bind CSS variables in `style` (`style="--fill: {{hp}}"`) to drive bars and
+ * scoreboard's rows). An img with `data-outfit="{{$i}}"` shows the local player in that
+ * wardrobe entry (index 0 through 31). Bind CSS variables in `style` (`style="--fill: {{hp}}"`) to drive bars and
  * colours from data. Scripts, `on…` attributes, links, frames, forms and pictures from other
  * sites are left out; `id` and `name` too.
  */

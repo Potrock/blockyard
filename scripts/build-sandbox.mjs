@@ -18,6 +18,8 @@ await esbuild.build({
   bundle: true,
   format: 'esm',
   platform: 'node',
+  // cannon-es ships a CommonJS entry with a dynamic require. This bundle is native ESM.
+  mainFields: ['module','main'],
   target: 'node22',
   sourcemap: true,
   alias: { '@engine': `${root}engine/pkg` },

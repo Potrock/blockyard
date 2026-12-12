@@ -122,6 +122,7 @@ export default async function packages() {
     const base = `http://localhost:${srv.port}`;
     try {
       const entry = (await (await fetch(`${base}/g/obby-pkg`)).json()) as PackageEntry;
+      check(entry.meta.tags?.includes('Parkour'), 'the directory gets search tags for an uploaded game');
       check(entry.version === obby.version && entry.client === `${publicUrl}/g/obby-pkg/${obby.version}/client.js` && entry.meta.title === 'Sky Obby', `GET /g/<id>: ${JSON.stringify({ ...entry, meta: undefined })}`);
       const js = await fetch(`${base}/g/obby-pkg/${obby.version}/client.js`);
       check(js.ok && js.headers.get('content-type')?.startsWith('text/javascript') && js.headers.get('access-control-allow-origin') === '*', `its client code, for any page: ${js.status} ${js.headers.get('content-type')}`);

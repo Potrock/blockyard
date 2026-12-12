@@ -71,7 +71,7 @@ export class DevTools {
     const rs = r.settings;
     const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
     this.overlay.set([
-      `Blockyard · ${def.title}`,
+      `Blockyard · ${def.title}${rs.performanceMode ? ' · Performance mode' : ''}`,
       `${Math.round(this.overlay.fpsValue)} fps   cpu ${this.overlay.cpu.toFixed(2)} ms`,
       '',
       `XYZ      ${s.x.toFixed(2)} / ${s.y.toFixed(2)} / ${s.z.toFixed(2)}`,

@@ -1,5 +1,26 @@
-import { defineMeta } from '@platform';
+import { defineMeta, type Uniform } from '@platform';
 import cover from './cover.webp?url';
+
+const roles = ['Trooper', 'Heavy', 'Specialist'];
+const sides = ['Rebel', 'Imperial'];
+
+/** Both sides keep a readable palette in all three classes, with the player's own face under the helmet. */
+export function suit(team: number, role: number): Uniform {
+  const heavy = role === 1;
+  const scout = role === 2;
+  const accent = team ? '#4ccce6' : '#eb6025';
+  return {
+    top: 'jacket', topColor: team ? '#e4e7ee' : '#c48d57', accent,
+    outerwear: heavy || team ? 'plated' : 'vest', trim: team ? '#607a99' : '#f7d890',
+    bottom: 'trousers', bottomColor: team ? '#37415b' : '#684335',
+    hat: scout ? 'beanie' : 'pilot', hatColor: team ? '#f4f4ff' : heavy ? '#963f28' : '#ecbc73',
+    neckwear: scout ? 'scarf' : heavy ? 'bandana' : 'none',
+    gloves: heavy ? 'padded' : 'leather', gloveColor: team ? '#283042' : '#59342b',
+    shoes: 'boots', shoeColor: team ? '#252334' : '#422923',
+  };
+}
+
+export const wardrobe = sides.flatMap((side, team) => roles.map((role, i) => ({ name: side + ' ' + role, uniform: suit(team, i) })));
 
 /**
  * Blockfront II: the Rebels against the Empire, troopers and heroes, fighting over the command
@@ -8,7 +29,9 @@ import cover from './cover.webp?url';
 export default defineMeta({
   id: 'blockfront',
   title: 'Blockfront II',
+  wardrobe,
   tagline: 'Rebels against the Empire: blasters, sabers and the Force, for the command posts of a desert spaceport.',
+  tags: ['Third-person shooter', 'PvP', 'Sci-fi'],
   accent: '#ffe81f',
   cover,
   controls: [

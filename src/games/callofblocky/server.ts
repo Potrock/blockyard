@@ -1,14 +1,14 @@
 import { defineServer, type Bot, type GameContext, type IconRef, type MenuHandle, type MenuOptions, type Pickup, type Player, type Vec3 } from '@platform';
 import { guns, melee, navGrid, skipVote, throwables, type Guns, type NavGrid, type SkipVote } from '@platform/kits';
 import { AmmoBags } from './ammo';
-import { ATLAS, defineArt, OUTFITS, skinOrigin } from './art';
+import { OUTFITS } from './art';
 import { CaseRounds } from './briefcase';
 import { makeBots, type Bots } from './bots';
 import { DOSSIER, MATCHBAR, SKIPVOTE, streakPips } from './hud';
 import { MAPS, mapById, type SpawnPoint } from './map';
 import { fighterOf, hostile, match, teamFighters, type Fighter } from './match';
 import { FFA_LIMIT, MODES, ROTATION, ROUNDS, TDM_LIMIT, TEAMS, type MatchPlan, type ModeId, type Team } from './modes';
-import { COLORS, fighterModel, shared } from './shared';
+import { COLORS, shared } from './shared';
 import { NextVote, SCORES, VOTING } from './nextvote';
 import { PlayOfTheGame, POTG_DELAY, POTG_KEEP } from './potg';
 import { BLURBS, defineWeapons, feedIcon, LETHAL_BLURBS, LETHAL_COUNT, LETHALS, PRIMARIES, SIDEARMS, WEAPONS, weaponName, type Lethal, type Primary } from './weapons';
@@ -218,8 +218,7 @@ function addFighter(game: GameContext, p: Player): Fighter {
 }
 
 function dress(p: Player, outfit: number) {
-  p.setSkin(skinOrigin(outfit), ATLAS);
-  p.setModel(fighterModel(outfit));
+  p.setUniform(OUTFITS[outfit].uniform);
 }
 
 /** The side with fewer on it (counting only people, for a person joining; then everyone). */
@@ -1049,7 +1048,6 @@ export default defineServer(shared, {
     settings = null;
     skipped = false;
     watching.clear();
-    defineArt(game);
     defineWeapons(game);
     defineBriefcase(game);
     ammo = new AmmoBags(game, scavenge);

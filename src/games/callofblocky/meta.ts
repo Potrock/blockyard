@@ -1,5 +1,49 @@
-import { defineMeta } from '@platform';
+import { defineMeta, type Uniform } from '@platform';
 import cover from './cover.webp?url';
+
+/** Keep the original progression IDs and team order. The player supplies the face, hair and build. */
+export const OUTFITS: { id: string; name: string; uniform: Uniform }[] = [
+  { id: 'hitman', name: 'The Hitman', uniform: {
+    top: 'suit', topColor: '#232331', accent: '#100f17', bottom: 'trousers', bottomColor: '#1c1d29',
+    shoes: 'shoes', shoeColor: '#18161d', gloves: 'leather', gloveColor: '#302733', trim: '#c6b695',
+  }},
+  { id: 'partner', name: 'The Partner', uniform: {
+    top: 'suit', topColor: '#302d38', accent: '#ca3636', bottom: 'trousers', bottomColor: '#2a2730',
+    shoes: 'shoes', shoeColor: '#321e1f', gloves: 'fingerless', gloveColor: '#382731', trim: '#d59c59',
+  }},
+  { id: 'bride', name: 'The Bride', uniform: {
+    top: 'track', topColor: '#ffca19', accent: '#15121f', bottom: 'joggers', bottomColor: '#e8ac0a',
+    shoes: 'sneakers', shoeColor: '#ffe161', gloves: 'fingerless', gloveColor: '#252331', trim: '#ffc921',
+  }},
+  { id: 'wife', name: 'The Wife', uniform: {
+    top: 'shirt', topColor: '#fff8ea', accent: '#30272f', bottom: 'trousers', bottomColor: '#292535',
+    shoes: 'flats', shoeColor: '#212032', neckwear: 'scarf', trim: '#d03943',
+  }},
+  { id: 'bowler', name: 'The Bowler', uniform: {
+    top: 'camp', topColor: '#d33847', accent: '#ffe4b0', bottom: 'jeans', bottomColor: '#314873',
+    shoes: 'sneakers', shoeColor: '#901c2f', hat: 'cap', hatColor: '#aa2137', trim: '#ffd377',
+  }},
+  { id: 'crooner', name: 'The Crooner', uniform: {
+    top: 'suit', topColor: '#3967a0', accent: '#112748', bottom: 'trousers', bottomColor: '#1c3559',
+    shoes: 'shoes', shoeColor: '#151727', neckwear: 'bowtie', trim: '#ffdf88', gloves: 'leather', gloveColor: '#f1ead9',
+  }},
+  { id: 'boxer', name: 'The Boxer', uniform: {
+    top: 'jacket', topColor: '#a75b37', accent: '#f7eacc', bottom: 'jeans', bottomColor: '#365478',
+    shoes: 'boots', shoeColor: '#563227', gloves: 'wraps', gloveColor: '#f6e3bf', trim: '#a52c30',
+  }},
+  { id: 'kahuna', name: 'The Kahuna', uniform: {
+    top: 'aloha', topColor: '#099d9e', accent: '#ffe070', bottom: 'shorts', bottomColor: '#d49e6a',
+    shoes: 'sneakers', shoeColor: '#e88f32', trim: '#f87250',
+  }},
+  { id: 'waitress', name: 'The Waitress', uniform: {
+    top: 'apron', topColor: '#f4759e', accent: '#fffaed', bottom: 'skirt', bottomColor: '#c6426a',
+    shoes: 'flats', shoeColor: '#f8e1c8', neckwear: 'bowtie', trim: '#52b6b1',
+  }},
+  { id: 'boss', name: 'The Boss', uniform: {
+    top: 'suit', topColor: '#372c45', accent: '#e5ad45', bottom: 'trousers', bottomColor: '#242234',
+    shoes: 'shoes', shoeColor: '#1e1724', hat: 'fedora', hatColor: '#412d44', gloves: 'leather', gloveColor: '#402834', trim: '#f8b844',
+  }},
+];
 
 /**
  * Call of Blocky: fast pulp shootouts on Jackrabbit Lane, a Nuketown-style cul-de-sac, at Big
@@ -9,7 +53,9 @@ import cover from './cover.webp?url';
 export default defineMeta({
   id: 'callofblocky',
   title: 'Call of Blocky',
+  wardrobe: OUTFITS,
   tagline: 'Free-for-all, Team Deathmatch and The Briefcase, on Jackrabbit Lane and at Big Kahuna Burger.',
+  tags: ['First-person shooter', 'PvP', 'FPS'],
   accent: '#ffcc00',
   cover,
   controls: [

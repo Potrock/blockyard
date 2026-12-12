@@ -47,6 +47,8 @@ export class Particles {
   private vel = new Float32Array(MAX * 3);
   private life = new Float32Array(MAX);
   private origin = new THREE.Vector3();
+  private count = 0;
+  private changed = false;
   private next = 0;
   private material: THREE.RawShaderMaterial;
 
@@ -63,6 +65,8 @@ export class Particles {
       uniforms: { uScale: { value: 400 }, uLight: { value: new THREE.Vector3(1, 1, 1) } },
     });
     this.points = new THREE.Points(g, this.material);
+    g.setDrawRange(0, 0);
+    this.points.visible = false;
     this.points.frustumCulled = false;
     this.points.matrixAutoUpdate = false;
   }
@@ -77,14 +81,9 @@ export class Particles {
 
   /** Spawn debris for a broken block using colours sampled from its texture. */
   burst(x: number, y: number, z: number, pixels: Uint8Array, tint: [number, number, number] | null) {
-    // Keep positions small in float32 by expressing them relative to a moving origin.
-    if (this.origin.distanceToSquared(new THREE.Vector3(x, y, z)) > 256 * 256) {
-      this.origin.set(Math.floor(x), Math.floor(y), Math.floor(z));
-      this.life.fill(0);
-    }
+    this.rebase(x, y, z);
     for (let i = 0; i < 28; i++) {
-      const p = this.next;
-      this.next = (this.next + 1) % MAX;
+      const p = this.allocate();
       let r = 0.5, g = 0.5, b = 0.5;
       for (let tries = 0; tries < 8; tries++) {
         const px = (Math.random() * 256) | 0;
@@ -120,12 +119,11 @@ export class Particles {
     opts: { count?: number; speed?: number; size?: number; gravity?: number; glow?: number; life?: number; spread?: number; up?: number; velocity?: { x: number; y: number; z: number }; drag?: number; collide?: boolean } = {},
   ) {
     this.rebase(x, y, z);
-    const count = opts.count ?? 16;
+    const count = Math.min(MAX, opts.count ?? 16);
     const speed = opts.speed ?? 3;
     const v = opts.velocity;
     for (let i = 0; i < count; i++) {
-      const p = this.next;
-      this.next = (this.next + 1) % MAX;
+      const p = this.allocate();
       // Random direction on a sphere.
       const u = Math.random() * 2 - 1;
       const a = Math.random() * Math.PI * 2;
@@ -146,19 +144,44 @@ export class Particles {
   }
 
   private rebase(x: number, y: number, z: number) {
-    if (this.origin.distanceToSquared(new THREE.Vector3(x, y, z)) > 256 * 256) {
+    const o = this.origin;
+    if ((o.x - x) ** 2 + (o.y - y) ** 2 + (o.z - z) ** 2 > 256 * 256) {
       this.origin.set(Math.floor(x), Math.floor(y), Math.floor(z));
-      this.life.fill(0);
+      this.count = this.next = 0;
     }
   }
 
+  private allocate() {
+    this.changed = true;
+    if (this.count < MAX) return this.count++;
+    const p = this.next;
+    this.next = (p + 1) % MAX;
+    return p;
+  }
+
+  // Keep live points contiguous for the draw range and the GPU buffer updates.
+  private retire(i: number) {
+    const last = --this.count;
+    if (i === last) return;
+    this.pos.copyWithin(i * 3, last * 3, last * 3 + 3);
+    this.vel.copyWithin(i * 3, last * 3, last * 3 + 3);
+    this.col.copyWithin(i * 4, last * 4, last * 4 + 4);
+    this.glow[i] = this.glow[last];
+    this.size[i] = this.size[last];
+    this.grav[i] = this.grav[last];
+    this.drag[i] = this.drag[last];
+    this.collide[i] = this.collide[last];
+    this.life[i] = this.life[last];
+    this.changed = true;
+  }
+
   update(dt: number) {
+    if (!this.count && !this.points.visible) return;
     const o = this.origin;
-    for (let i = 0; i < MAX; i++) {
-      if (this.life[i] <= 0) continue;
+    for (let i = 0; i < this.count; i++) {
       this.life[i] -= dt;
       if (this.life[i] <= 0) {
-        this.col[i * 4 + 3] = 0;
+        this.retire(i--);
         continue;
       }
       this.vel[i * 3 + 1] -= this.grav[i] * dt;
@@ -174,9 +197,10 @@ export class Particles {
           this.pos[i * 3 + a] = np;
           continue;
         }
-        const test = [this.pos[i * 3] + o.x, this.pos[i * 3 + 1] + o.y, this.pos[i * 3 + 2] + o.z];
-        test[a] = np + o.getComponent(a);
-        if (this.isSolid(Math.floor(test[0]), Math.floor(test[1]), Math.floor(test[2]))) {
+        const x = (a === 0 ? np : this.pos[i * 3]) + o.x;
+        const y = (a === 1 ? np : this.pos[i * 3 + 1]) + o.y;
+        const z = (a === 2 ? np : this.pos[i * 3 + 2]) + o.z;
+        if (this.isSolid(Math.floor(x), Math.floor(y), Math.floor(z))) {
           this.vel[i * 3 + a] *= a === 1 ? -0.25 : -0.3;
           if (a === 1) {
             this.vel[i * 3] *= 0.6;
@@ -188,13 +212,25 @@ export class Particles {
       }
       if (this.life[i] < 0.2) this.size[i] *= 0.9;
     }
+    this.points.geometry.setDrawRange(0, this.count);
+    this.points.visible = this.count > 0;
+    if (!this.count) return;
     this.points.position.copy(o);
     this.points.updateMatrix();
     this.points.matrixWorld.copy(this.points.matrix);
-    const g = this.points.geometry;
-    g.attributes.position.needsUpdate = true;
-    g.attributes.color.needsUpdate = true;
-    g.attributes.size.needsUpdate = true;
-    g.attributes.glow.needsUpdate = true;
+    this.upload('position');
+    this.upload('size');
+    if (this.changed) {
+      this.upload('color');
+      this.upload('glow');
+      this.changed = false;
+    }
+  }
+
+  private upload(name: string) {
+    const a = this.points.geometry.attributes[name] as THREE.BufferAttribute;
+    a.clearUpdateRanges();
+    a.addUpdateRange(0, this.count * a.itemSize);
+    a.needsUpdate = true;
   }
 }

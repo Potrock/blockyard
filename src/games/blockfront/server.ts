@@ -11,7 +11,8 @@ import { BOARD_COLUMNS, CONQUEST, SKIPVOTE, STATUS } from './hud';
 import { MAPS, mapById, type SpawnPoint } from './map';
 import { fighterOf, hostile, match, teamFighters, type Fighter, type Post } from './match';
 import { MODES, ROTATION, type MatchPlan, type ModeId } from './modes';
-import { COLORS, shared, trooperModel } from './shared';
+import { suit } from './meta';
+import { COLORS, shared } from './shared';
 import { setupHits } from './hits'; // hits
 import { setupSkies, updateSkies } from './skies'; // skies
 import { other, TEAMS, type Team } from './teams';
@@ -156,16 +157,9 @@ function smallerSide(person: boolean): Team {
   return count(0, false) <= count(1, false) ? 0 : 1;
 }
 
-/** Which of a class's looks someone wears: the same every life, from their name. */
-function looks(name: string): number {
-  let h = 7;
-  for (let i = 0; i < name.length; i++) h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0;
-  return Math.abs(h);
-}
-
-/** Their trooper's model (a hero's is the hero module's). */
 function dress(f: Fighter) {
-  f.player.setModel(trooperModel(f.team, CLASSES[f.cls].model, looks(f.player.name)));
+  f.player.setModel(null); // Leave a hero form and return to this player's own avatar.
+  f.player.setUniform(suit(f.team, CLASSES[f.cls].model));
 }
 
 /** A trooper's kit: their class's blaster, a pistol, detonators; its health and pace. */

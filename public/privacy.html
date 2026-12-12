@@ -80,7 +80,7 @@
 
       <h2>Playing as a guest</h2>
       <ul>
-        <li>You can play every game without signing in. You pick a name and a look, and your browser remembers them for next time (see <a href="#storage">Cookies and browser storage</a>).</li>
+        <li>You can play free games without signing in. A creator can require a game entry purchased with account credits. You pick a name and a look, and your browser remembers them for next time (see <a href="#storage">Cookies and browser storage</a>).</li>
         <li>While you play, the game server gets the name you typed and your look, so other players can see you. If an account already has that name, yours is shown with "(guest)" after it.</li>
         <li>What you earn as a guest (achievements, a game's progress) lasts only this visit: it isn't kept on the server once you leave.</li>
         <li>In games that keep their world, what you build stays part of that world for everyone, but it isn't tied to you.</li>
@@ -100,6 +100,14 @@
       </ul>
       <p>Other players see your Blockyard name, your look and your avatar picture in the games you join, and your name next to games you've made.</p>
 
+      <h2>Community and voice</h2>
+      <p>Blockyard keeps friend requests, friendships, blocks and your profile choice with your account. Friends can look up your achievement count and equipped cosmetics. Turning on <b>Share profile</b> gives other signed-in players this access by name. You can switch it off or block a player from Community.</p>
+      <p>The game server holds matchmaking requests, party membership and invitations in memory. A search lasts up to a minute and a party up to four hours. Party members see each other's names and get a room link. Anyone who has the link can try to join the game.</p>
+      <p><b>Join voice</b> requests microphone access. Only friends in the party who also join voice can connect. The game server briefly holds the connection details they exchange in memory. Audio goes between browsers, directly or via a relay if configured. Peers and connection providers may see your network address. Blockyard does not record audio. Closing Community leaves voice on. Use <b>Leave voice</b> or close the tab to stop it.</p>
+
+      <h2>Market</h2>
+      <p>Virtual credits have no cash value. Blockyard keeps your balance, earnings, listings and purchase receipts with your account. Listings show what is for sale, the game, the price and the seller's Blockyard account id. Receipts include the item, game, price, time and a copy of any purchased scene objects. Buyers keep their copies after a seller removes a listing or deletes their account.</p>
+
       <h2>Game data</h2>
       <p>Each game has its own database on the game server. For a signed-in player, a game may keep:</p>
       <ul>
@@ -108,6 +116,10 @@
         <li>Things it keeps for everyone, such as a leaderboard, which may show your name.</li>
       </ul>
       <p>All of it is stored under your Blockyard account id, never under your Discord id.</p>
+
+      <h2>Studio</h2>
+      <p>Local drafts are saved in this browser. Live drafts and their files, preview builds, collaborator access and a recovery checkpoint are stored on the game server. Deleting a draft or its owner's account removes the draft. Other editors can read, change and download shared files. Anyone with the preview link can play the preview. Revoking access cannot erase copies others have saved.</p>
+      <p>When you connect a local editor, Blockyard stores its name and local callback information, a link to your account, expiry times and hashes of access and refresh tokens. Blockyard also stores hashes of manual editor tokens and one-use invitation codes. Connected assistants can read and change your projects and delete drafts you own. You can disconnect them in Studio under <b>Live → Editor access</b>. Disconnecting leaves your hosted previews online. The assistant's provider may process files you ask it to read. If the server offers <b>Studio AI</b>, pressing <b>Edit and test</b> sends the request and relevant draft files, tool results and diagnostics through Vercel AI Gateway to the configured model provider. Their own data policies apply. Keep private information out of game files and prompts.</p>
 
       <h2>Uploaded games and their creators</h2>
       <p>Anyone allowed to upload can put a game of their own on Blockyard (see the <a href="/upload-terms.html">upload terms</a>). If you upload:</p>
@@ -120,7 +132,7 @@
         <li>If your account is banned from uploading, the ban, who made it and why are kept.</li>
       </ul>
       <p>Anyone can report a game. A report keeps what you wrote, the game and its version, when, and your account id if you're signed in (nothing about you if you're a guest). Blockyard's admin sees reports with the reporter's name. To stop floods, the server counts recent reports from each IP address in its memory only; addresses aren't saved.</p>
-      <p><b>What uploaded games get of yours.</b> An uploaded game runs apart from the rest of Blockyard. Its screen runs in a locked-down frame in your browser that can't read your sign-in cookie or the site's storage, and can only talk to Blockyard's own servers. Its server code runs on a separate machine with no access to Blockyard's accounts. A game, uploaded or not, gets your Blockyard account id, your name, your look, your avatar picture (by way of Blockyard's game server, so the game never learns your Discord id), the achievements and cosmetics you have in it, and the data it kept for you itself.</p>
+      <p><b>What uploaded games get of yours.</b> An uploaded game runs apart from the rest of Blockyard. Its screen runs in a locked-down frame in your browser that can't read your sign-in cookie or the site's storage, and can only talk to Blockyard's own servers. Its server code runs on a separate machine with no access to Blockyard's accounts. A game, uploaded or not, gets your Blockyard account id, your name, your look, your avatar picture (by way of Blockyard's game server, so the game never learns your Discord id), the game passes, achievements and cosmetics you have in it, and the data it kept for you itself.</p>
 
       <h2>Play stats</h2>
       <ul>
@@ -176,11 +188,11 @@
 
       <h2>Your choices</h2>
       <ul>
-        <li><b>Play as a guest.</b> You never need an account to play.</li>
+        <li><b>Play as a guest.</b> Free games can be played without an account.</li>
         <li><b>Sign out</b> from the account menu on the home page. Your sign-in is ended on the server too.</li>
         <li><b>Change your name</b> in the name box on the home page, once a day.</li>
-        <li><b>Delete your account</b> with <b>Delete my account</b> in the account menu. This removes your account and Discord id, your sign-ins, look, cosmetics, achievements, upload tokens and your acceptance of the upload terms, plus what every game, uploaded ones included, kept for you. It can't be undone: signing in again makes a fresh account.</li>
-        <li>Some things stay after you delete your account: games you uploaded (they stay up, and you stay listed as an owner by account id only); reports you made (without your name or account id); play stats (counted, no longer tied to you); the uploads activity record; error reports; and server logs. To have any of that removed, write to [contact email].</li>
+        <li><b>Delete your account</b> with <b>Delete my account</b> in the account menu. This removes your account and Discord id, your sign-ins, look, cosmetics, achievements, social settings, listings, receipts, balance, Live drafts that you own, editor and upload tokens and your acceptance of the upload terms, plus what every game, uploaded ones included, kept for you. It can't be undone: signing in again makes a fresh account.</li>
+        <li>Some things stay after you delete your account: scene packs other people bought, files shared with another project owner, games you uploaded (they stay up, and you stay listed as an owner by account id only); reports you made (without your name or account id); play stats (counted, no longer tied to you); the uploads activity record; error reports; and server logs. To have any of that removed, write to [contact email].</li>
         <li>Blockyard keeps no Discord access, but you can also remove it from <b>Authorized Apps</b> in Discord's settings.</li>
         <li>To ask what Blockyard holds about you, or to have it corrected or removed, write to [contact email]. Depending on where you live, you may have further rights over your information.</li>
       </ul>

@@ -20,14 +20,23 @@ export interface CharacterLook {
   face?: FaceDetail;
   top?: TopStyle;
   topColor?: string;
+  /** Embroidered on the top, under outerwear. Auto puts the house cube on a tee. */
+  emblem?: Emblem;
   /** A second colour for the top: a tie, stripes, panels, drawstrings, a print. */
   accent?: string;
   bottom?: BottomStyle;
   bottomColor?: string;
   shoes?: ShoeStyle;
   shoeColor?: string;
-  /** Something on the head: a crown, a fedora or a cap (the fedora's and cap's colour the `accent`). */
+  /** Fitted headwear. An equipped hat can take its place. */
   hat?: HeadWear;
+  /** Tailored pieces use the same rig and palette as skin and clothes. */
+  gloves?: GloveStyle;
+  gloveColor?: string;
+  hatColor?: string;
+  outerwear?: Outerwear;
+  neckwear?: Neckwear;
+  trim?: string;
   /** Worn thin: holes and frayed hems in the clothes (a zombie's). */
   ragged?: boolean;
   /** Its hair cut close under a hat (set by the platform while a hat's worn). */
@@ -38,7 +47,12 @@ export interface CharacterLook {
  * What a game dresses players' avatars in (`player.setUniform`): a team's colours, its kit, over what
  * they chose; `hatHair` cuts their hair close, under a helmet or hat the game puts on them itself.
  */
-export type Uniform = Pick<CharacterLook, 'top' | 'topColor' | 'accent' | 'bottom' | 'bottomColor' | 'shoes' | 'shoeColor' | 'hatHair'>;
+const GARMENTS = ['top', 'topColor', 'accent', 'bottom', 'bottomColor', 'shoes', 'shoeColor', 'hatHair', 'gloves', 'gloveColor', 'hat', 'hatColor', 'outerwear', 'neckwear', 'trim', 'emblem'] as const;
+export type Uniform = Pick<CharacterLook, (typeof GARMENTS)[number]>;
+export type Emblem = 'auto' | 'none' | 'cube' | 'heart' | 'wings' | 'compass';
+export type GloveStyle = 'bare' | 'leather' | 'wraps' | 'padded' | 'fingerless';
+export type Outerwear = 'none' | 'poncho' | 'vest' | 'plated' | 'varsity';
+export type Neckwear = 'none' | 'scarf' | 'bandana' | 'bowtie';
 
 export type CharacterBuild = 'slim' | 'broad' | 'heavy';
 export type HairStyle = 'short' | 'crew' | 'buzz' | 'slick' | 'swept' | 'long' | 'pomp' | 'bob' | 'pony' | 'bun' | 'afro' | 'mohawk' | 'bald';
@@ -47,7 +61,7 @@ export type FaceDetail = 'plain' | 'lashes' | 'lipstick' | 'freckles' | 'shades'
 export type TopStyle = 'tee' | 'shirt' | 'hoodie' | 'sweater' | 'suit' | 'jacket' | 'track' | 'camp' | 'aloha' | 'tank' | 'tunic' | 'apron' | 'ribs';
 export type BottomStyle = 'trousers' | 'jeans' | 'shorts' | 'skirt' | 'joggers';
 export type ShoeStyle = 'sneakers' | 'shoes' | 'boots' | 'flats';
-export type HeadWear = 'none' | 'crown' | 'fedora' | 'cap';
+export type HeadWear = 'none' | 'crown' | 'fedora' | 'cap' | 'brim' | 'pilot' | 'beanie';
 
 /** The styles, in the order the locker lists them. */
 export const STYLES = {
@@ -58,7 +72,11 @@ export const STYLES = {
   top: ['tee', 'shirt', 'hoodie', 'sweater', 'suit', 'jacket', 'track', 'camp', 'aloha', 'tank', 'tunic', 'apron', 'ribs'] as TopStyle[],
   bottom: ['trousers', 'jeans', 'shorts', 'skirt', 'joggers'] as BottomStyle[],
   shoes: ['sneakers', 'shoes', 'boots', 'flats'] as ShoeStyle[],
-  hat: ['none', 'crown', 'fedora', 'cap'] as HeadWear[],
+  hat: ['none', 'crown', 'fedora', 'cap', 'brim', 'pilot', 'beanie'] as HeadWear[],
+  gloves: ['bare', 'leather', 'wraps', 'padded', 'fingerless'] as GloveStyle[],
+  outerwear: ['none', 'poncho', 'vest', 'plated', 'varsity'] as Outerwear[],
+  neckwear: ['none', 'scarf', 'bandana', 'bowtie'] as Neckwear[],
+  emblem: ['auto', 'none', 'cube', 'heart', 'wings', 'compass'] as Emblem[],
 };
 
 /** The platform's own person: what's left out of a look. */
@@ -79,20 +97,50 @@ export const PLAIN_LOOK: Required<CharacterLook> = {
   shoes: 'sneakers',
   shoeColor: '#222226',
   hat: 'none',
+  gloves: 'bare',
+  gloveColor: '#723d30',
+  hatColor: '#482f38',
+  outerwear: 'none',
+  neckwear: 'none',
+  trim: '#efbc63',
   ragged: false,
   hatHair: false,
+  emblem: 'auto',
 };
 
 /** The fields, in the order a look's address keeps them. */
 const KEYS = Object.keys(PLAIN_LOOK) as (keyof CharacterLook)[];
-const COLOURS = new Set<keyof CharacterLook>(['skin', 'eyes', 'hairColor', 'topColor', 'accent', 'bottomColor', 'shoeColor']);
+const COLOURS = new Set<keyof CharacterLook>(['skin', 'eyes', 'hairColor', 'topColor', 'accent', 'bottomColor', 'shoeColor', 'hatColor', 'gloveColor', 'trim']);
 const FLAGS = new Set<keyof CharacterLook>(['curvy', 'ragged', 'hatHair']);
 const CHOICES: Partial<Record<keyof CharacterLook, readonly string[]>> = STYLES;
 
 /** The address a character's model goes by (`character:` and what differs from the plain look). */
 export const CHARACTER_SCHEME = 'character:';
 
-const hex = (c: string) => /^#?[0-9a-f]{6}$/i.test(c) ? c.replace('#', '').toLowerCase() : null;
+function hex(c: string) {
+  if (!/^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) return null;
+  const h = c.replace('#', '').toLowerCase();
+  return h.length === 3 ? h.replace(/./g, '$&$&') : h;
+}
+
+/** Only clothes can travel in a uniform. Check this at runtime too, including for plain JS games.
+ * Keep explicit defaults (bare hands, no hat) so an outer layer can remove an inner piece. */
+export function uniformOver(...layers: (Uniform | null | undefined)[]): Uniform {
+  const out: Record<string, string | boolean> = {};
+  for (const layer of layers) {
+    if (!layer || typeof layer !== 'object') continue;
+    for (const k of GARMENTS) {
+      const v = layer[k];
+      if (typeof v === 'boolean' && FLAGS.has(k)) out[k] = v;
+      if (typeof v !== 'string') continue;
+      if (COLOURS.has(k)) {
+        const color = hex(v);
+        if (color) out[k] = '#' + color;
+      } else if (CHOICES[k]?.includes(v)) out[k] = v;
+    }
+  }
+  return out;
+}
 
 /** A look's model address: the same look, the same address. */
 export function characterUrl(look: CharacterLook): string {

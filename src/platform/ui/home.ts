@@ -4,12 +4,13 @@ import { Profile, tally, type Earned } from './profile';
 import { Locker, setGameNames, type Look } from './locker';
 import { characterView } from './characterview';
 import { avatarCode, avatarLook, parseAvatar, presetAvatar } from '../avatar';
-import { cosmeticCatalog, type Cosmetic } from '../cosmetics';
-import type { CosmeticDef } from '../api/types';
+import { WearCatalog, cosmeticGame } from '../client/wear';
+import type { GameMeta } from '../api/types';
 import { hintChips, keyHints, type GameControls } from './controls';
 import { MyGamesPanel } from './mygames';
 import { DirectoryPanel } from './directory';
-import type { PackageEntry } from '../package/link';
+import { GameShelf } from './shelf';
+import { PREVIEW_ID, type PackageEntry } from '../package/link';
 
 /** Playing on a game server: the home page asks for a name, and says who's on. */
 export interface OnlineOptions {
@@ -21,17 +22,6 @@ export interface OnlineOptions {
   room: string | null;
   /** A game with rooms of players' own: start one (`true`), or go back to the public game. */
   onRoom?: (own: boolean) => void;
-}
-
-/** A game in the list: its meta (`GameMeta`), all the home page knows of it. */
-interface ListedGame {
-  id: string;
-  title: string;
-  tagline?: string;
-  accent?: string;
-  cover?: string;
-  achievements?: Record<string, { title: string; description: string; hidden?: boolean }>;
-  cosmetics?: Record<string, CosmeticDef>;
 }
 
 /** Blockyard's mark: the yard (a plot with a build on it, and someone holding up the next block), drawn isometric. */
@@ -59,6 +49,8 @@ export interface HomeGame extends GameControls {
  */
 export interface HomeScreen {
   readonly root: HTMLElement;
+  /** A full-window editor covers the game. The connection can continue without drawing. */
+  readonly covered: boolean;
   onListed: ((entries: PackageEntry[]) => void) | null;
   show(g: HomeGame): void;
   select(id: string, title?: string): void;
@@ -70,12 +62,6 @@ export interface HomeScreen {
   hide(): void;
   name(): string;
   avatar(): string;
-}
-
-/** A card on the shelf: the game's picture and name, and how many are playing it. */
-interface Card {
-  el: HTMLButtonElement;
-  live: HTMLElement;
 }
 
 /**
@@ -97,7 +83,7 @@ export class TitleScreen implements HomeScreen {
   private actions: HTMLElement;
   private rooms: HTMLElement;
   private hints: HTMLElement;
-  private shelf: HTMLElement;
+  private shelf: GameShelf;
   private online: HTMLElement;
   /** Who you are: sign in, or your account. */
   private account: AccountCorner;
@@ -107,20 +93,29 @@ export class TitleScreen implements HomeScreen {
   private feats: HTMLElement;
   private profile: Profile;
   private locker: Locker;
+  private community?: import('./community').CommunityPanel;
+  private studio?: import('../studio/editor').Studio;
+  onCover?: (value: boolean) => void;
+  get covered() {
+    return !!this.studio?.root.open;
+  }
   /** An uploader's games (the account menu's "Your games"). */
   private mygames = new MyGamesPanel();
-  /** The community directory: uploaded games not on the home page. */
-  private directory = new DirectoryPanel();
+  private directory: DirectoryPanel;
   /** Under an uploaded game: report it. */
   private report = h('div.home-report');
   /** `?directory` opens the directory, once. */
+  private createButton: HTMLButtonElement;
+  private studioTarget = new URL(location.href).searchParams.get('studio') ?? '';
   private askedDirectory = new URL(location.href).searchParams.has('directory');
   /**
    * Games the server hosts built (uploaded) and lists, which the page wasn't built with: they've
    * joined the shelf (their entries, for the runtime's catalog).
    */
   onListed: ((entries: PackageEntry[]) => void) | null = null;
-  private catalog: Map<string, Cosmetic>;
+  private catalog: WearCatalog;
+  private earnedGames = new Map<string, GameMeta>();
+  private lookRequest = 0;
   /** What they wear (their account's once signed in; a guest's, kept in this browser). */
   private look: Look;
   private owned: string[] = [];
@@ -131,17 +126,21 @@ export class TitleScreen implements HomeScreen {
   private fill: HTMLElement;
   private label: HTMLElement;
   private button: HTMLButtonElement;
-  private cards = new Map<string, Card>();
   private ready = false;
   private title = 'the game';
-  private poll = 0;
+  private poll?: AbortController;
   private game: HomeGame | null = null;
+  private selected = '';
+  /** A game picked while the last one's connection is still opening. */
+  private pending: string | null = null;
   /** Who's in the room on show (a room of a player's own), as last said. */
   private here: string | null = null;
 
   constructor(
     parent: HTMLElement,
-    private games: ListedGame[],
+    private games: GameMeta[],
+    /** A preview can use a community game's details without adding it to the shelf. */
+    private lookup: (id: string) => GameMeta | undefined,
   ) {
     const mark = h('span.home-mark');
     mark.innerHTML = MARK;
@@ -169,18 +168,38 @@ export class TitleScreen implements HomeScreen {
     };
     this.profile = new Profile(games);
     this.profile.onSignIn = () => this.account.signIn();
+    this.account.onCommunity = async () => {
+      if(!this.account.server || !this.game)return;
+      const {CommunityPanel}=await import('./community');
+      this.community??=new CommunityPanel(this.account.server);
+      this.community.show(this.game.current);
+    };
     this.account.onProfile = () => this.openProfile();
     this.feats = h('button.home-feats.hidden', { onclick: () => this.openProfile(this.game?.current) });
-    this.catalog = cosmeticCatalog(games);
+    this.catalog = new WearCatalog(games, async (id) => {
+      const meta = this.lookup(id) ?? (this.http ? await cosmeticGame(this.http, id) : null);
+      if (meta) {
+        this.earnedGames.set(id, meta);
+        setGameNames([...this.earnedGames.values(), ...this.games]);
+      }
+      return meta;
+    });
     setGameNames(games);
     this.look = localLook();
-    this.locker = new Locker(this.catalog);
+    this.locker = new Locker(this.catalog.items, () => {
+      const current = this.game && this.lookup(this.game.current);
+      return current && !this.games.some((g) => g.id === current.id) ? [current, ...this.games] : this.games;
+    });
     this.locker.onSignIn = () => this.account.signIn();
     this.locker.onSave = (look) => void this.saveLook(look);
     this.account.onLocker = () => this.openLocker();
     this.account.onGames = () => this.account.server && this.mygames.show(this.account.server);
     this.mygames.onOpen = (id) => this.game?.onPick(id);
-    this.directory.onPick = (id) => id !== this.game?.current && this.game?.onPick(id);
+    this.directory = new DirectoryPanel(games, (id, publicGame) => {
+      const online = this.game?.online;
+      if (publicGame && online?.room && online.game === id) online.onRoom?.(false);
+      else this.pick(id);
+    });
     const signIn = h('button.home-guest-signin', { onclick: () => this.account.signIn() }, 'Sign in with Discord');
     this.guest = h('div.home-guest.hidden', {}, 'Playing as a guest: what you earn lasts this visit. ', signIn, ' to keep it. ', h('a.home-guest-privacy', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy'));
     const faceButton = h('button.home-face-button', { onclick: () => this.openLocker(), title: 'Your look', 'aria-label': 'Your look' }, this.face);
@@ -188,49 +207,99 @@ export class TitleScreen implements HomeScreen {
     this.drawFace();
     this.rooms = h('div.home-rooms');
     this.hints = h('div.home-hints');
-    this.shelf = h('nav.home-shelf', { 'aria-label': 'Games' });
-    this.online = h('div.home-online');
+    this.shelf = new GameShelf((id) => this.pick(id), () => this.openDirectory('community'));
+    this.online = h('button.home-online', { onclick: () => this.openDirectory('live'), 'aria-haspopup': 'dialog' });
+    const create = h<'button'>('button.home-browse.home-create', {
+      'aria-label': 'Create a game', title: 'Create a game', 'aria-haspopup': 'dialog',
+      onclick: async () => {
+        create.disabled = true;
+        try {
+          if (!this.studio) {
+            const { Studio } = await import('../studio/editor');
+            this.studio = new Studio(() => this.account.signIn());
+            this.root.append(this.studio.root);
+            this.studio.root.addEventListener('close', () => this.onCover?.(false));
+          }
+          const http = this.account.server;
+          if (!this.root.classList.contains('hidden')) {
+            this.studio.show(this.look.avatar, http && this.account.uploader
+              ? (zip, name) => this.mygames.show(http, { zip, name }) : undefined, http ?? undefined, this.studioTarget || undefined);
+            this.studioTarget = '';
+            this.onCover?.(true);
+          }
+        } catch {
+          this.setStatus('Studio could not open. Please try again.');
+        } finally {
+          create.disabled = false;
+        }
+      },
+    }, h('span.create-icon', { 'aria-hidden': 'true' }, '+'), h('span', {}, 'Create'));
+    this.createButton = create;
+    const browse = h('button.home-browse', { onclick: () => this.openDirectory(), 'aria-label': 'Browse games', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': '/', title: 'Browse games (/)' },
+      h('span.browse-icon', { 'aria-hidden': 'true' }), h('span', {}, 'Browse games'), h('kbd', {}, '/'));
     this.root = h(
       'div.screen.title-screen.home',
       {},
       this.cover,
       h('div.home-scrim'),
-      h('header.home-top', {}, h('div.home-brand', {}, mark, h('span.home-logo', {}, 'Blockyard'), h('span.home-pitch', {}, 'Block games anyone can build, played together')), h('div.home-top-right', {}, this.online, this.account.root)),
+      h('header.home-top', {}, h('div.home-brand', {}, mark, h('span.home-logo', {}, 'Blockyard'), h('span.home-pitch', {}, 'Block games anyone can build, played together')), h('div.home-top-right', {}, this.online, browse, create, this.account.root)),
       h('main.home-hero', {}, this.kicker, this.heading, this.tagline, this.feats, this.status, this.actions, this.guest, homeScreenTip(), this.rooms, this.hints, this.report),
-      this.shelf,
+      this.shelf.root,
       this.profile.root,
       this.locker.root,
       this.mygames.root,
       this.directory.root,
     );
-    // The mouse wheel runs the shelf sideways, when there are more games than fit.
-    this.shelf.addEventListener('wheel', (e) => {
-      if (this.shelf.scrollWidth <= this.shelf.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== '/' || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.root.classList.contains('hidden') || this.profile.open || this.community?.root.open || this.locker.open || this.mygames.open || this.studio?.root.open || this.directory.root.open) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       e.preventDefault();
-      this.shelf.scrollLeft += e.deltaY;
-    }, { passive: false });
-    this.renderShelf();
+      this.openDirectory();
+    });
+    this.shelf.listGames(this.games);
     parent.append(this.root);
+  }
+
+  private pick(id: string) {
+    if (!this.game) {
+      this.pending = id;
+      this.feature(id);
+    } else if (id !== this.game.current) this.game.onPick(id);
   }
 
   /** Show the page for a game: it's the selected one, loading until `setReady`. */
   show(g: HomeGame) {
+    const next = this.pending;
+    this.pending = null;
+    if (next && next !== g.current) return g.onPick(next);
     this.game = g;
     this.feature(g.current, g.title);
     this.actions.querySelector('.home-name')?.classList.toggle('hidden', !g.online);
-    if (g.online) this.account.use(g.online.server.replace(/^ws/, 'http').replace(/\/+$/, ''));
-    // (Back from a game: what was earned there.)
+    if (this.http) {
+      this.account.use(this.http);
+      this.directory.connected(this.http);
+    }
+    // Back from a game, include both achievements and any new wearable rewards.
     void this.refreshEarned();
+    if (this.account.me) void this.refreshLook();
     this.guest.classList.toggle('hidden', !g.online || !this.account.loaded || !!this.account.me);
     this.renderRooms(g.online ?? null);
     this.renderHints(g);
     this.here = null;
-    window.clearInterval(this.poll);
+    this.poll?.abort();
     if (g.online) this.watchCounts(g.online);
     this.renderReport(g);
-    if (this.askedDirectory && g.online) {
+    if (this.studioTarget !== 'connect' && !PREVIEW_ID.test(this.studioTarget)) this.studioTarget = '';
+    if (g.online && this.studioTarget) {
+      this.createButton.click();
+    } else if (this.askedDirectory && g.online) {
       this.askedDirectory = false;
-      this.openDirectory();
+      // A link shared after choosing a game should open that game directly.
+      const url = new URL(location.href);
+      url.searchParams.delete('directory');
+      history.replaceState(history.state, '', url);
+      this.openDirectory('community');
     }
   }
 
@@ -239,8 +308,8 @@ export class TitleScreen implements HomeScreen {
     return this.game?.online ? this.game.online.server.replace(/^ws/, 'http').replace(/\/+$/, '') : null;
   }
 
-  private openDirectory() {
-    if (this.http) void this.directory.show(this.http);
+  private openDirectory(view: 'all' | 'live' | 'community' = 'all') {
+    this.directory.show(view, this.selected, this.http ?? this.account.server);
   }
 
   /** Under an uploaded game: "Report this game", which opens a line to say what's wrong. */
@@ -292,10 +361,21 @@ export class TitleScreen implements HomeScreen {
 
   /** What a signed-in player wears (their account's), and owns; a guest's stays as this browser has it. */
   private async refreshLook() {
+    const ticket = ++this.lookRequest;
+    if (!this.account.me) {
+      this.owned = [];
+      this.look = localLook();
+      this.drawFace();
+      return;
+    }
     const kept = await this.account.look();
-    if (!kept) return;
+    if (!kept || ticket !== this.lookRequest) return;
     this.owned = Object.keys(kept.owned);
     this.look = { avatar: parseAvatar(kept.avatar) ?? this.look.avatar, wear: kept.wear };
+    this.drawFace();
+    await this.catalog.include(this.owned);
+    if (ticket !== this.lookRequest) return;
+    this.locker.updateOwned(this.owned);
     this.drawFace();
   }
 
@@ -304,9 +384,11 @@ export class TitleScreen implements HomeScreen {
   }
 
   private async saveLook(look: Look) {
+    const ticket = ++this.lookRequest;
     this.look = look;
     saveLocalLook(look);
     const kept = await this.account.saveLook(avatarCode(look.avatar), look.wear);
+    if (ticket !== this.lookRequest) return;
     if (kept) this.look = { avatar: parseAvatar(kept.avatar) ?? look.avatar, wear: kept.wear };
     this.drawFace();
   }
@@ -329,14 +411,18 @@ export class TitleScreen implements HomeScreen {
 
   /** Picked another game: show it chosen at once, while the switch happens behind. */
   select(id: string, title?: string) {
-    this.feature(id, title);
+    this.poll?.abort();
+    this.game = null;
+    this.feature(this.pending ?? id, this.pending ? undefined : title);
     this.rooms.replaceChildren();
     this.hints.replaceChildren();
+    this.report.replaceChildren();
   }
 
   /** The game on show, loading: its name, pitch, colour and cover, and its card picked on the shelf. */
   private feature(id: string, title?: string) {
-    const entry = this.games.find((x) => x.id === id);
+    this.selected = id;
+    const entry = this.lookup(id);
     this.title = entry?.title ?? title ?? 'the game';
     this.root.style.setProperty('--game', entry?.accent ?? '#7fd46b');
     this.root.classList.remove('hidden', 'ready');
@@ -346,64 +432,21 @@ export class TitleScreen implements HomeScreen {
     this.tagline.textContent = entry?.tagline ?? '';
     this.renderFeats(id);
     this.kicker.replaceChildren();
+    if (entry?.tags?.length) this.kicker.append(h('span.home-genres', {}, entry.tags.slice(0, 3).join('  /  ')));
     this.status.replaceChildren();
     this.status.classList.remove('error');
-    for (const [gid, card] of this.cards) {
-      const on = gid === id;
-      card.el.classList.toggle('current', on);
-      if (on) card.el.setAttribute('aria-current', 'true');
-      else card.el.removeAttribute('aria-current');
-    }
-    const card = this.cards.get(id)?.el;
-    if (card) this.reveal(card);
+    this.shelf.select(this.selected);
     this.loading(`Loading ${this.title}…`);
   }
 
-  /** Scroll the shelf (only the shelf: never the page) so a card is in full view. */
-  private reveal(card: HTMLElement) {
-    const s = this.shelf;
-    const margin = parseFloat(getComputedStyle(s).paddingLeft) || 0;
-    const left = card.offsetLeft - margin;
-    const right = card.offsetLeft + card.offsetWidth + margin - s.clientWidth;
-    if (s.scrollLeft > left) s.scrollLeft = left;
-    else if (s.scrollLeft < right) s.scrollLeft = right;
-  }
-
   /** More games on the shelf, after the others (uploaded ones the server lists). */
-  private addGames(more: ListedGame[]) {
+  private addGames(more: GameMeta[]) {
     this.games.push(...more);
     // What may be worn and the games' names include theirs (the same map the locker has).
-    const all = cosmeticCatalog(this.games);
-    this.catalog.clear();
-    for (const [k, v] of all) this.catalog.set(k, v);
-    setGameNames(this.games);
-    this.renderShelf();
-    const current = this.game?.current;
-    for (const [gid, card] of this.cards) card.el.classList.toggle('current', gid === current);
-  }
-
-  private renderShelf() {
-    this.cards.clear();
-    if (this.games.length < 2) return this.shelf.replaceChildren();
-    this.shelf.replaceChildren(
-      ...this.games.map((x) => {
-        const live = h('span.home-card-live');
-        const art = h('span.home-card-art');
-        if (x.cover) art.style.backgroundImage = `url("${x.cover}")`;
-        else art.classList.add('blank');
-        const el = h(
-          'button.home-card',
-          { style: `--game: ${x.accent ?? '#7fd46b'}`, title: x.tagline ?? x.title, onclick: () => x.id !== this.game?.current && this.game?.onPick(x.id) },
-          art,
-          live,
-          h('span.home-card-name', {}, x.title),
-        ) as HTMLButtonElement;
-        this.cards.set(x.id, { el, live });
-        return el;
-      }),
-      // Last: the community's games, not on the home page.
-      h('button.home-card.home-card-community', { title: 'Games made and uploaded by players', onclick: () => this.openDirectory() }, h('span.home-card-art.blank'), h('span.home-card-name', {}, 'Community games')),
-    );
+    this.catalog.add(more);
+    setGameNames([...this.earnedGames.values(), ...this.games]);
+    this.shelf.listGames(this.games);
+    this.shelf.select(this.selected);
   }
 
   /**
@@ -469,23 +512,26 @@ export class TitleScreen implements HomeScreen {
 
   private async play() {
     if (!this.ready || !this.game) return;
+    const game = this.game;
     const me = this.account.me;
     const typed = this.nameInput.value.trim();
     if (me && typed && typed !== me.name) {
       try {
         this.nameInput.value = await this.account.rename(typed);
       } catch (err) {
+        if (game !== this.game) return;
         this.status.classList.add('error');
         this.setStatus(err instanceof Error ? err.message : String(err));
         this.nameInput.focus();
         return;
       }
     }
-    this.game.onPlay();
+    if (game === this.game && !this.directory.root.open) game.onPlay();
   }
 
   /** Who's in the room on show (a room of a player's own). */
   present(names: string[]) {
+    if (!this.game) return;
     const here = names.join(', ');
     if (here === this.here) return;
     this.here = here;
@@ -505,33 +551,39 @@ export class TitleScreen implements HomeScreen {
   /** How many are playing each game (online), kept fresh while the page is up. */
   private watchCounts(online: OnlineOptions) {
     const http = online.server.replace(/^ws/, 'http').replace(/\/+$/, '');
-    const load = () =>
-      fetch(`${http}/games`)
-        .then((r) => r.json() as Promise<{ games: { id: string; players: number; packaged?: PackageEntry }[] }>)
-        .then(({ games }) => {
-          // Uploaded games the server lists: onto the shelf (and into the catalog), once.
-          const fresh = games.flatMap((g) => (g.packaged && !this.games.some((x) => x.id === g.id) ? [g.packaged] : []));
-          if (fresh.length) {
-            this.addGames(fresh.map((e) => ({ ...e.meta, id: e.id })));
-            this.onListed?.(fresh);
-          }
-          let total = 0;
-          for (const g of games) {
-            total += g.players;
-            const card = this.cards.get(g.id);
-            if (!card) continue;
-            card.live.textContent = g.players ? String(g.players) : '';
-            card.live.classList.toggle('on', g.players > 0);
-          }
-          this.online.replaceChildren(...(total ? [h('span.live-dot'), `${total} playing now`] : []));
-          // (In a room of one's own, `present` says who's in it; a problem stays said.)
-          if (online.room || this.status.classList.contains('error')) return;
-          const here = games.find((g) => g.id === online.game)?.players ?? 0;
-          this.setStatus(here ? `${here} ${here === 1 ? 'player' : 'players'} in this game now` : 'Nobody in this game yet: you could be first', here > 0);
-        })
-        .catch(() => {});
+    this.poll = new AbortController();
+    const { signal } = this.poll;
+    const load = async () => {
+      let counts: Map<string, number> | null = null;
+      try {
+        const r = await fetch(`${http}/games`, { signal });
+        if (!r.ok) throw new Error();
+        const { games } = await r.json() as { games: { id: string; players: number; packaged?: PackageEntry }[] };
+        if (signal.aborted) return;
+        // Uploaded games the server lists join the shelf and the catalog together.
+        const fresh = games.flatMap((g) => g.packaged && !this.games.some((x) => x.id === g.id) ? [g.packaged] : []);
+        if (fresh.length) {
+          this.addGames(fresh.map((e) => ({ ...e.meta, id: e.id })));
+          this.onListed?.(fresh);
+        }
+        counts = new Map(games.map((g) => [g.id, g.players]));
+      } catch {
+        if (signal.aborted) return;
+      }
+      this.directory.update(counts);
+      this.shelf.update(counts);
+      const total = counts ? [...counts.values()].reduce((sum, n) => sum + n, 0) : 0;
+      this.online.replaceChildren(...(total ? [h('span.live-dot'), `${total} playing now`] : []));
+      // In a private room, `present` says who's in it. Leave errors in place too.
+      if (!online.room && !this.status.classList.contains('error')) {
+        const here = counts?.get(online.game);
+        this.setStatus(here === undefined ? '' : here ? `${here} ${here === 1 ? 'player' : 'players'} in this game now` : 'Be the first to play', !!here);
+      }
+      timer = window.setTimeout(load, 5000);
+    };
+    let timer: number;
+    signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
     void load();
-    this.poll = window.setInterval(load, 5000);
   }
 
   private makeName(): HTMLInputElement {
@@ -556,13 +608,13 @@ export class TitleScreen implements HomeScreen {
   }
 
   progress(fraction: number, text: string) {
-    if (this.ready) return;
+    if (this.ready || this.pending) return;
     this.fill.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
     this.label.textContent = text;
   }
 
   setReady() {
-    if (this.ready) return;
+    if (!this.game || this.ready) return;
     this.ready = true;
     this.button.disabled = false;
     this.fill.style.width = '100%';
@@ -572,6 +624,11 @@ export class TitleScreen implements HomeScreen {
 
   /** The game couldn't start (say, its server is down): say so; another can still be picked. */
   failed(text: string, onPick: (id: string) => void) {
+    if (this.pending) {
+      const next = this.pending;
+      this.pending = null;
+      return onPick(next);
+    }
     // Any game may be picked again, this one included (its public game).
     this.game = { current: '', onPlay: () => {}, onPick };
     this.label.textContent = `Couldn't load ${this.title}`;
@@ -584,6 +641,11 @@ export class TitleScreen implements HomeScreen {
    * again. Resolves with a game picked meanwhile (this one too: at once), else null when it's time.
    */
   busy(text: string, seconds: number): Promise<string | null> {
+    if (this.pending) {
+      const next = this.pending;
+      this.pending = null;
+      return Promise.resolve(next);
+    }
     this.status.classList.remove('error');
     this.loading(`Waiting for ${this.title}…`);
     const said = text.replace(/[.\s]+$/, '');
@@ -594,6 +656,7 @@ export class TitleScreen implements HomeScreen {
       const timer = window.setInterval(() => {
         if (--left > 0) return tick();
         window.clearInterval(timer);
+        this.game = null;
         done(null);
       }, 1000);
       this.game = {
@@ -601,6 +664,7 @@ export class TitleScreen implements HomeScreen {
         onPlay: () => {},
         onPick: (id) => {
           window.clearInterval(timer);
+          this.game = null;
           done(id);
         },
       };
@@ -609,7 +673,8 @@ export class TitleScreen implements HomeScreen {
 
   /** Playing: the page fades away (it comes back with `show`). */
   hide() {
-    window.clearInterval(this.poll);
+    this.poll?.abort();
+    this.directory.close();
     this.root.classList.add('hidden');
   }
 }

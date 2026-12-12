@@ -6,6 +6,7 @@
 // are put back into the source's own files and lines from source maps: an uploaded game's (from
 // the library) and the site's (fetched from the site). The admin sees every issue; an uploaded
 // game's owners see their game's (host/uploads.ts).
+import { PREVIEW_ID } from '../package/link';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -241,6 +242,7 @@ export class ErrorLog {
 
   /** Tell the webhook (Discord) of a new issue, a few a minute at most. */
   private tell(r: ErrorReport, message: string, again: boolean) {
+    if (r.game && PREVIEW_ID.test(r.game)) return;
     const hook = this.o.webhook;
     if (!hook || Date.now() - this.told < 20_000) return;
     this.told = Date.now();

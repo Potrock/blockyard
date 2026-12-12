@@ -6,6 +6,7 @@ import type { FigureSignals } from '../api/client';
 import { Models, Skins } from '../api/models';
 import type { ItemDefinition, ModelSpec, SharedDefinition } from '../api/types';
 import { avatarLook } from '../avatar';
+import { uniformOver } from '../character/look';
 import type { Content } from '../content';
 import type { ClipFrame } from '../sim/entities';
 import { freshMemory } from '../sim/movement';
@@ -72,7 +73,17 @@ export class Avatars {
     const hat = this.slots.has('hat') && (p.wear ?? []).some((w) => this.p.cosmetic(w)?.slot === 'hat');
     const key = `${p.avatar ?? ''}|${p.uniform ? JSON.stringify(p.uniform) : ''}|${hat ? 1 : 0}`;
     let model = this.bodies.get(key);
-    if (!model) this.bodies.set(key, (model = Models.character({ ...avatarLook(p.avatar, p.uniform), ...(hat ? { hatHair: true } : {}) })));
+    if (!model) {
+      const look = avatarLook(p.avatar, uniformOver(this.p.def.uniform, p.uniform));
+      if (hat) Object.assign(look, { hatHair: true, hat: 'none' });
+      model = Models.character(look);
+      if (model.gltf && d?.avatarStyle) {
+        const { firstPerson, poses } = d.avatarStyle;
+        if (firstPerson) model.gltf.firstPerson = firstPerson;
+        if (poses) model.gltf.poses = poses;
+      }
+      this.bodies.set(key, model);
+    }
     return model;
   }
 

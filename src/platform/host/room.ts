@@ -1,3 +1,4 @@
+import { nativeImport, PREVIEW_ID } from '../package/link';
 import type { GameDefinition } from '../api/types';
 import { encode } from '../net/codec';
 import { quantize } from '../net/delta';
@@ -83,6 +84,20 @@ export class PrivateStore implements Store {
  * that serves the sockets; either way it talks through `RoomOut`.
  */
 export class RoomCore {
+  private rules=Promise.resolve();
+
+  /** Runs only inside the preview's existing worker or sandbox process. Never import a
+   * game into the HTTP server. The same game has just passed a fresh isolated smoke test. */
+  updateRules(source:string) {
+    if(!this.spec.package||!PREVIEW_ID.test(this.spec.game))return;
+    this.rules=this.rules.then(async()=>{
+      const {default:next}=await nativeImport('data:text/javascript;base64,'+Buffer.from(source).toString('base64')) as {default:GameDefinition};
+      const current=this.host.sim.def;
+      if(!next.live||!current.live||!next.update)throw Error('Missing live state hook');
+      next.live(current.live());
+      current.update=next.update;
+    }).catch(()=>this.out.log('error: Could not apply live rules. Previous rules retained.'));
+  }
   readonly host: GameHost;
   private time = 0;
   private savedAt = 0;
@@ -131,13 +146,13 @@ export class RoomCore {
   }
 
   /** A client watching (they join with `start`): their welcome and a batch catching them up. `who`: signed in, or not. */
-  connect(client: string, who?: Who) {
+  connect(client: string, who?: Who, preview?: ServerWelcome['package']) {
     const { id, batch } = this.host.connect(undefined, who);
     this.ids.set(client, id);
     const sp = this.host.sim.spawn;
     const welcome: ServerWelcome = { t: 'welcome', game: this.def.id, room: this.spec.instance, ...(this.spec.shard ? { shard: this.spec.shard } : {}), seed: this.host.seed, player: null, spawn: { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw }, tickRate: this.spec.tickRate };
     const pkg = this.spec.package;
-    if (pkg) welcome.package = { version: pkg.version, client: pkg.client, modules: pkg.modules };
+    if (pkg) welcome.package = preview ?? { version: pkg.version, client: pkg.client, modules: pkg.modules };
     if (this.host.blocks.keys.length) welcome.blocks = this.host.blocks.keys;
     this.out.send(client, encode(welcome));
     const frame = batch.frame ? quantize(batch.frame) : undefined;

@@ -10,6 +10,8 @@
 <p align="center">
   <a href="https://blockyard.gg"><b>▶ Play at blockyard.gg</b></a>
   &nbsp;·&nbsp;
+  <a href="docs/REMOTE.md">Build with MCP</a>
+  &nbsp;·&nbsp;
   <a href="docs/PLATFORM.md">Write a game</a>
   &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">Contribute</a>
@@ -28,13 +30,17 @@
 
 ## What it is
 
-- **Nine games, free in the browser, no download.** A Call of Duty-style shooter, a Battlefront II-style third-person war, Bed Wars, a co-op arena, a space dogfighter and more. Play alone with bots or with friends, in public matches or a room of your own.
+- **Twelve built-in games, free in the browser.** Pick up a game of basketball or hockey, build a world, or take on a co-op arena. Play alone with bots or with friends, in public matches or a room of your own.
 - **A platform, not just a game.** The engine already has the world: endless procedural terrain, lighting, physics, entities, items, guns, vehicles, combat, audio, HUD and menus. A game only describes its rules and content, and imports nothing but `@platform`.
 - **Multiplayer built in.** Every game runs on an authoritative game server. Each screen predicts its own movement, and shots are lag-compensated, so what you aim at is what you hit.
-- **Shared across games.** Sign in with Discord and your progress, 73 achievements and cosmetics follow you from game to game. It also has gamepad support and rebindable keys.
-- **No asset files.** Block textures, skins, item sprites and sounds are all generated in code, and so is the games' art.
+- **One character across games.** Make an avatar in the Locker, try it in different games' outfits and wear the rewards you earn. Guests keep an avatar in this browser. Signing in saves it, progress, achievements and cosmetics to your account.
+- **Create on the website.** [Blockyard Studio](docs/STUDIO.md) has game templates, an interactive 3D scene editor, an outfit designer and a TypeScript editor. [Open Lantern Square](docs/CREATORS.md) to try a working puzzle with the shared characters, or [edit a live draft](docs/REMOTE.md) from another device.
+- **Play together.** Open **Community** from your account to add friends, make a party, join voice, find a match or browse creator listings for virtual credits.
+- **Art made in code.** Block textures, characters, item sprites and sounds are generated in code. Games can also bring their own GLB models.
 
 ## Games
+
+Choose **Browse games** on the home page or press `/`. Search for a title, sport or mode like `hockey` or `co-op`. **Playing now** shows games with players in public matches. **Community** lists games uploaded by players and lets you search by creator. Select a game to preview it, then press **Play** to join.
 
 <table>
   <tr>
@@ -53,6 +59,8 @@
     <td align="center"><a href="https://blockyard.gg/?game=sandbox"><img src="src/games/sandbox/cover.webp" alt="Sandbox"></a><br><b>Sandbox</b></td>
   </tr>
   <tr>
+    <td align="center"><a href="https://blockyard.gg/?game=blockjam"><img src="src/games/blockjam/cover.webp" alt="Block Jam"></a><br><b>Block Jam</b></td>
+    <td align="center"><a href="https://blockyard.gg/?game=blockice"><img src="src/games/blockice/cover.webp" alt="Block Ice"></a><br><b>Block Ice</b></td>
     <td align="center"><a href="https://blockyard.gg/?game=heart-hunt"><img src="src/games/heart-hunt/cover.webp" alt="Heart Hunt"></a><br><b>Heart Hunt</b></td>
   </tr>
 </table>
@@ -61,7 +69,9 @@
 | --- | --- |
 | **[Call of Blocky](https://blockyard.gg/?game=callofblocky)** | A fast pulp shooter against bots and people. The modes are free-for-all, Team Deathmatch (the Suits against the Shirts) and The Briefcase (plant it or stop it). The maps are Jackrabbit Lane (a Nuketown-style cul-de-sac), Big Kahuna Burger, Hijacked (a yacht at sea), Nukeblock (a 1960s model town on a test range: two houses, a school bus and a lot of mannequins), and Rust (a desert oil yard with a drilling tower in the middle). You get rifles (the FAMAS among them), SMGs, shotguns, snipers, a machine gun, revolvers and a katana, plus frags and Molotovs. Bullets carve through walls. Killstreaks go up to a Hellstorm missile and an Attack Chopper you fly. There are also XP levels with unlocks, a killcam, and a Play of the Game at the end of every match. |
 | **[Blockfront II](https://blockyard.gg/?game=blockfront)** | Third-person battles, the Rebels against the Empire, in Conquest (five command posts, 250 tickets) or Heroes vs Villains. Troopers, Heavies and Specialists carry blasters that overheat. Battle points buy a hero: Luke Skyblocker, Ben Kenoblock, Darth Voxel, Emperor Palpablock, Chewblocca or Boba Fetch. Heroes have sabers that deflect bolts, Force powers and a floaty Force jump. The maps are Mos Blockley Spaceport and Frostline Base. |
-| **[Arena](https://blockyard.gg/?game=arena)** | Seven waves in a colosseum: zombies, skeleton archers, spiders, brutes, Sappers with powder kegs, Necromancers raising the dead, and Treasure Goblins to catch, then the Warden boss. Most waves roll a twist (a Blood Moon, a swarm, Sappers everywhere). Between waves, weapons drop and you choose one of three blessings (lifesteal, lightning, monsters that burst when slain…). Dodge-roll with Q, throw bombs with G. Online it's co-op, and more fighters bring more monsters. |
+| **[Block Jam](https://blockyard.gg/?game=blockjam)** | Two-on-two arcade basketball with four two-minute quarters. Dunk, block shots and sink three baskets in a row to catch fire. Bots fill open spots. |
+| **[Block Ice](https://blockyard.gg/?game=blockice)** | Two-on-two hockey with a goalie on each side. Pass, check and shoot through three two-minute periods. A tie goes to sudden death. |
+| **[Arena](https://blockyard.gg/?game=arena)** | Survive twenty waves of monsters and four bosses, then see how long you can last in endless mode. Choose a class, earn gold for gear, pick blessings and revive friends in co-op. |
 | **[Starfighter](https://blockyard.gg/?game=starfighter)** | A Star Fox-style dogfighter. Fly a block-built Vox-wing against waves of Bowties, then knock out a 200-block Star Demolisher's shield generators and bridge. Barrel rolls deflect lasers. Online, it's a squadron. |
 | **[Skyship](https://blockyard.gg/?game=skyship)** | Crew an airship across the sky islands and light five beacons. The ship is a solid, moving prop: everyone walks its decks while one of you takes the helm. |
 | **[Bed Wars](https://blockyard.gg/?game=bedwars)** | Hypixel-style Bed Wars on sky islands, against bots or up to three friends. Collect resources from your generator, shop, bridge across the void and break the other beds. The bots fortify, bridge and dig through defences. |
@@ -98,6 +108,10 @@ Each game's controls are on the home page and in its pause menu (Escape), along 
 </p>
 
 ## Make a game
+
+**Start in Codex or Claude Code.** Open **+ Create → Connect MCP**, copy the command for your editor and approve the connection in your browser. Ask your assistant to build a game and give you its Play and Studio links. Blockyard hosts passing builds automatically. Keep the preview open while you iterate. You decide when to publish. [Set up your editor](docs/REMOTE.md#connect-a-coding-assistant).
+
+Choose **+ Create** on the home page. Studio opens a tabbed TypeScript editor with the project on the left and Builder on the right. In Builder, try “a midnight race with 8 gates, a blue jacket and a crown called Starlight”. Studio uses local template rules. Change the map and outfit, edit any of the four files, then download the ZIP. With upload access you can also host it from **Your games**. See [the Studio guide](docs/STUDIO.md).
 
 A game is a folder with four parts: `meta` (what the launcher lists), `shared` (the world, blocks and movement, which the server and every screen read), `server` (the rules, which run only on the game server) and `client` (each player's screen). Here is a complete one: a ring wall, a sword and three rogues to beat.
 
@@ -193,7 +207,7 @@ See [Running and debugging](docs/PLATFORM.md#running-and-debugging).
 | `npm run typecheck` | TypeScript and the boundary check (games, kits and each side of the client/server split keep to their imports) |
 | `npm run test:engine` | Rust unit tests: generation, blueprints, meshing, lighting, culling, physics, entities, path-finding, textures |
 | `npm run test:headless` | Games in Node with no browser (`tests/headless`). Every game runs 30 s, a bot beats the Arena, bots play out a Bed Wars match, and several players share a real server |
-| `npm run server -- [games…]` | Host games (all by default, each at `ws://localhost:8787/<game>`). Options: `--port`, `--dev` (development mode), `--cheats`, `--seed 1234`, `--rooms 8` (rooms of your own at once, each in its own worker thread), `--room-size 16`, `--data dir` (worlds and players' data, in `data/<game>.sqlite`) and `--new` (fresh worlds) |
+| `npm run server -- [games…]` | Host games (all by default, each at `ws://localhost:8787/<game>`). Options: `--port`, `--dev` (development mode), `--cheats`, `--seed 1234`, `--rooms 8` (local room limit, including public rooms, with one worker thread per room), `--room-size 16`, `--data dir` (worlds and players' data, in `data/<game>.sqlite`) and `--new` (fresh worlds) |
 | `npm run build:server` / `npm start` | Bundle the game server (games included) into `dist-server/` / run it with plain Node |
 
 URL parameters: `?game=<id>` picks a game, `?server=ws://host:port` picks the game server, and `&room=<code>` opens a room of your own on it.
@@ -206,11 +220,14 @@ URL parameters: `?game=<id>` picks a game, `?server=ws://host:port` picks the ga
 | Shift / Ctrl | Sneak / sprint (a game can swap them: Call of Blocky sprints on Shift and crouches on C) |
 | Left / right mouse | Attack or fire / use, place or aim |
 | 1–9, mouse wheel | Hotbar |
-| `/` or T | Command bar |
+| `/` on the home page | Browse games |
+| `/` or T while playing | Command bar |
 | Esc | Pause menu: how to play, settings, keys, achievements, invite, exit |
 | F1 / F3 | Hide the HUD / debug overlay |
 
 Each game adds its own controls, which are listed on the home page and in its pause menu. Every game also plays with a **gamepad**. Moving, jumping, crouching and sprinting can be **rebound** under Keyboard in the pause menu, and the bindings follow you from game to game.
+
+On a slower computer, open **Esc → Settings → Graphics → Performance mode**. Blockyard turns this on automatically on many lower-end devices. It uses lighter lighting and water, draws fewer distant chunks and keeps the interface sharp. Leave **Auto quality** on to adjust resolution as you play. **F3** shows the current resolution and frame rate. [How the graphics settings work](docs/PLATFORM.md#graphics-and-performance).
 
 ## How it works
 

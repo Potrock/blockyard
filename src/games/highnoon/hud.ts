@@ -170,14 +170,14 @@ export const OUTFITS: WidgetDefinition = {
   modal: true,
   html: `
     <div class="picker">
-      <div class="hd">Choose your gunslinger</div>
+      <div class="hd">Choose your outfit</div>
       <div class="row">
-        <button data-each="outfits" data-action="pick" data-value="{{id}}" class="pick {{on}}" style="--hat: {{hat}}; --shirt: {{shirt}}; --pants: {{pants}}; --skin: {{skin}}">
-          <span class="fig"><i class="crown"></i><i class="brim"></i><i class="head"></i><i class="torso"></i><i class="legs"></i></span>
+        <button data-each="outfits" data-action="pick" data-value="{{id}}" class="pick {{on}}">
+          <img class="fig" data-outfit="{{$i}}" alt="">
           <b>{{name}}</b>
         </button>
       </div>
-      <div class="foot">Your looks only: every gunslinger shoots the same. O to change again.</div>
+      <div class="foot">Wear it over your avatar. Press O to change outfits.</div>
     </div>`,
   css: `
     .picker { padding: 16px 20px; background: var(--hud-paper, #eadab4); color: var(--hud-ink, #2b1a0e); border: 3px solid var(--hud-ink, #2b1a0e); box-shadow: 6px 7px 0 rgba(0, 0, 0, 0.45); }
@@ -185,12 +185,11 @@ export const OUTFITS: WidgetDefinition = {
     .row { display: flex; gap: 10px; }
     .pick { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 104px; padding: 10px 6px; background: rgba(43, 26, 14, 0.07); border: 2px solid var(--hud-ink, #2b1a0e); color: inherit; font: 700 12px var(--sans); cursor: pointer; }
     .pick:hover, .pick:focus-visible, .pick.on { background: #d9b060; }
-    .fig { position: relative; width: 60px; height: 96px; }
-    .fig i { position: absolute; left: 50%; display: block; }
-    .crown { width: 22px; height: 12px; top: 2px; margin-left: -11px; background: var(--hat); border-radius: 6px 6px 0 0; }
-    .brim { width: 44px; height: 5px; top: 13px; margin-left: -22px; background: var(--hat); }
-    .head { width: 18px; height: 18px; top: 18px; margin-left: -9px; background: var(--skin); }
-    .torso { width: 30px; height: 30px; top: 36px; margin-left: -15px; background: var(--shirt); }
-    .legs { width: 24px; height: 30px; top: 66px; margin-left: -12px; background: var(--pants); }
+    .fig { display: block; width: 94px; height: 132px; object-fit: contain; filter: drop-shadow(1px 4px 1px #4e291635); }
+    @media (max-width: 780px) {
+      .row { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 5px; }
+      .pick { width: min(26vw, 104px); padding: 5px 2px; font-size: 11px; }
+      .fig { width: 72px; height: clamp(60px, 15vh, 98px); }
+    }
     .foot { font: italic 12px var(--sans); text-align: center; margin-top: 10px; opacity: 0.8; }`,
 };

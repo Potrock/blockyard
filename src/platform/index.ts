@@ -9,10 +9,13 @@
  * See docs/PLATFORM.md for a guide.
  */
 export * from './api/types';
+export type * from './api/physics';
+export * from './api/scene';
 export * from './api/items';
 export { Blueprint } from './api/blueprint';
+export { Landmarks, type Canopy, type BalloonColor } from './api/landmarks';
 export { Models, Skins, HeldModels, HumanoidJoints, CHARACTER_STYLE } from './api/models';
-export type { CharacterLook, Uniform, CharacterBuild, HairStyle, FacialHair, FaceDetail, TopStyle, BottomStyle, ShoeStyle, HeadWear } from './character/look';
+export type { CharacterLook, Uniform, Emblem, GloveStyle, Outerwear, Neckwear, CharacterBuild, HairStyle, FacialHair, FaceDetail, TopStyle, BottomStyle, ShoeStyle, HeadWear } from './character/look';
 export { Behaviors } from './api/behaviors';
 export * as vec from './api/vec';
 export * as math from './api/math';

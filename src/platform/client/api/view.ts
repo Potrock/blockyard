@@ -5,6 +5,7 @@ import type { FirstPersonArms, HeldModelSpec, ItemDefinition, ViewAnimation } fr
 import type { BlockDef } from '../../world/registry';
 import { boxGeometry, type EntityGraphics } from '../../render/entities';
 import { flashTexture, ViewScene } from '../../render/viewmodel';
+import { finishEdges } from '../item-edges';
 import { setSurface, type HumanoidArm, type HumanoidArms, type ItemMesh, type ItemPoint } from '../gltf';
 import { heldPoint } from '../held';
 import { HELD_SCALE } from '../humanoid';
@@ -29,6 +30,7 @@ class LoadedItem implements HeldItem {
   /** Its energy blade (`hold.blade`), if it has one. */
   blade: Blade | null = null;
   private alt = false;
+  alternateLook?: ItemMesh;
 
   constructor(
     private layer: FirstPersonLayer,
@@ -65,6 +67,7 @@ class LoadedItem implements HeldItem {
     const look = this.layer.graphics.itemLook(this.def, on);
     if (!look) return;
     this.alt = on;
+    this.alternateLook = on ? look : undefined;
     this.node.geometry = look.geometry;
   }
 
@@ -117,7 +120,7 @@ class LayerArms implements ViewArms {
       const group = (parts: ItemMesh[]) => {
         const g = new THREE.Group();
         for (const part of parts) {
-          const mat = this.scene.litMaterial(THREE.FrontSide);
+          const mat = this.scene.litMaterial(THREE.FrontSide, part.geometry.hasAttribute('fold'));
           mat.uniforms.uAtlas.value = part.albedo;
           mat.uniforms.uEmissive.value = part.emissive;
           setSurface(mat.uniforms, part.surface);
@@ -127,7 +130,18 @@ class LayerArms implements ViewArms {
         }
         return g;
       };
-      const side = (a: HumanoidArm): ViewArm => ({ upper: group(a.upper), forearm: group(a.forearm), fist: group(a.fist), elbow: a.elbow, wrist: a.wrist, grip: a.grip, gripQ: a.gripQ });
+      const side = (a: HumanoidArm): ViewArm => {
+        const fist = group(a.fist);
+        return {
+          upper: group(a.upper), forearm: group(a.forearm), fist, elbow: a.elbow, wrist: a.wrist, grip: a.grip, gripQ: a.gripQ,
+          relax(amount) {
+            for (const mesh of fist.children) {
+              const u = (mesh as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>).material.uniforms;
+              if (u.uRelax) u.uRelax.value = THREE.MathUtils.clamp(amount, 0, 1);
+            }
+          },
+        };
+      };
       this.humanoid = { R: side(arms.R), L: side(arms.L), fit: fit ?? null, heldScale: HELD_SCALE };
     }
     this.version++;
@@ -302,15 +316,44 @@ export class FirstPersonLayer implements ViewLayer {
     this.view.scene.visible = shown;
   }
 
+  /** After client posing: contact shading and the sun direction in the camera's frame. */
+  illuminate(sun: THREE.Vector3) {
+    if (!this.view.scene.visible) return;
+    this.view.key.copy(sun).applyQuaternion(this.worldCamera.getWorldQuaternion(this.inverse).invert());
+    this.view.key.multiplyScalar(.68).add(this.fill).normalize();
+    const arms = this.arms.humanoid;
+    for (const side of ['L', 'R'] as const) {
+      const arm = arms?.[side];
+      const point = this.view.contact[side];
+      const node = arm?.fist as THREE.Object3D | undefined;
+      if (!node || !node.visible || !node.parent || !arm) {
+        point.set(0,0,10);
+        continue;
+      }
+      node.localToWorld(point.copy(arm.grip));
+    }
+  }
+
+  private readonly inverse = new THREE.Quaternion();
+  private readonly fill = new THREE.Vector3(.31,.62,.49);
+
   /** Hold an item that looks like a sprite or a model; false while its model's file is still coming. */
   holdItem(item: string, def: ItemDefinition): boolean {
     const look = this.graphics.itemLook(def);
     if (!look) return false;
     const u = this.view.itemMaterial.uniforms;
+    const finish = look.model?.gltf?.finish;
+    if (finish && !look.geometry.hasAttribute('crease')) finishEdges(look.geometry);
+    const tint = finish ? new THREE.Color(finish.edge) : null;
     const h = new LoadedItem(this, item, def, look.model ? 'model' : 'sprite', look.model ?? null, look.geometry, this.view.itemMaterial, () => {
-      u.uAtlas.value = look.albedo;
-      u.uEmissive.value = look.emissive;
-      setSurface(u, look.surface);
+      const active = h.alternateLook ?? look;
+      u.uAtlas.value = active.albedo;
+      u.uEmissive.value = active.emissive;
+      setSurface(u, active.surface);
+      u.uFinish.value.w = 0;
+      if (tint && active.geometry.hasAttribute('crease')) {
+        u.uFinish.value.set(tint.r, tint.g, tint.b, THREE.MathUtils.clamp(finish?.strength ?? .35,0,1));
+      }
     });
     for (const n of POINTS) {
       const p = heldPoint(look.model, look.points, n);

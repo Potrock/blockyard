@@ -475,9 +475,10 @@ export class FirstPersonKit implements ClientKit {
     const gun = this.styleName === 'gun' && !!this.gunPts;
     if (gun && fit.bend[0] > 0) placeBent(hum.R, _fa.set(0, 0, 0), itemQ, this.inHand(this.shoulders[0], _fb), this.elbowPole(1, _fc), k, this.uppers[0], fit.hands);
     else {
-      // The firing arm out to the right of the stock, not behind it.
-      const out = _fb.copy(r.armOffset).normalize().add(_fc.set(0.25, 0.05, 0)).normalize().clone();
-      placeStraight(hum.R, _fa.set(0, 0, 0).clone(), itemQ, out, k, fit.reach[0], fit.hands);
+      // Give the empty hand a closer, foreshortened silhouette. Item poses retain their authored fit.
+      const empty = this.held.kind === 'empty';
+      const out = _fb.copy(r.armOffset).normalize().add(_fc.set(empty ? 0.52 : 0.25, empty ? 0.22 : 0.05, 0)).normalize();
+      placeStraight(hum.R, _fa.set(0, 0, 0), itemQ, out, empty ? k * 1.48 : k, fit.reach[0], empty ? Math.max(1.12, fit.hands) : fit.hands);
     }
     const two = r.twoHanded && this.supportShown > 0;
     const L: ViewArm = hum.L;
@@ -775,6 +776,8 @@ export class FirstPersonKit implements ClientKit {
     if (Math.abs(cam.fov - fov) > 0.01) cam.fov = fov;
   }
 
+  private relaxed = 0;
+
   private update(rawDt: number, gun: GunView | undefined) {
     const me = this.client.me;
     const cam = this.client.view.camera;
@@ -891,7 +894,19 @@ export class FirstPersonKit implements ClientKit {
     if (this.hold.model && (this.playing || this.fadeT < 1 || this.stanceW > 0) && this.held.kind !== 'empty' && this.styleName !== 'gun') this.reach(r);
     if (this.styleName === 'gun' && this.gunPts) this.gunAfter(dt, gun);
     // A humanoid's own arms, last: a bent arm reaches from where the hand now is to its shoulder.
-    if (this.humanoid) this.placeHumanoid(r, m);
+    if (this.humanoid) {
+      this.placeHumanoid(r, m);
+      const idle = this.held.kind === 'empty' && !this.playing;
+      const target = idle ? .77 + .095 * Math.sin(this.time * 2.2) : this.held.kind === 'block' ? .38 : 0;
+      this.relaxed += (target - this.relaxed) * (1 - Math.exp(-18 * dt));
+      this.humanoid.R.relax?.(this.relaxed);
+      this.humanoid.L.relax?.(this.relaxed);
+      if (idle) {
+        this.hand.position.y += .088 * this.relaxed;
+        this.hand.position.x -= .033 * this.relaxed;
+        this.hand.quaternion.multiply(_qa.setFromEuler(new Euler(.04 * Math.sin(this.time * 1.7), .03 * Math.sin(this.time), -.22 * this.relaxed)));
+      }
+    }
 
     // Procedural motion: breathing, walk bob, look sway, landing dip, recoil.
     const steady = this.styleName === 'gun' ? 1 - 0.85 * (gun?.aim ?? 0) : 1;

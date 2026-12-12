@@ -38,30 +38,8 @@ const START_GOLD = 80;
 const REVIVE_SECONDS = 3;
 const VIP: Vec3 = { x: 0.5, y: BASE + 1.2, z: 0.5 };
 const CALLSIGNS = ['Ghost', 'Viper', 'Reaper', 'Hawk', 'Jester', 'Cobra', 'Bishop', 'Raven'];
-/** The operators' look: tactical shades, a patrol cap, an olive field jacket, trousers and boots; build, skin, hair and beard differ from one to the next. */
 const hash = (s: string) => [...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
 const NAME_COLOURS = ['#ff6b5e', '#ffb347', '#ffe066', '#5ed0ff', '#8ee06a', '#e8e8e8', '#d58cff', '#ff8fb1'];
-function operatorModel(name: string) {
-  const h = hash(name);
-  const pick = <T,>(list: readonly T[], shift: number) => list[((h >>> shift) + shift) % list.length];
-  return Models.character({
-    build: pick(['broad', 'slim', 'broad', 'heavy'] as const, 0),
-    skin: pick(['#e0b08c', '#c68a64', '#8d5a3b', '#f0c9a6', '#a9714b', '#6f4428'], 3),
-    hair: pick(['buzz', 'crew', 'short', 'slick'] as const, 6),
-    hairColor: pick(['#1b1410', '#3a2a1a', '#6b4a2a', '#141414'], 9),
-    facialHair: pick(['stubble', 'none', 'beard', 'goatee', 'none'] as const, 12),
-    face: 'shades',
-    top: 'tunic',
-    topColor: '#59603f',
-    accent: '#2f3626',
-    bottom: 'trousers',
-    bottomColor: '#4b4a3a',
-    shoes: 'boots',
-    shoeColor: '#1a1a1c',
-    hat: 'cap',
-  });
-}
-
 const GUN_IDS = ['lmg', 'sniper', 'rifle', 'shotgun', 'smg', 'pistol']; // best first
 const ARMOR_PRICES = [50, 90, 140];
 const MAX_TURRETS = 6;
@@ -649,7 +627,6 @@ function giveKit(p: Player) {
   p.armor = 0;
   armorLevel.delete(p.id);
   gold.set(p.id, START_GOLD);
-  p.setModel(operatorModel(p.name));
   p.color = NAME_COLOURS[hash(p.name) % NAME_COLOURS.length];
 }
 

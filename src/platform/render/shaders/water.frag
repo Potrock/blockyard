@@ -66,6 +66,24 @@ vec4 traceSSR(vec3 origin, vec3 dir) {
   return vec4(0.0);
 }
 
+#ifdef PERFORMANCE_MODE
+// A single translucent pass. Keep a rippling horizon reflection and the view through the
+// surface without copying the full scene into a floating-point refraction texture.
+void main() {
+  vec3 view = normalize(-vRelPos);
+  vec2 ripple = texture(uNoise, vWorldPos.xz * 0.046 + vec2(0.014, -0.009) * uTime).rg - 0.5;
+  vec3 normal = normalize(vNormal + vec3(ripple.x, 0.0, ripple.y) * 0.18);
+  float edge = 1.0 - abs(dot(normal, view));
+  float fresnel = 0.08 + 0.86 * edge * edge * edge;
+  vec3 r = reflect(-view, normal);
+  vec3 sky = skyRadiance(normalize(vec3(r.x, max(r.y, 0.015), r.z)));
+  vec3 light = uAmbientSky + uLightColor * (0.16 * saturate(uLightDir.y));
+  vec3 deep = vec3(0.05, 0.21, 0.26) * light * (0.25 + 0.75 * vLight.x * vLight.x);
+  vec3 color = gl_FrontFacing ? mix(deep, sky, fresnel) : deep;
+  float fade = smoothstep(uFog.y, uFog.z, length(vRelPos));
+  fragColor = vec4(applyFog(color, vRelPos, vWorldPos.y, vLight.x), mix(0.48, 1.0, max(fade, fresnel)));
+}
+#else
 void main() {
   float dist = length(vRelPos);
   vec3 Ng = normalize(vNormal);
@@ -146,3 +164,4 @@ void main() {
   }
   fragColor = vec4(color, 1.0);
 }
+#endif

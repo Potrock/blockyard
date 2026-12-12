@@ -1,8 +1,9 @@
-import { AutoQuality } from '../../src/platform/quality';
-import type { Settings } from '../../src/platform/settings';
+import { AutoQuality, canvasRatio } from '../../src/platform/quality';
+import { preferPerformance, terrainWorkers, toRenderSettings, type Settings } from '../../src/platform/settings';
+import { Particles } from '../../src/platform/render/particles';
 import { check } from './_harness';
 
-const MAX: Settings = { renderDistance: 12, shadows: 'ultra', msaa: true, bloom: true, godrays: true, ssr: true, clouds: true, renderScale: 1, fov: 75, sensitivity: 1, stickSensitivity: 1, invertY: false,
+const MAX: Settings = { performanceMode: false, renderDistance: 12, shadows: 'ultra', msaa: true, bloom: true, godrays: true, ssr: true, clouds: true, renderScale: 1, fov: 75, sensitivity: 1, stickSensitivity: 1, invertY: false,
   touchSensitivity: 1, vibration: true, aimAssist: true, viewBobbing: true, dayMinutes: 20, occlusion: true, autoQuality: true, keys: {}, volume: 1, music: 0.7 };
 
 /** Play `seconds` of frames, each lasting what `ms(level)` says; returns the levels it went through. */
@@ -23,6 +24,40 @@ function run(q: AutoQuality, seconds: number, ms: (level: number) => number): nu
  * the most it shows; at the bottom a retina screen is drawn at one pixel per point.
  */
 export default function quality() {
+  check(preferPerformance(4, 8, false) && preferPerformance(8, 4, false) && preferPerformance(6, undefined, true), 'modest and handheld device hints');
+  check(!preferPerformance(8, 8, false) && !preferPerformance(undefined, undefined, false), 'desktop and unknown hints keep full controls');
+  check(terrainWorkers(2, false, true) === 1 && terrainWorkers(8, true, true) === 2 && terrainWorkers(12, false, false) === 8, 'bounded terrain workers');
+  check(!toRenderSettings({...MAX,webgpu:true,performanceMode:true}).webgpu && toRenderSettings({...MAX,webgpu:true}).webgpu, 'optional detail pass never runs in performance mode');
+  const light = new AutoQuality();
+  const modest = { ...MAX, performanceMode: true };
+  const first = light.apply(modest, 2);
+  const dpr = canvasRatio(first, 3840, 2160);
+  check(dpr * dpr * 3840 * 2160 <= 819201 && first.dpr === 1 && first.settings.renderScale === 0.8, '3D pixel budget at 4K');
+  check(canvasRatio(first, 800, 600) === 0.8 && toRenderSettings(first.settings).renderScale === 1, 'resolution reduction applied exactly once');
+  check(!first.settings.msaa && !first.settings.bloom && !first.settings.ssr && !first.settings.godrays &&
+    !first.settings.clouds && first.settings.shadows === 'off' && modest.shadows === 'ultra', 'performance mode leaves preferences intact');
+  light.frame(450);
+  light.frame(16);
+  check(light.level === 0, 'single hitches ignored');
+  for (let i = 0; i < 5; i++) light.frame(350);
+  check(light.apply(modest, 2).settings.renderScale < 0.8, 'persistent extreme slowness gets help');
+  light.enabled = false;
+  check(light.apply(modest, 2).settings.renderScale === 0.8 && light.apply(MAX, 2).settings.shadows === 'ultra', 'performance mode works independently of automatic quality');
+
+  const particles = new Particles(() => false);
+  const geom = particles.points.geometry;
+  particles.update(0.016);
+  check(!particles.points.visible && Number(geom.drawRange.count) === 0, 'no draw for an idle emitter');
+  particles.burstColor(0, 0, 0, [1, 0, 0], { count: 9, life: 0.01 });
+  particles.burstColor(0, 0, 0, [0, 1, 0], { count: 3, life: 1, glow: 2 });
+  particles.update(0.05);
+  check(Number(geom.drawRange.count) === 3 && geom.attributes.color.getY(0) > 0 && geom.attributes.glow.getX(1) === 2, 'live particles compact with their colors and light');
+  particles.burstColor(300, 0, 0, [0, 0, 1], { count: 1 });
+  particles.update(0.01);
+  check(Number(geom.drawRange.count) === 1 && particles.points.position.x === 300, 'rebasing clears stale points');
+  particles.update(2);
+  check(!particles.points.visible && Number(geom.drawRange.count) === 0, 'last particle retires');
+
   // A slow graphics chip: 50 ms a frame (20 fps) at full settings, each notch 15% cheaper. It settles
   // where frames make about 45 fps or better, and stays there.
   const gpu = new AutoQuality();

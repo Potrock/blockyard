@@ -4,7 +4,7 @@ import type { Worker } from 'node:worker_threads';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { GameDefinition, PlayerAccount } from '../api/types';
 import { decode, encode } from '../net/codec';
-import { CLOSE_FULL, CLOSE_LIMIT, CLOSE_UNKNOWN, ROOM_CODE, type ClientCommand, type WireBatch } from '../net/protocol';
+import { CLOSE_FULL, CLOSE_LIMIT, CLOSE_UNKNOWN, ROOM_CODE, type ClientCommand, type ServerWelcome, type WireBatch } from '../net/protocol';
 import { sanitizeCommand } from '../net/validate';
 import { ADOPTED, PLAYER_DATA } from '../sim/sim';
 import type { Account, Accounts } from './accounts';
@@ -14,7 +14,7 @@ import type { GameHost, Who } from './game';
 import { PrivateStore, RoomCore, type RoomSpec } from './room';
 import type { FromRoom, RoomWorkerData, SmokeWorkerData, ToRoom } from './room-worker';
 import type { Store } from './store';
-import type { PackageEntry } from '../package/link';
+import { PREVIEW_ID, type PackageEntry } from '../package/link';
 import type { GameLibrary } from './library';
 import type { ErrorLog, ErrorSource } from './errors';
 import type { Stats } from './stats';
@@ -165,6 +165,7 @@ export interface GameServer {
 
 /** A running room, wherever it runs (here, or in a worker): what the server tells it. */
 interface RoomLink {
+  updateRules?(code:string):void;
   connect(client: string, who: Who): void;
   command(client: string, cmd: ClientCommand): void;
   /** Who a watching client is, again. */
@@ -180,6 +181,10 @@ interface RoomLink {
 class Room {
   readonly sockets = new Map<string, WebSocket>();
   link: RoomLink | null = null;
+  previewVersion?: string;
+  ruleChanges=0;
+  /** The screen may change while the exact same validated simulation continues running. */
+  previewClient?: ServerWelcome['package'];
   /** Finishing its last run (saving): the next waits for it. */
   stopping: Promise<void> | null = null;
   playing = 0;
@@ -259,7 +264,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
   /** Every cosmetic on the platform: the games' (the library's too) and the platform's own. Kept up to date in place. */
   const catalog = new Map<string, Cosmetic>();
   const refreshCatalog = () => {
-    const all = cosmeticCatalog([...o.games, ...(o.hidden ?? []), ...(o.library?.records().flatMap((r) => (r.current ? [defOf(r.id)!] : [])) ?? [])].filter(Boolean));
+    const all = cosmeticCatalog([...o.games, ...(o.hidden ?? []), ...(o.library?.records().flatMap((r) => (r.current && !PREVIEW_ID.test(r.id) ? [defOf(r.id)!] : [])) ?? [])].filter(Boolean));
     catalog.clear();
     for (const [k, v] of all) catalog.set(k, v);
   };
@@ -267,28 +272,58 @@ export function serve(o: ServeOptions): Promise<GameServer> {
   /** Signed-in connections: their account's id. */
   const accountOf = new Map<string, { id: string; ws: WebSocket }>();
   const auth = o.accounts
-    ? new Auth({ accounts: o.accounts, discord: o.discord, sites: o.sites ?? [], dev: o.dev ?? false, onDelete: (a) => forget(a), catalog, log })
+    ? new Auth({ accounts: o.accounts, editorOrigin: o.library ? new URL(o.library.publicUrl).origin : undefined, discord: o.discord, sites: o.sites ?? [], dev: o.dev ?? false, onDelete: (a) => forget(a), catalog, log })
     : null;
   const uploads = o.library ? new Uploads({ library: o.library, errors: o.errors, stats: o.stats, titleOf: (id) => (defs.has(id) ? defs.get(id)!.title : undefined), accounts: o.accounts, auth, uploaders: o.uploaders ?? [], admins: o.admins ?? [], limits: o.uploadLimits, terms: o.uploadTerms, sites: o.sites ?? [], dev: o.dev ?? false, log }) : null;
   // A game from the library changed (a new version, say): its cosmetics are what may be worn.
-  if (o.library) o.library.onChange = () => refreshCatalog();
+  if (o.library) o.library.onChange = (id, sameServerAs, hotCode) => {
+    if (!PREVIEW_ID.test(id)) return refreshCatalog();
+    const version = o.library!.record(id)?.current ?? null;
+    const replacement = sameServerAs && packagedEntry(id);
+    let continuity=!!hotCode;
+    // Only the draft's disposable rooms follow a new build. Regular rooms remain pinned.
+    for (const room of [...rooms.values()]) {
+      if (room.def.id !== id || room.previewVersion === version) continue;
+      if (replacement && room.link && room.previewVersion === sameServerAs && (!hotCode || (room.link.updateRules && room.ruleChanges < 48))) {
+        if(hotCode){room.ruleChanges++;room.link.updateRules!(hotCode);}
+        const { version, modules, client } = replacement;
+        room.previewClient = { version, modules, client };
+        room.previewVersion = version;
+        continue;
+      }
+      continuity=false;
+      rooms.delete(room.key);
+      for (const socket of room.sockets.values()) socket.close(4012, 'Preview updated');
+      void stop(room);
+    }
+    uploads?.changed(id,continuity && version ? 'rules:'+version : version);
+  };
   // Compiled once: each room's worker gets the module (no compiling per room).
   let engine: WebAssembly.Module | null = null;
 
   const running = () => [...rooms.values()].filter((r) => r.link).length;
   /** A room of an uploaded game's (from the library, not built in). */
   const uploaded = (r: Room) => !defs.has(r.def.id);
-  /**
-   * Whether another room of `def` may start: the uploaded games' pool, and this machine's rooms (an
-   * uploaded game's in the sandbox doesn't take one of those). Why not, or null.
-   */
-  const full = (def: GameDefinition) => {
+  /** Admit a new run. Keep warm rooms until their pool fills, then reclaim the oldest empty
+   * public world. A watcher on the home screen counts as connected, and invite rooms and
+   * temporary copies keep their full grace period even at capacity. */
+  const admit = (room: Room) => {
     const live = [...rooms.values()].filter((r) => r.link);
-    const isUploaded = !defs.has(def.id);
-    if (isUploaded && live.filter(uploaded).length >= limits.uploadedRooms) return UPLOADED_BUSY;
-    const here = live.filter((r) => !(o.sandbox && uploaded(r))).length;
-    if (!(isUploaded && o.sandbox) && here >= limits.rooms) return BUSY;
-    return null;
+    const local = (r: Room) => !o.sandbox || !uploaded(r);
+    const needsUpload = uploaded(room) && live.filter(uploaded).length >= limits.uploadedRooms;
+    const needsLocal = local(room) && live.filter(local).length >= limits.rooms;
+    if (needsUpload || needsLocal) {
+      // The same slot must meet both limits when uploaded rooms run on this host.
+      const idle = live
+        .filter((r) => r.keeps && r.sockets.size === 0 && (!needsUpload || uploaded(r)) && (!needsLocal || local(r)))
+        .sort((a, b) => a.emptySince - b.emptySince)[0];
+      if (!idle) return needsUpload ? UPLOADED_BUSY : BUSY;
+      const saving = stop(idle);
+      // The slot is reserved now. Its new worker can only boot after the old one exits.
+      room.stopping = room.stopping ? Promise.all([room.stopping, saving]).then(() => {}) : saving;
+    }
+    rooms.set(room.key, room);
+    return room;
   };
 
   /** Start a room's game: in a worker of its own, or here. */
@@ -299,12 +334,16 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     if (version) {
       room.def = defOf(room.def.id) ?? room.def;
       spec.package = o.library!.spec(version);
+      if (PREVIEW_ID.test(room.def.id)) {
+        room.previewVersion = version.version;
+        room.previewClient = undefined;
+      }
     }
     // An uploaded game, on a server with a sandbox: its room runs there.
     if (version && o.sandbox) return inSandbox(room, spec, version.dir, room.stopping ?? Promise.resolve());
     if (o.worker) return inWorker(room, spec, room.stopping ?? Promise.resolve());
     let shared = stores.get(room.def.id);
-    if (!shared && o.store) stores.set(room.def.id, (shared = o.store(room.def.id)));
+    if (!shared && o.store && !room.previewVersion) stores.set(room.def.id, (shared = o.store(room.def.id)));
     const core = new RoomCore(room.def, spec, o.wasm, shared && !room.keeps ? new PrivateStore(shared, false) : shared, {
       send: (client, text) => room.send(client, text),
       counts: (playing, watching) => {
@@ -317,7 +356,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     });
     return {
       host: core.host,
-      connect: (c, who) => core.connect(c, who),
+      connect: (c, who) => core.connect(c, who, room.previewClient),
       command: (c, cmd) => core.command(c, cmd),
       identify: (c, who) => core.identify(c, who),
       disconnect: (c) => core.disconnect(c),
@@ -334,7 +373,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     const exit = new Promise<void>((done) => {
       void after.then(() => {
         engine ??= new WebAssembly.Module(o.wasm);
-        worker = o.worker!({ spec, wasm: engine, storeFile: o.storeFile?.(room.def.id) ?? null, own: !room.keeps });
+        worker = o.worker!({ spec, wasm: engine, storeFile: room.previewVersion ? null : o.storeFile?.(room.def.id) ?? null, own: !room.keeps });
         // The watchdog: a room that hasn't started in STARTING seconds, or has gone quiet for STUCK
         // (its game in a loop that never ends, say), is stopped, and its players told.
         const born = performance.now();
@@ -356,8 +395,8 @@ export function serve(o: ServeOptions): Promise<GameServer> {
             room.playing = m.playing;
             room.watching = m.watching;
           } else if (m.t === 'log') room.log(m.line);
-          else if (m.t === 'achieve') o.accounts?.achieve(m.account, room.def.id, m.id);
-          else if (m.t === 'grant' && m.id.startsWith(`${room.def.id}:`)) o.accounts?.own(m.account, m.id);
+          else if (m.t === 'achieve' && !room.previewVersion) o.accounts?.achieve(m.account, room.def.id, m.id);
+          else if (m.t === 'grant' && !room.previewVersion && m.id.startsWith(`${room.def.id}:`)) o.accounts?.own(m.account, m.id);
           else if (m.t === 'failed') failed(room, link, m.text);
         });
         worker.on('error', (err: Error) => failed(room, link, err.stack ?? err.message));
@@ -371,7 +410,8 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     });
     const link: RoomLink = {
       host: null,
-      connect: (c, who) => post({ t: 'connect', client: c, who }),
+      updateRules: code=>post({t:'rules',code}),
+      connect: (c, who) => post({ t: 'connect', client: c, who, preview: room.previewClient }),
       command: (c, cmd) => post({ t: 'command', client: c, cmd }),
       identify: (c, who) => post({ t: 'identify', client: c, who }),
       disconnect: (c) => post({ t: 'disconnect', client: c }),
@@ -481,7 +521,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     const post = (m: ToRoom) => (started ? sandbox.send(run, m) : queue.push(m));
     const exit = new Promise<void>((done) => {
       void after.then(async () => {
-        const shared = storeOf(room.def.id);
+        const shared = room.previewVersion ? undefined : storeOf(room.def.id);
         const snapshot: StoreSnapshot = { world: keeps ? (shared?.world() ?? null) : null, players: keeps ? (shared?.players?.() ?? {}) : {}, data: [...(shared?.data() ?? new Map())], keeps };
         // (From the snapshot on, the other rooms' changes to the game's data: held until it's started.)
         const others = hearing.get(room.def.id) ?? hearing.set(room.def.id, new Set()).get(room.def.id)!;
@@ -508,8 +548,8 @@ export function serve(o: ServeOptions): Promise<GameServer> {
                 room.playing = m.playing;
                 room.watching = m.watching;
               } else if (m.t === 'log') room.log(m.line);
-              else if (m.t === 'achieve') o.accounts?.achieve(m.account, room.def.id, m.id);
-              else if (m.t === 'grant' && m.id.startsWith(`${room.def.id}:`)) o.accounts?.own(m.account, m.id);
+              else if (m.t === 'achieve' && !room.previewVersion) o.accounts?.achieve(m.account, room.def.id, m.id);
+              else if (m.t === 'grant' && !room.previewVersion && m.id.startsWith(`${room.def.id}:`)) o.accounts?.own(m.account, m.id);
               else if (m.t === 'failed') failed(room, link, m.text);
             },
             store: (c) => {
@@ -552,7 +592,8 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     });
     const link: RoomLink = {
       host: null,
-      connect: (c, who) => post({ t: 'connect', client: c, who }),
+      updateRules: code=>post({t:'rules',code}),
+      connect: (c, who) => post({ t: 'connect', client: c, who, preview: room.previewClient }),
       command: (c, cmd) => post({ t: 'command', client: c, cmd }),
       identify: (c, who) => post({ t: 'identify', client: c, who }),
       disconnect: (c) => post({ t: 'disconnect', client: c }),
@@ -606,12 +647,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     if ([...rooms.values()].filter((r) => r.creator === address && r.link).length >= limits.roomsPerAddress) {
       return { code: CLOSE_LIMIT, reason: 'You have too many games of your own going: leave one first' };
     }
-    const busy = full(def);
-    if (busy) return busy;
-    if (room) return room;
-    const made = new Room(def, code, address, roomLog(key, def));
-    rooms.set(key, made);
-    return made;
+    return admit(room ?? new Room(def, code, address, roomLog(key, def)));
   }
 
   /**
@@ -627,15 +663,11 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     if (pick) return pick;
     const first = copies.find((r) => r.shard === 1);
     if (first?.link && (!def.instances || !o.worker)) return { code: CLOSE_FULL, reason: 'This game is full' };
-    const busy = full(def);
-    if (busy) return busy;
-    if (first && !first.link) return first;
+    if (first && !first.link) return admit(first);
     let shard = first ? 2 : 1;
     while (copies.some((r) => r.shard === shard)) shard++;
     const instance = shard === 1 ? 'public' : `public-${shard}`;
-    const made = new Room(def, instance, null, roomLog(`${def.id}/${instance}`, def), shard);
-    rooms.set(made.key, made);
-    return made;
+    return admit(new Room(def, instance, null, roomLog(`${def.id}/${instance}`, def), shard));
   }
 
   /**
@@ -651,6 +683,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
       accountOf.delete(client);
       a.ws.close(4003, 'Your account was deleted');
     }
+    uploads?.forget(account.id);
     o.stats?.forgetAccount(account.id);
     if (!o.store) return;
     // Every game's data: the built-in ones' and the uploaded ones' (kept here too).
@@ -674,6 +707,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://server').pathname;
     res.setHeader('Access-Control-Allow-Origin', '*');
+    if(path==='/community'&&auth&&o.accounts)return void o.accounts.community.handle(req,res,auth,{builtIn:o.games,game:defOf,library:o.library,privateRooms:!!o.worker});
     if (path === '/tickets' && auth) return void ticketRoute(req, res);
     if (path === '/errors') return void errorRoute(req, res);
     if (path.startsWith('/avatars/')) return void avatarRoute(res, path.slice('/avatars/'.length));
@@ -715,9 +749,10 @@ export function serve(o: ServeOptions): Promise<GameServer> {
    * A player's account as games see it: their avatar by way of this server (`/avatars/<id>`), so
    * no game learns their Discord id from its address.
    */
-  function playerAccount(a: Account): PlayerAccount {
+  function playerAccount(a: Account,game:string): PlayerAccount {
     const base = o.publicUrl ?? o.library?.publicUrl ?? `http://localhost:${listening}`;
-    return { id: a.id, name: a.name, avatar: a.avatar ? `${base}/avatars/${a.id}` : null };
+    const passes=o.accounts?.community.passes(a.id,game);
+    return { id: a.id, name: a.name,...(passes?.length?{passes}:{}), avatar: a.avatar ? `${base}/avatars/${a.id}` : null };
   }
 
   /** `GET /avatars/<account>`: an account's Discord avatar, fetched (and kept a while) by the server. */
@@ -798,8 +833,9 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     const id = `c${nextClient++}`;
     // Signed in: by the session cookie (a page of the site's), or by a room ticket (an uploaded
     // game's screen, in a sandboxed frame that has no cookie: see `tickets`).
-    let account = ticketed(req, room.def.id) ?? auth?.who(req) ?? null;
-    const who: Who = account ? { account: playerAccount(account), achieved: o.accounts!.achievedIn(account.id, room.def.id), look: o.accounts!.look(account.id), owned: ownedIn(account.id, room.def.id) } : { account: null };
+    // Test runs use the avatar from the screen, without account progress or rewards.
+    let account = PREVIEW_ID.test(room.def.id) ? null : ticketed(req, room.def.id) ?? auth?.who(req) ?? null;
+    const who: Who = account ? { account: playerAccount(account,room.def.id), achieved: o.accounts!.achievedIn(account.id, room.def.id), look: o.accounts!.look(account.id), owned: ownedIn(account.id, room.def.id) } : { account: null };
     if (account) accountOf.set(id, { id: account.id, ws });
     room.sockets.set(id, ws);
     room.link ??= start(room);
@@ -839,15 +875,16 @@ export function serve(o: ServeOptions): Promise<GameServer> {
         return;
       }
       // A guest can't be a name an account holds; a signed-in player plays as their account's name.
+      if(cmd.t==='start' && o.accounts && !o.accounts.community.allowed(account?.id,room.def.id,o.library))return ws.close(4003,'Get access from Community in your account menu.');
       if (cmd.t === 'start' && !account && o.accounts?.nameHeld(cmd.name ?? 'Player')) cmd = { ...cmd, name: `${cmd.name ?? 'Player'} (guest)` };
       if (cmd.t === 'start' && account && o.accounts) {
         // (Their name and look, too, as they are now: either may have changed on the home page.)
         account = o.accounts.get(account.id) ?? account;
-        room.link?.identify(id, { account: playerAccount(account), look: o.accounts.look(account.id) });
+        room.link?.identify(id, { account: playerAccount(account,room.def.id), look: o.accounts.look(account.id) });
       }
       room.link?.command(id, cmd);
       // A play (for the stats): from their first start until they leave.
-      if (cmd.t === 'start' && play === null) play = o.stats?.start(room.def.id, account?.id ?? null) ?? null;
+      if (cmd.t === 'start' && play === null && !room.previewVersion) play = o.stats?.start(room.def.id, account?.id ?? null) ?? null;
       if (cmd.t === 'start') room.log(`${id} plays as ${account ? `${account.name} (${account.id})` : `${cmd.name ?? 'Player'} (a guest)`}`);
     });
     ws.on('close', () => {
@@ -896,11 +933,14 @@ export function serve(o: ServeOptions): Promise<GameServer> {
             clearInterval(counting);
             for (const ws of wss.clients) ws.terminate();
             wss.close();
+            uploads?.stopStreams();
+            o.accounts?.community.stopStreams();
             http.close(async () => {
               await Promise.all([...rooms.values()].map((r) => stop(r)));
               for (const s of stores.values()) s.close();
               stores.clear();
               o.stats?.flush();
+              uploads?.close();
               o.accounts?.close();
               done();
             });

@@ -76,6 +76,7 @@ export class MyGamesPanel {
   private list = h('div.mygames-list');
   private result = h('div.mygames-result');
   private drop = h('div.mygames-drop');
+  private studio = h('div.mygames-drop-actions');
   private asId = h('input.mygames-id', { type: 'text', placeholder: 'its id (optional)', maxlength: '32', spellcheck: false, autocomplete: 'off' }) as HTMLInputElement;
   private token = h('div.mygames-token');
   /** Before the upload area: why they can't upload, the terms to accept, what they use. */
@@ -108,6 +109,7 @@ export class MyGamesPanel {
         this.asId,
       ),
       folder,
+      this.studio,
       zip,
     );
     this.drop.addEventListener('dragover', (e) => {
@@ -140,13 +142,23 @@ export class MyGamesPanel {
   }
 
   /** Show it, for the game server at `http` (its web address). */
-  show(http: string) {
+  show(http: string, draft?: { zip: Uint8Array; name: string }) {
     this.http = http;
+    this.studio.replaceChildren();
+    if (draft) {
+      this.tab = 'mine';
+      this.asId.value = '';
+      this.result.replaceChildren();
+      const submit = h('button.mygames-button.primary', { onclick: () => void this.upload(draft.zip, draft.name) }, 'Upload ' + draft.name);
+      this.studio.append(submit, h('span.mygames-drop-note', {}, 'A matching game ID updates your existing game.'));
+    }
+    this.drop.classList.add('hidden'); // Wait for this account’s current upload permissions and terms.
     this.root.classList.remove('hidden');
     void this.refresh();
   }
 
   close() {
+    this.studio.replaceChildren();
     this.root.classList.add('hidden');
   }
 

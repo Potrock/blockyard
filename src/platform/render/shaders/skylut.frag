@@ -87,6 +87,19 @@ void main() {
   // Pull the horizon toward a cool white (multiple scattering the single-scatter model misses).
   float hz = exp(-abs(rd.y) * 9.0);
   col = mix(col, luma(col) * vec3(0.86, 0.95, 1.12), 0.4 * hz);
-  col *= 1.0 + below * 1.6;
+  // Shape the large colour masses here, so reflections, fog and the cheapest
+  // graphics tier inherit the same palette without another full-screen pass.
+  float day = smoothstep(-0.07, 0.35, uSunDir.y);
+  float daylight = smoothstep(-0.18, 0.04, uSunDir.y);
+  float warm = 1.0 - smoothstep(0.03, 0.55, uSunDir.y);
+  float elevation = pow(rd.y, 0.65);
+  vec3 morning = mix(vec3(1.66, 0.67, 0.37), vec3(0.15, 0.12, 0.37), smoothstep(0.02, 0.68, elevation));
+  vec3 noon = mix(vec3(0.48, 1.43, 2.18), vec3(0.023, 0.15, 0.73), elevation);
+  vec3 night = mix(vec3(0.044, 0.065, 0.155), vec3(0.006, 0.01, 0.046), elevation);
+  vec3 painted = mix(night, mix(morning, noon, day), daylight);
+  float facing = max(dot(rd, uSunDir), 0.0);
+  painted += vec3(1.0, 0.67, 0.36) * pow(facing, 10.0) * (0.13 + warm * 0.7) * daylight;
+  col = mix(painted, col / (1.0 + luma(col) * 0.45), 0.25);
+  col *= 1.0 + below * 0.88;
   fragColor = vec4(max(col, vec3(0.0)), 1.0);
 }

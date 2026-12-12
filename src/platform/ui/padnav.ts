@@ -2,7 +2,7 @@
 const CONTROLS = 'button:not(:disabled), a[href], input[type=range], label.toggle, [data-pad]';
 
 /** The first of these on show is where the highlight starts. */
-const FIRST = ['.menu-entry.active', '.result-buttons .btn.primary', '.menu-entry', '.btn.primary', '.pause-item.primary', '.home-play', '.inv-cell'];
+const FIRST = ['.menu-entry.active', '.result-buttons .btn.primary', '.menu-entry', '.btn.primary', '.pause-item.primary', '.directory-filter[aria-pressed=true]', '.home-play', '.inv-cell'];
 
 type Dir = 'Up' | 'Down' | 'Left' | 'Right';
 
@@ -117,7 +117,11 @@ export class PadNav {
 
   /** The controls on show in the top screen: nothing covers them (or, scrolled out of sight, they're in a screen that shows some). */
   private controls(): HTMLElement[] {
-    const shown = [...this.root.querySelectorAll<HTMLElement>(CONTROLS)].filter((el) => el.getClientRects().length > 0);
+    // A modal already makes the rest of the page inert. Its grid may clip a card's centre
+    // inside the viewport. Keep those cards reachable so focus can scroll them into view.
+    const modal = this.root.querySelector('dialog[open]');
+    const shown = [...(modal ?? this.root).querySelectorAll<HTMLElement>(CONTROLS)].filter((el) => el.getClientRects().length > 0);
+    if (modal) return shown;
     const w = window.innerWidth;
     const h = window.innerHeight;
     const open: HTMLElement[] = [];

@@ -25,7 +25,13 @@ mat4 boneMatrix(float i) {
 
 // The vertex's bones blended, in the mesh's own space: its position and normal as they move it.
 mat4 skinMatrix() {
-  mat4 m = skinWeight.x * boneMatrix(skinIndex.x) + skinWeight.y * boneMatrix(skinIndex.y) + skinWeight.z * boneMatrix(skinIndex.z) + skinWeight.w * boneMatrix(skinIndex.w);
+  // Every Blockyard character vertex follows a single joint. Avoid fetching three more
+  // matrices (twelve texture reads) in both the main and shadow passes for these vertices.
+  // Imported models can still blend all four influences.
+  mat4 m = skinWeight.x * boneMatrix(skinIndex.x);
+  if (any(notEqual(skinWeight.yzw, vec3(0.0)))) {
+    m += skinWeight.y * boneMatrix(skinIndex.y) + skinWeight.z * boneMatrix(skinIndex.z) + skinWeight.w * boneMatrix(skinIndex.w);
+  }
   return bindMatrixInverse * m * bindMatrix;
 }
 #endif

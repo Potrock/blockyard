@@ -27,6 +27,8 @@ export interface BuildOptions {
   id?: string;
   /** Built for a development server: `import.meta.env.DEV` is true (games' debugging hooks). */
   dev?: boolean;
+  /** Only for the editor's isolated, already materialized game/ tree with its own parent package.json. */
+  staged?: boolean;
 }
 
 export interface BuiltGame {
@@ -64,6 +66,7 @@ interface Build {
 /** Build the game in `folder`; throws a `BuildError` listing what's wrong with it. */
 export async function buildGame(folder: string, o: BuildOptions): Promise<BuiltGame> {
   if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new BuildError([`${folder}: not a folder`]);
+  if (o.staged) return buildFrom(realpathSync(folder), o);
   // Built from a copy of its own, so nothing round the folder counts (a package.json or tsconfig.json
   // above it would change esbuild's output): the same folder builds the same version anywhere.
   const staging = mkdtempSync(join(tmpdir(), 'blockyard-build-'));
@@ -252,6 +255,7 @@ async function bundle(b: Build, side: Side, entry: string): Promise<{ code: stri
       metafile: true,
       format: 'esm',
       platform: 'neutral',
+      legalComments: 'inline',
       target: 'es2022',
       // The default `neutral` main fields are none; a game has no packages anyway.
       mainFields: ['module', 'main'],

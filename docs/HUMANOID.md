@@ -11,10 +11,9 @@ rest its own way (see *Other skeletons*).
 The engine draws the figure and knows the rig (its joints, how they map onto the model's own
 skeleton, the model's clips); it doesn't know guns, swords or stances. Those are the kit's.
 
-The platform's own characters (`Models.character`: players' avatars, and a game's people and
-monsters) are built to it on each screen, in code (`src/platform/character/build.ts`), the way Call
-of Blocky's fighters and Blockfront's troopers are built to files by their tools: micro-voxels at 26
-a metre, a part per joint, one mesh skinned rigidly on the joints, fists round `gripR` / `gripL`.
+Blockyard builds avatars and `Models.character` on each screen at 26 micro-voxels per metre. The body, clothing and articulated hands share one rigidly skinned mesh. See [avatar outfits](PLATFORM.md#dressing-the-player) for game uniforms and [Studio](STUDIO.md) to try poses, lighting and both levels of detail.
+
+Generated figures switch to the distant mesh beyond 23 metres and back inside 19 metres. The shared skeleton keeps the gait and accessories in place. Smaller details such as moving fingers, eyelids and cloth use additional joints on the near mesh. Imported models need only the standard joints below.
 
 ## Frame
 
@@ -73,15 +72,9 @@ open gaps. Round the ends, or let a part overlap its neighbour.
 
 ## Hands
 
-Both hands are modelled as fists that hold something, since a fighter always does.
+Generated hands have four fingers and an opposed thumb, with a relaxed pose for empty hands. The same skin, glove, cuff and sleeve are used in first and third person. `gripR` and `gripL` are attachment points with +z forward and +y up in the rest pose. Keep them when bringing a custom character into the engine.
 
-- **Right hand (firing hand):** it grips a pistol grip that runs up and down through the fist.
-- **Left hand (support hand):** it grips a bar that runs forward and back (a handguard or pump).
-
-`gripR` and `gripL` are empty nodes at the centre of each fist's hold. In the rest pose their
-axes line up with the world's: an item held there points forward (+z) with its up along +y. The
-figures kit lines up a gun's `grip` point with `gripR` and its `grip2` with `gripL`, and bends the
-arms to reach them.
+The generated rig includes `wave`, `nod`, `tip_hat`, `standoff`, `victory`, `point`, `push` and `collect`. The nearby figure uses small leg adjustments for uneven ground and blends back to its gait when it leaves the surface. Eyelids and brows move on the detailed rig. Use `player.animate('point', { layer: 'upper', fade: 0.12 })` to keep walking while gesturing. Trigger a gesture with `player.animate('wave')`. Use `player.avatarStyle.poses` in the shared game definition to tune posture without changing the player's look.
 
 ## Materials
 

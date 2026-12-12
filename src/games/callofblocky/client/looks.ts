@@ -1,6 +1,7 @@
 import { HeldModels, type GunHold, type HoldSpec, type ItemLook } from '@platform';
 import type { Client } from '@platform/client';
 import { GUNS } from '../models';
+import { OUTFITS } from '../meta';
 import { FIGHTERS } from '../models/fighters';
 import chopper from '../models/chopper.glb?url';
 import hellstorm from '../models/hellstorm.glb?url';
@@ -45,7 +46,7 @@ const FP_HOLDS: Record<string, GunHold> = {
 /** A gun: its model, its icon (the kill feed shows it side on), how it sits in first person, and the rest of its look. */
 const gun = (id: string, look: ItemLook, hold?: Partial<HoldSpec>): ItemLook => ({
   icon: { gltf: url(id) },
-  hold: { style: 'gun', model: HeldModels.gltf(url(id)), gun: FP_HOLDS[id] ?? FP, ...hold },
+  hold: { style: 'gun', model: HeldModels.gltf(url(id), { finish: { edge: '#b5d9ff', strength: .56 } }), gun: FP_HOLDS[id] ?? FP, ...hold },
   ...look,
 });
 
@@ -75,7 +76,7 @@ export const LOOKS: Record<string, ItemLook> = {
   katana: {
     icon: { gltf: url('katana') },
     // Rolled onto its side: in the hand the flat of the blade (and its hamon) shows, not the edge.
-    hold: { style: 'sword', model: HeldModels.gltf(url('katana'), { rotation: [0, 0, 90] }) },
+    hold: { style: 'sword', model: HeldModels.gltf(url('katana'), { rotation: [0, 0, 90], finish: { edge: '#ffda98' } }) },
     sounds: { use: 'katana', hit: 'katana_hit' },
   },
   frag: lethal('frag', [0, 0, -2], { sounds: { draw: 'pin', use: 'toss', hit: 'clink' } }),
@@ -91,9 +92,9 @@ export const STREAK_LOOKS: Record<string, ItemLook> = { hellstorm: { icon: { glt
 
 /**
  * The outfits, which the server names like items (`outfit_bowler`: in the loadout, on a level-up;
- * see `progression.ts`): each its fighter's picture.
+ * see `progression.ts`): each dressed on the local avatar, with a model fallback.
  */
-export const OUTFIT_LOOKS: Record<string, ItemLook> = Object.fromEntries(FIGHTERS.map((f) => [`outfit_${f.id}`, { icon: { gltf: f.url } }]));
+export const OUTFIT_LOOKS: Record<string, ItemLook> = Object.fromEntries(OUTFITS.map((o, i) => [`outfit_${o.id}`, { icon: { gltf: FIGHTERS[i].url, uniform: o.uniform } }]));
 
 /** Each weapon's look on this screen, each outfit's and each killstreak's (in `setup`, before anything's shown). */
 export function defineLooks(client: Client) {

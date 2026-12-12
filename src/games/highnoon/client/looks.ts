@@ -23,7 +23,7 @@ export const LOOKS: Record<string, ItemLook> = {
     hold: {
       style: 'gun',
       stance: 'pistol',
-      model: HeldModels.gltf(revolverUrl),
+      model: HeldModels.gltf(revolverUrl, { finish: { edge: '#ffcb77', strength: .56 } }),
       scale: 1.2,
       gun: {
         hands: 1,
@@ -52,7 +52,7 @@ export const LOOKS: Record<string, ItemLook> = {
     hold: {
       style: 'gun',
       stance: 'rifle',
-      model: HeldModels.gltf(rifleUrl),
+      model: HeldModels.gltf(rifleUrl, { finish: { edge: '#ffd8a5', strength: .38 } }),
       gun: {
         fist: [0.22, -0.24, -0.5],
         barrel: [-0.08, 0.04, -1],

@@ -74,9 +74,20 @@ export class PauseMenu {
       this.onChange({ ...s });
     };
 
+    const graphicsSliders: (() => void)[] = [];
     const slider = (label: string, key: keyof Settings, min: number, max: number, step: number, fmt: (v: number) => string) => {
       const val = h('span.value', {}, fmt(s[key] as number));
       const input = h('input', { type: 'range', min, max, step, value: String(s[key]) }) as HTMLInputElement;
+      if (key === 'renderScale' || key === 'renderDistance') {
+        const sync = () => {
+          const cap = s.performanceMode ? (key === 'renderScale' ? 0.8 : 6) : max;
+          input.max = String(cap);
+          input.value = String(Math.min(s[key], cap));
+          val.textContent = fmt(Number(input.value));
+        };
+        graphicsSliders.push(sync);
+        sync();
+      }
       input.addEventListener('input', () => {
         const v = Number(input.value);
         val.textContent = fmt(v);
@@ -176,29 +187,39 @@ export class PauseMenu {
     });
 
     const group = (title: string, ...rows: (HTMLElement | null)[]) => h('section.set-group', {}, h('h3', {}, title), ...rows);
+    const performanceToggle = toggle('Performance mode', 'performanceMode', 'Lighter water and lighting. Caps resolution at 80% and ordinary worlds at 6 chunks.');
+    const effects = h('div.toggles', {},
+      toggle('Anti-aliasing (MSAA)', 'msaa'),
+      toggle('Bloom', 'bloom'),
+      toggle('God rays', 'godrays'),
+      toggle('Water reflections', 'ssr'),
+      toggle('Clouds', 'clouds'),
+      navigator.gpu ? toggle('WebGPU detail', 'webgpu', 'Experimental adaptive sharpening. Uses extra GPU time.') : null,
+    );
+    const shadowRow = h('div.row', {}, h('span.name', {}, 'Shadows'), seg);
+    const refreshGraphics = () => {
+      for (const sync of graphicsSliders) sync();
+      for (const section of [shadowRow, effects]) {
+        section.style.display = s.performanceMode ? 'none' : '';
+      }
+    };
+    performanceToggle.addEventListener('change', refreshGraphics);
+    refreshGraphics();
     const tabBodies: Record<Tab, HTMLElement | null> = {
       graphics: h(
         'div.tab-body',
         {},
         group(
           'Quality',
-          h('div.toggles.single', {}, toggle('Auto quality', 'autoQuality', 'Lowers the settings below while frames are slow')),
-          h('div.row', {}, h('span.name', {}, 'Shadows'), seg),
+          h('div.toggles.single', {}, performanceToggle, toggle('Auto quality', 'autoQuality', 'Lowers graphics quality while frames are slow')),
+          shadowRow,
           slider('Resolution', 'renderScale', 0.4, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
           slider('Render distance', 'renderDistance', 4, 24, 1, (v) => `${v} chunks`),
         ),
         group(
           'Effects',
-          h(
-            'div.toggles',
-            {},
-            toggle('Anti-aliasing (MSAA)', 'msaa'),
-            toggle('Bloom', 'bloom'),
-            toggle('God rays', 'godrays'),
-            toggle('Water reflections', 'ssr'),
-            toggle('Clouds', 'clouds'),
-            toggle('Cave culling', 'occlusion'),
-          ),
+          effects,
+          h('div.toggles.single', {}, toggle('Cave culling', 'occlusion')),
         ),
       ),
       controls: h(

@@ -6,7 +6,8 @@
 import { isHandheld } from './platform/settings';
 import type { FrameToShell, ShellToFrame } from './platform/client/frame-protocol';
 import { RemoteTitle } from './platform/client/remote-title';
-import { reportErrors } from './platform/client/errors';
+import { PREVIEW_ID } from './platform/package/link';
+import { report, reportErrors } from './platform/client/errors';
 import { keepWith } from './platform/client/storage';
 import { Runtime } from './platform/runtime';
 import { invite } from './platform/ui/home';
@@ -75,8 +76,20 @@ window.addEventListener('message', (e) => {
   else title.receive(m);
   if (m.t === 'init' && !started) {
     started = true;
+    const params = new URLSearchParams(location.search);
+    if (PREVIEW_ID.test(params.get('game') ?? '')) {
+      Runtime.resumePreview = params.has('resumePreview');
+      Runtime.previewError = (err) => {
+        document.exitPointerLock?.();
+        shell({t:'previewError', text: String(err).slice(0,400)});
+      };
+    }
     for (const [key, value] of Object.entries(m.kept)) kept.set(key, value);
     Runtime.start(canvas, ui, games, [], { title }).catch((err: unknown) => {
+      if (Runtime.previewError) {
+        report('frame', err);
+        Runtime.previewError(err);
+      }
       console.error(err);
       title.failed(err instanceof Error ? err.message : String(err), () => {});
     });

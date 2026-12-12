@@ -1,5 +1,6 @@
 import { defineClient } from '@platform/client';
 import { effects, figures, firstPerson, hud, items, sounds } from '@platform/client/kits';
+import { scenery, wind } from './client/scenery';
 import { defineLooks } from './client/looks';
 import { defineSounds } from './client/sounds';
 import { GUN_RULES, shared } from './shared';
@@ -11,6 +12,8 @@ import { GUN_RULES, shared } from './shared';
  * and sounds (`client/looks.ts`), and its voices (`client/sounds.ts`).
  */
 export default defineClient(shared, {
+  scenery,
+  frame: wind,
   kits: [items.guns(GUN_RULES), ...sounds.standard(), ...firstPerson.standard(), figures.humanoid(), hud.gunner(), effects.gunfire()],
   setup(client) {
     defineLooks(client);

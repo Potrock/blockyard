@@ -22,6 +22,8 @@ export interface AuthOptions {
   sites: string[];
   /** A development server: `GET /auth/dev?name=Ann` signs in as a made-up account. */
   dev: boolean;
+  /** Only the pending editor sign-in may return directly to the game server. */
+  editorOrigin?: string;
   /** Everything kept for an account is going (`DELETE /me`): the server clears the games' data for it. */
   onDelete?: (account: Account) => void;
   /** Every cosmetic on the platform (what may be worn: `/me/look`). */
@@ -146,6 +148,8 @@ export class Auth {
       try {
         const u = new URL(asked);
         if (this.allowed(u.origin)) return u.href;
+        if (u.origin === this.o.editorOrigin && u.pathname === '/oauth/authorize' && /^\?request=[\w-]{43}$/.test(u.search))
+          return u.origin + u.pathname + u.search;
       } catch {
         // not a URL
       }

@@ -1,0 +1,599 @@
+import type { CharacterJoint } from './build';
+import type { CharacterLook } from './look';
+
+type P = [number, number, number];
+type Course = [y: number, width: number, depth: number, bevel?: number, x?: number, z?: number];
+type Joint = Exclude<CharacterJoint, 'gripL' | 'gripR'>;
+
+/** Secondary joints ride on the named skeleton. Their offsets are in the parent's frame. */
+export interface DetailJoint {
+  kind: 'digit' | 'eyelids' | 'fringe' | 'brow';
+  parent: Joint;
+  offset: P;
+  turn: number;
+  first: number;
+  end: number;
+}
+
+export interface Patch {
+  part: Joint;
+  colour: string;
+  points: P[];
+}
+
+/**
+ * Faceted pieces in the same 1/26 m units as the body. Broad panels, bevels and recessed bands
+ * catch light even when the character is tiny. Everything shares the body's one material.
+ */
+class Tailor {
+  patches: Patch[] = [];
+  joints: DetailJoint[] = [];
+  part: Joint = 'head';
+
+  constructor(readonly far: boolean) {}
+
+  moving(kind: DetailJoint['kind'], offset: P, turn: number, make: () => void) {
+    const first = this.patches.length;
+    make();
+    if (this.far) return; // Both meshes share the near skeleton. Bind distant cloth to its parent.
+    this.joints.push({ kind, parent: this.part, offset, turn, first, end: this.patches.length });
+  }
+
+  /** Courses run from the bottom to the top. The outline is clockwise looking down. */
+  shape(colour: string | string[], courses: Course[], warp?: (p: P) => P, underside?: string) {
+    const sections = courses.map(([y, width, depth, r = 0, x = 0, z = 0]) => {
+      const a = width / 2;
+      const b = depth / 2;
+      const ring =
+        r && !this.far
+          ? [
+              [-a + r, -b],
+              [a - r, -b],
+              [a, -b + r],
+              [a, b - r],
+              [a - r, b],
+              [-a + r, b],
+              [-a, b - r],
+              [-a, -b + r],
+            ]
+          : [
+              [-a, -b],
+              [a, -b],
+              [a, b],
+              [-a, b],
+            ];
+      return ring.map(([i, k]) => {
+        const p: P = [x + i, y, z + k];
+        return warp ? warp(p) : p;
+      });
+    });
+    const tone = (i: number) => (typeof colour === 'string' ? colour : colour[i]);
+    const add = (colour: string, points: P[]) => this.patches.push({ part: this.part, colour, points });
+    add(underside ?? tone(0), sections[0]);
+    for (let i = 1; i < sections.length; i++) {
+      const lo = sections[i - 1],
+        hi = sections[i];
+      for (let j = 0; j < lo.length; j++) {
+        const k = (j + 1) % lo.length;
+        add(tone(i - 1), [lo[j], hi[j], hi[k], lo[k]]);
+      }
+    }
+    add(tone(sections.length - 2), sections.at(-1)!.slice().reverse());
+  }
+
+  box(colour: string, x: number, y: number, z: number, w: number, h: number, d: number, r = 0, roll = 0, tilt = 0) {
+    const a = Math.cos(roll),
+      b = Math.sin(roll),
+      c = Math.cos(tilt),
+      s = Math.sin(tilt);
+    this.shape(
+      colour,
+      [
+        [-h / 2, w, d, r],
+        [h / 2, w, d, r],
+      ],
+      ([u, v, k]) => {
+        const t = u * b + v * a;
+        return [x + u * a - v * b, y + t * c - k * s, z + t * s + k * c];
+      },
+    );
+  }
+
+  /** Woven pattern on a flat piece of fabric. */
+  diamond(colour: string, x: number, y: number, z: number, radius: number, back = false) {
+    const points: P[] = [
+      [x, y - radius, z],
+      [x + radius, y, z],
+      [x, y + radius, z],
+      [x - radius, y, z],
+    ];
+    this.patches.push({ part: this.part, colour, points: back ? points.reverse() : points });
+  }
+}
+
+const sides = [-1, 1] as const;
+type Look = Required<CharacterLook>;
+
+/** A tapered palm, four independently curled fingers, opposed thumb and cuff. */
+function hand(t: Tailor, look: Look, sign: number, longSleeve: boolean) {
+  const side = sign > 0 ? 'L' : 'R';
+  const covered = look.gloves !== 'bare';
+  const bareTips = !covered || look.gloves === 'fingerless' || look.gloves === 'wraps';
+  const palm = covered ? 'glove' : 'skin';
+  const seam = covered ? 'gloveDark' : 'skinShade';
+  const edge = covered ? 'gloveEdge' : 'skinLight';
+  t.part = ('lowerArm' + side) as Joint;
+  // Close the outside of the hinge as a bent forearm swings away from the sleeve.
+  if (!t.far) t.box(longSleeve ? 'top' : 'skin', 0, 0.05, 0, 3.91, 1.87, 3.91, 0.32);
+  if (covered) {
+    t.shape(
+      [seam, palm, edge],
+      [
+        [-7.05, 4.1, 4.1, 0.39],
+        [-6.59, 4.47, 4.47, 0.34],
+        [-4.48, 4.74, 4.74, 0.36],
+        [-4.14, 4.55, 4.55, 0.35],
+      ],
+    );
+    if (!t.far) {
+      if (look.gloves === 'wraps') {
+        for (let i = 0; i < 3; i++)
+          t.box(i === 1 ? 'gloveEdge' : 'gloveShade', 0, -6.22 + i * 0.67, 0, 4.7, 0.44, 4.72, 0.4, sign * (i - 1) * 0.11);
+      } else {
+        t.box(seam, 0, -5.94, 0, 4.8, 1.08, 4.8, 0.45);
+        t.box('brass', 0.38 * sign, -5.94, 2.46, 1.16, 1.16, 0.23, 0.075, Math.PI / 4);
+        t.diamond('accent', 0.38 * sign, -5.94, 2.59, 0.5);
+        // The closure and stitched return are visible when the wrist turns away.
+        t.box('brass', sign * 2.42, -5.94, 0.35, 0.18, 0.5, 0.5);
+        t.box('brass', -sign * 2.42, -5.94, -0.5, 0.18, 0.5, 0.5);
+        t.box('brass', -sign * 0.48, -5.86, -2.47, 1.34, 1.34, 0.2, 0.09, Math.PI / 4);
+        t.box('accent', -sign * 0.48, -5.86, -2.61, 0.82, 0.82, 0.14, 0.07, Math.PI / 4);
+        if (longSleeve) {
+          t.box('topShade', 0, -3.75, 0, 4.47, 0.48, 4.45, 0.39);
+          t.box('top', 0, -3.31, 0, 4.39, 0.44, 4.38, 0.33);
+          t.box('topShade', 0, -1.36, 0, 4.32, 0.62, 4.38, 0.39, sign * 0.055);
+        }
+        for (let i = -2; i <= 2; i++) {
+          t.box('trim', i * 0.75, -4.84, -2.37, 0.37, 0.11, 0.09);
+          t.box('trim', -sign * 2.37, -4.84, i * 0.75, 0.09, 0.11, 0.37);
+          t.box('trim', i * 0.75, -4.84, 2.37, 0.37, 0.11, 0.09);
+          t.box('trim', sign * 2.37, -4.84, i * 0.75, 0.09, 0.11, 0.37);
+        }
+      }
+    }
+  } else if (longSleeve) {
+    t.box('topShade', 0, -5.95, 0, 4.28, 1.4, 4.28, 0.22);
+    if (!t.far) {
+      t.box('top', 0, -5.85, 0, 4.36, 0.81, 4.36, 0.22);
+      t.box('button', sign * 2.22, -5.82, 0.61, 0.19, 0.49, 0.49);
+    }
+  }
+
+  t.part = ('hand' + side) as Joint;
+  if (t.far) {
+    t.box(palm, 0, -2.17, 0.25, 4.38, 5.13, 4.34);
+    t.box(bareTips ? 'skin' : edge, -sign * 2, -1.96, 0.71, 1.58, 2.68, 2.48);
+    return;
+  }
+  t.shape(
+    [seam, palm, seam, palm],
+    [
+      [-4.78, 2.79, 3.18, 0.5, sign * 0.51, 0.02],
+      [-4.16, 3.14, 3.6, 0.54, sign * 0.45, 0.04],
+      [-1.13, 3.9, 3.98, 0.61, sign * 0.19, 0],
+      [-0.64, 3.83, 3.88, 0.52],
+      [0.82, 3.63, 3.62, 0.46],
+    ],
+  );
+  for (let i = 0; i < 4; i++) {
+    const y = -1.29 - i * 1.01,
+      z = [1.69, 1.86, 1.8, 1.52][i];
+    const w = [3.44, 3.63, 3.49, 3.14][i],
+      x = sign * (0.19 - i * 0.045);
+    const knuckle = look.gloves === 'wraps' ? 'skin' : palm;
+    const light = look.gloves === 'wraps' ? 'skinLight' : edge;
+    t.moving('digit', [sign * 1.58, y, z - 0.28], sign * (0.39 - i * 0.055), () => {
+      t.box(seam, x, y - 0.035, z - 0.25, w + 0.12, 1.08, 1.74, 0.37);
+      t.shape(
+        [bareTips ? 'skinShade' : 'gloveShade', knuckle, light],
+        [
+          [y - 0.48, w - 0.22, 1.35, 0.28, x, z],
+          [y - 0.34, w, 1.63, 0.37, x, z],
+          [y + 0.31, w, 1.65, 0.39, x, z],
+          [y + 0.47, w - 0.26, 1.35, 0.33, x, z],
+        ],
+      );
+      t.box(bareTips ? 'skin' : 'gloveShade', -sign * (1.43 - i * 0.08), y, z - 0.88, 1.56, 0.91, 1.89, 0.4);
+      t.box(bareTips ? 'skinShade' : seam, -sign * (1.34 - i * 0.08), y, z - 1.5, 1.34, 0.83, 1.3, 0.31);
+    });
+  }
+  t.moving('digit', [-sign * 1.32, -0.5, -0.6], -sign * 0.66, () => {
+    t.box(seam, -sign * 1.65, -1.13, 0.09, 1.96, 2.96, 2.18, 0.39, -sign * 0.3, -0.29);
+    t.box(palm, -sign * 1.93, -1.11, 0.38, 1.93, 2.78, 2.13, 0.42, -sign * 0.34, -0.42);
+    t.box(bareTips ? 'skinLight' : edge, -sign * 2.14, -2.02, 1.24, 1.64, 1.87, 1.8, 0.38, -sign * 0.14, -0.66);
+    t.box(bareTips ? 'skin' : palm, -sign * 1.95, -2.53, 1.67, 1.49, 1.33, 1.31, 0.35, -sign * 0.1, -0.47);
+  });
+  if (covered) {
+    t.box('gloveShade', sign * 1.91, -2.42, -0.06, 0.6, 2.76, 2.85, 0.18);
+    t.box('glove', sign * 2.16, -2.32, -0.11, 0.29, 2.51, 2.51, 0.1);
+    for (const z of [-0.77, 0, 0.77]) t.box(edge, sign * 2.31, -2.21, z, 0.13, 1.57, 0.19);
+    if (look.gloves === 'padded') {
+      for (let i = 0; i < 4; i++) t.box('plate', sign * (2.15 - 0.04 * i), -1.29 - i * 1.01, 1.22, 0.79, 0.74, 1.11, 0.21);
+    }
+  }
+}
+
+// The face plane sits at z=6 in head space. Shallow layers keep the eyes readable from the side.
+function expression(t: Tailor, look: Look) {
+  if (look.face === 'skull') return;
+  t.part = 'head';
+  const lips = look.face === 'lipstick';
+  const mouth = lips ? 'lips' : 'mouth';
+  const smile = look.facialHair === 'none' || look.facialHair === 'stubble';
+  t.box(mouth, 0, 1.78, 6.04, 2.26, lips ? 0.66 : 0.42, 0.13);
+  if (smile) for (const s of sides) t.box(mouth, s * 1.4, 1.99, 6.04, 0.84, 0.43, 0.14, 0, s * 0.55);
+  if (!t.far) {
+    t.shape(
+      ['skinShade', 'skin', 'skinLight'],
+      [
+        [3.22, 1.44, 0.72, 0.2, 0, 6.02],
+        [3.53, 1.85, 1.06, 0.23, 0, 6.12],
+        [4.11, 1.43, 0.82, 0.21, 0, 6.1],
+        [4.28, 1.25, 0.58, 0.16, 0, 6],
+      ],
+    );
+  }
+  if (look.face === 'shades' || look.face === 'glow') return;
+  const framed = look.face === 'specs';
+  const lashes = look.face === 'lashes' || lips;
+  for (const s of sides) {
+    if (!framed)
+      t.moving('brow', [s * 3.05, 7.98, 6.15], s, () => {
+        t.box('brow', s * 3.02, 7.98, 6.15, 2.92, lashes ? 0.49 : 0.68, 0.41, 0.1, s * 0.045);
+        if (!t.far) t.box('brow', s * 4.44, 7.85, 6.13, 0.67, 0.53, 0.37, 0.07, -s * 0.46);
+      });
+    if (t.far) continue;
+    const x = s * (framed ? 2.96 : 2.76);
+    if (!framed) {
+      t.box('white', s * 3.02, 5.87, 6, 2.71, 2.38, 0.12);
+      t.box('lash', s * 3.03, 7.05, 6.08, lashes ? 3.28 : 2.8, lashes ? 0.43 : 0.28, 0.15);
+      t.box('skinShade', s * 3.1, 4.63, 6.01, 2.18, 0.14, 0.06);
+    }
+    if (look.face !== 'freckles' && !lips) t.box('cheek', s * 4.08, 3.8, 6.01, 1.65, 0.48, 0.08);
+    t.box('eye', x, 5.94, 6.1, 1.65, framed ? 1.96 : 2.32, 0.11);
+    t.box('lash', x, 6.16, 6.17, 1.23, 1.49, 0.07);
+    t.box('irisLight', x, framed ? 5.12 : 4.98, 6.16, 1.29, 0.32, 0.06);
+    t.box('eyeShine', x - 0.31, 6.49, 6.23, 0.57, 0.54, 0.09);
+    t.box('eyeShine', x + 0.42, 5.62, 6.23, 0.21, 0.21, 0.09);
+  }
+  if (t.far) return;
+  t.moving('eyelids', [0, 7.08, 0], 0, () => {
+    for (const s of sides) {
+      t.box('skin', s * 3, 5.87, 6.33, 2.83, 2.49, 0.08);
+      t.box('lash', s * 3, 4.71, 6.39, 2.76, 0.26, 0.06);
+    }
+  });
+}
+
+/** Printed in the chest plane. Use flat facets to keep the badge on the body's single draw. */
+function patch(t: Tailor, look: Look) {
+  const mark = look.emblem === 'auto' ? (look.top === 'tee' ? 'cube' : 'none') : look.emblem;
+  if (mark === 'none' || look.outerwear !== 'none' || look.ragged) return;
+  t.part = 'chest';
+  const z = look.curvy ? 5.07 : 4.07;
+  // The left edge of each band is paired with the right edge above it.
+  function stripe(colour: string, y: number, x0: number, x1: number, y2: number, x2: number, x3: number) {
+    t.patches.push({
+      part: t.part,
+      colour,
+      points: [
+        [x0, y, z],
+        [x1, y, z],
+        [x3, y2, z],
+        [x2, y2, z],
+      ],
+    });
+  }
+  if (mark === 'heart') {
+    stripe('threadShade', 1.18, -0.36, 0.36, 2.95, -1.94, 1.94);
+    stripe('thread', 2.95, -1.94, 1.94, 3.92, -1.94, 1.94);
+    stripe('thread', 3.92, -1.94, 0, 4.55, -1.51, -0.48);
+    stripe('thread', 3.92, 0, 1.94, 4.55, 0.48, 1.51);
+    t.diamond('ivory', -1.1, 3.68, z + 0.05, 0.34);
+    return;
+  }
+  if (mark === 'wings') {
+    for (const s of sides)
+      for (let i = 0; i < 3; i++) {
+        const b = s * (2.66 + i * 0.76);
+        const y = 2.16 + i * 0.87;
+        const a = s * 1.09;
+        const x = b - s * 0.49;
+        stripe(i === 2 ? 'thread' : 'stitch', y, Math.min(a, x), Math.max(a, x), y + 0.58, Math.min(a, b), Math.max(a, b));
+      }
+    t.diamond('thread', 0, 3.31, z + 0.04, 1.5);
+    t.diamond('hem', 0, 3.31, z + 0.08, 0.72);
+    return;
+  }
+  if (mark === 'compass') {
+    t.diamond('topDark', 0, 2.8, z, 2);
+    t.diamond('ivory', 0, 2.8, z + 0.04, 1.64);
+    t.box('gloveDark', 0, 2.8, z + 0.1, 0.47, 2.4, 0.08, 0, -0.53);
+    t.diamond('trim', 0, 2.8, z + 0.19, 0.44);
+    return;
+  }
+  const r = 2.3;
+  const points: P[] = [
+    [0, 6, z],
+    [r, 4.74, z],
+    [r, 2.24, z],
+    [0, 1, z],
+    [-r, 2.24, z],
+    [-r, 4.74, z],
+  ];
+  const middle: P = [0, 3.54, z];
+  if (look.curvy) for (const p of [...points, middle]) p[1] = 3 + (p[1] - 3.54) * 0.7;
+  for (const [i, colour] of ['threadShade', 'topDark', 'threadLight'].entries()) {
+    const k = 2 * i;
+    t.patches.push({ part: t.part, colour, points: [middle, points[(k + 3) % 6], points[(k + 2) % 6], points[k + 1]] });
+  }
+}
+
+function hat(t: Tailor, look: Look) {
+  t.part = 'head';
+  if (look.hat === 'brim') {
+    const lift = ([x, y, z]: P): P => [x, y + 0.09 * Math.abs(x) + 0.25 * Math.max(0, Math.abs(x) - 8) - 0.032 * z - 0.028 * x, z];
+    t.shape(
+      ['feltDark', 'trim', 'felt'],
+      [
+        [9.65, 22, 19, 4],
+        [10, 22.7, 19.6, 4],
+        [10.34, 22.7, 19.6, 4],
+        [10.69, 22, 19, 4],
+      ],
+      lift,
+      'feltDark',
+    );
+    t.shape(
+      ['felt', 'feltEdge', 'felt'],
+      [
+        [10.1, 14.7, 14.7, 2.7],
+        [12.5, 14.7, 14.7, 2.7],
+        [16.35, 13.5, 13.5, 2.4],
+        [17.21, 12.27, 12, 2],
+      ],
+    );
+    t.shape(
+      ['gloveDark', 'glove', 'gloveEdge'],
+      [
+        [10.9, 15, 15, 2.6],
+        [11.29, 15.12, 15.12, 2.5],
+        [12.88, 15.12, 15.12, 2.5],
+        [13.12, 14.93, 14.93, 2.6],
+      ],
+    );
+    if (!t.far) {
+      t.box('brass', 2.9, 12, 7.62, 2.3, 2.3, 0.39, 0.15, Math.PI / 4);
+      t.diamond('accentShade', 2.9, 12, 7.84, 1.12);
+      t.diamond('accent', 2.9, 12, 7.86, 0.74);
+      for (let i = -3; i <= 0; i++) t.box('trim', i * 1.42, 12.06, 7.58, 0.59, 0.24, 0.12);
+    }
+    t.box('gloveEdge', 7.26, 14.3, 2, 1.18, 6.72, 1.36, 0.26, -0.38, -0.28);
+    t.box('trim', 8.41, 17.21, 1.17, 1.2, 2.06, 1.4, 0.26, -0.38, -0.28);
+  } else if (look.hat === 'pilot') {
+    // Open face, with inset ear cups. A player's expression and hairline remain visible.
+    t.shape(
+      ['feltDark', 'plate', 'felt'],
+      [
+        [8.6, 14.64, 14.34, 2.7],
+        [9.3, 15.4, 15.2, 2.7],
+        [13, 15.2, 14.7, 3],
+        [15.34, 11.87, 11.8, 2.3],
+      ],
+    );
+    t.box('felt', 0, 9.36, 6.72, 12.98, 1.18, 4.21, 0.52);
+    t.box('accent', 0, 12.39, 7.56, 2.05, 5.65, 0.33, 0.11, 0, -0.08);
+    for (const s of sides) {
+      t.box('feltDark', s * 6.81, 7.67, -0.75, 2.41, 6.36, 6.46, 0.78);
+      t.box('plate', s * 7.69, 7.62, -0.75, 1.54, 4.77, 5.19, 0.63);
+      t.box('accent', s * 8.46, 7.62, -0.75, 0.32, 2.95, 3.17, 0.12);
+      if (!t.far) t.box('trim', s * 8.65, 7.62, -0.75, 0.11, 0.57, 1.9);
+    }
+  } else if (look.hat === 'beanie') {
+    t.shape(
+      ['felt', 'feltDark', 'felt'],
+      [
+        [8.35, 15.11, 14.96, 2.45],
+        [10.4, 15, 14.82, 2.61],
+        [10.92, 14.31, 14.4, 2.61],
+        [14.55, 12.95, 12.61, 2.67, 0.46],
+      ],
+    );
+    t.box('trim', -3, 9.46, 7.56, 2.35, 1.55, 0.21);
+    t.diamond('felt', -3, 9.46, 7.69, 0.64);
+  }
+}
+
+function accessories(t: Tailor, look: Look, sh: number, depth: number) {
+  if (look.top === 'jacket' && look.outerwear === 'none' && !t.far) {
+    t.part = 'chest';
+    // Returned edges on the cuffs, pockets and buttons along the open jacket.
+    const z = look.curvy ? 5.1 : 4.1;
+    for (const s of sides) {
+      t.box('topDark', s * 4.42, 2.38, z, 2.29, 0.52, 0.26, 0.07, 0.26 * s);
+      t.box('trim', s * 4.42, 2.5, z + 0.15, 2.29, 0.17, 0.09, 0, 0.26 * s);
+      t.box('brass', s * 4.05, 4.7, z, 0.53, 0.53, 0.19, 0.05);
+      t.part = s > 0 ? 'upperArmL' : 'upperArmR';
+      t.box('topShade', 0, 1.13, 0, 4.34, 0.85, 4.38, 0.38);
+      t.box('trim', 0, 1.38, 0, 4.41, 0.28, 4.43, 0.34);
+      t.part = 'chest';
+    }
+  }
+  t.part = 'chest';
+  if (look.outerwear === 'poncho') {
+    const z = depth + 0.64;
+    const w = sh * 2 + 2;
+    // A diagonal hem and a narrow gap at each arm. The patterned strip follows the hem.
+    t.shape(
+      ['outerShade', 'trim', 'hem', 'outerShade', 'top', 'outerEdge'],
+      [
+        [-3.42, w, 2 * z, 1.33],
+        [-2.91, w, 2 * z, 1.33],
+        [-2.39, w, 2 * z, 1.33],
+        [0.7, w, 2 * z, 1.33],
+        [1.19, w, 2 * z, 1.33],
+        [6.56, w + 3.3, 2 * z + 0.54, 1.64],
+        [8.52, w - 1, 2 * z - 0.49, 1.71],
+      ],
+      ([x, y, d]) => [x, y - 0.125 * x * Math.max(0, 1 - Math.max(0, y - 1.19) / 7.33), d],
+      'hem',
+    );
+    if (!t.far) {
+      for (const s of sides)
+        for (let i = -2; i <= 2; i++) {
+          const x = (i * (w - 3)) / 5,
+            y = -0.84 - 0.125 * x;
+          t.diamond('ivory', x, y, s * (z + 0.04), 1.06, s < 0);
+          t.diamond('accent', x, y, s * (z + 0.08), 0.7, s < 0);
+          t.diamond('trim', x, y, s * (z + 0.12), 0.32, s < 0);
+          t.box('trim', x, 1.85 - 0.12 * x, s * (z + 0.098), 1.87, 0.23, 0.17, 0, -0.12);
+        }
+      t.moving('fringe', [0, -3, 0], 0.082, () => {
+        for (const s of sides)
+          for (let i = -5; i <= 5; i++) {
+            const x = (i * (w - 3)) / 11;
+            t.box(i % 2 ? 'trim' : 'ivory', x, -3.72 - 0.125 * x, s * (z - 0.34), 0.51, 1.3 + 0.19 * (i % 3), 0.41);
+          }
+      });
+      t.box('outerShade', 0.43, 5.05, z + 0.64, w - 2.8, 2.92, 1.1, 0.37, 0.14);
+      t.box('top', 0.43, 5.66, z + 1, w - 3.11, 2.61, 0.86, 0.31, 0.14);
+    }
+    t.part = 'hips';
+    t.box('gloveDark', 0, 1.27, 0, sh * 1.75 + 2, 2.28, 9.52, 0.75);
+    t.box('brass', 0, 1.27, 4.97, 3.71, 2.17, 0.68, 0.3);
+    t.diamond('accentShade', 0, 1.27, 5.34, 0.92);
+    t.diamond('accent', 0, 1.27, 5.39, 0.57);
+  } else if (look.outerwear === 'vest' || look.outerwear === 'plated') {
+    const plate = look.outerwear === 'plated';
+    for (const s of sides) {
+      const x = (sh * 0.5 + 0.48) * s;
+      t.part = 'chest';
+      t.box('outerShade', x, 3.58, depth - 0.25, sh - 0.5, 8.71, 2.16, 0.47);
+      t.box(plate ? 'plate' : 'top', x, 4.16, depth + 0.63, sh - 0.91, 6.95, 1.71, 0.39);
+      t.box('accent', x, 5.31, depth + 1.53, sh - 1.41, 0.89, 0.29);
+      t.box('topShade', x, 0.92, depth + 1.3, sh - 1.67, 2.58, 1.34, 0.43);
+      if (!t.far) {
+        t.box(plate ? 'plate' : 'top', x, 1.47, depth + 1.88, sh - 1.54, 0.9, 0.5, 0.14);
+        t.box('brass', x, 1.1, depth + 2.09, 0.47, 0.46, 0.22);
+        t.box('trim', x - 1, 4.33, depth + 1.51, 1.36, 0.24, 0.27);
+      }
+      t.part = s > 0 ? 'upperArmL' : 'upperArmR';
+      t.shape(
+        ['outerShade', plate ? 'plate' : 'top', 'accent'],
+        [
+          [-2.93, 5.25, 5.76, 0.75],
+          [-2.42, 5.66, 6.25, 0.74],
+          [0.98, 5.64, 6.26, 0.74],
+          [1.79, 4.87, 5.54, 0.61],
+        ],
+      );
+      if (!t.far) t.box('trim', s * 2.86, -0.86, 0, 0.34, 0.58, 3.23);
+    }
+    t.part = 'chest';
+    t.box('outerShade', 0, 3.63, -4.18, sh * 1.7, 8.65, 1.58, 0.61);
+    t.box('accent', 0, 4, -5, sh * 1.28, 1.28, 0.36);
+  } else if (look.outerwear === 'varsity') {
+    t.box('accent', -3.38, 4.83, depth + 0.41, 3.47, 3.91, 1, 0.38);
+    t.diamond('trim', -3.38, 4.86, depth + 0.94, 1.32);
+    for (const s of sides) {
+      t.part = s > 0 ? 'upperArmL' : 'upperArmR';
+      for (const y of [-3, -4.5]) t.box('accent', 0, y, 0, 4.49, 0.76, 4.46, 0.35);
+    }
+  }
+  t.part = 'chest';
+  if (look.neckwear === 'bowtie') {
+    for (const s of sides) t.box('accent', s * 1.36, 6.98, depth + 0.95, 2.41, 1.82, 1.1, 0.25, -s * 0.13);
+    t.box('accentShade', 0, 7, depth + 1.3, 1.15, 1.3, 1.25, 0.23);
+  } else if (look.neckwear !== 'none') {
+    const z = depth + 1.5;
+    t.shape(
+      ['accentShade', 'accent', 'accentEdge'],
+      [
+        [6.38, 8, 8, 1.29, 0, 1.2],
+        [7.71, 11.15, z * 2, 2.34, 0, 0.51],
+        [9.14, 10.91, z * 2 - 0.37, 2.27],
+        [9.71, 9.45, z * 2 - 1.56, 2.3],
+      ],
+    );
+    if (look.neckwear === 'bandana') {
+      t.box('accentShade', 0, 6.27, z + 0.93, 4.46, 4.48, 1.08, 0.22, 0.79);
+      t.box('accent', 0, 6.82, z + 1.31, 4.21, 4.11, 1, 0.22, 0.79);
+      t.box('accentEdge', 0.4, 7.02, z + 1.85, 4.18, 0.67, 0.41, 0.15, 0.65);
+      t.box('brass', -4.08, 6.62, z + 0.32, 1.91, 1.91, 0.85, 0.17, Math.PI / 4);
+      t.diamond('accent', -4.08, 6.62, z + 0.82, 0.84);
+    } else {
+      t.moving('fringe', [2.21, 7.52, z], 0.1, () => {
+        t.box('accent', 2.21, 4.47, z + 1, 3.04, 7.92, 1.09, 0.34, 0.1);
+        t.box('trim', 2.45, 1.76, z + 1.51, 3.14, 0.62, 0.4, 0.16, 0.1);
+      });
+    }
+  }
+}
+
+/** Bands turn around the outside edge of the block leg. Keep the inside of the stride clear. */
+function leg(t: Tailor, look: Look, sign: number, width: number) {
+  const side = sign > 0 ? 'L' : 'R';
+  const half = width / 2;
+  const field = look.outerwear === 'plated' || look.outerwear === 'vest';
+  if (look.bottom !== 'skirt') {
+    t.part = `upperLeg${side}`;
+    if (field) {
+      t.box('pantsShade', sign * (half + 0.31), -5.2, -0.15, 1.1, 3.5, 3.7, 0.32);
+      t.box('pants', sign * (half + 0.55), -4.2, -0.15, 1.1, 1.32, 3.94, 0.3);
+      t.box('brass', sign * (half + 1.1), -4.39, -0.15, 0.16, 0.43, 0.43);
+    } else if (look.bottom === 'jeans') {
+      t.box('pantsShade', sign * (half - 1.1), -3.32, half, 2.42, 0.69, 0.26, 0, sign * 0.46);
+      t.box('seam', sign * (half - 1.1), -3.2, half + 0.16, 2.35, 0.17, 0.11, 0, sign * 0.46);
+      t.box('brass', sign * (half - 1.94), -3.62, half + 0.23, 0.35, 0.35, 0.14);
+      t.box('pantsShade', 0, -3.9, -half, width - 1, 3.05, 0.54, 0.21);
+      t.box('seam', 0, -2.76, -half - 0.31, width - 1, 0.22, 0.13);
+    } else if (look.bottom === 'shorts') {
+      t.box('pantsShade', 0, -7.87, 0, width + 0.26, 0.8, width + 0.3, 0.67);
+      t.box('seam', sign * (half - 0.9), -4.7, half, 1.98, 0.21, 0.23, 0, 0.58 * sign);
+    }
+    t.part = `lowerLeg${side}`;
+    if (field && look.bottom !== 'shorts') {
+      t.box('pantsShade', 0, -1.5, 0, width + 0.28, 1.45, width + 0.36, 0.61);
+      t.box('gloveDark', 0, -1.31, half + 0.3, width - 0.9, 3.27, 1.29, 0.49);
+      t.box('glove', 0, -1.26, half + 0.89, width - 1.27, 2.17, 0.6, 0.24);
+      t.box('trim', 0, -1.7, half + 1.21, 1.45, 0.23, 0.17);
+    } else if (look.bottom === 'jeans' || look.bottom === 'joggers') {
+      t.box('pantsShade', 0, -6.82, 0, width + 0.37, 1.07, width + 0.41, 0.63);
+    }
+  }
+  t.part = `foot${side}`;
+  if (look.shoes === 'boots') {
+    t.box('shoesShade', sign * 0.5, 0.88, -0.49, width + 1.32, 0.93, width + 1.3, 0.62);
+    t.box('brass', sign * (half - 0.3), 0.88, half + 0.24, 1.21, 1.29, 0.28, 0.1);
+    t.box('shoes', sign * (half - 0.3), 0.88, half + 0.39, 0.61, 0.57, 0.07);
+    t.box('shoesShade', sign * 0.5, -1.35, half + 1.5, width + 0.31, 0.8, 1.34, 0.42);
+  } else if (look.shoes === 'sneakers') {
+    t.box('shoesShade', sign * 0.5, -0.48, half + 0.22, 2.72, 1.6, 0.8, 0.22, 0, -0.4);
+    for (let i = 0; i < 3; i++) t.box('lace', sign * 0.5, 0.02 - i * 0.46, half + 0.48 + i * 0.2, 2.43, 0.23, 0.26, 0.07);
+    t.box('accent', sign * (half + 1), -1.02, -0.43, 0.2, 0.59, width - 0.5, 0.06, 0, 0.34);
+    t.box('shoesShade', sign * 0.5, -1.92, -0.5, width + 1.1, 0.25, width + 1.21, 0.55);
+  }
+}
+
+export function detailsFor(look: Look, shoulder: number, depth: number, legWidth: number, longSleeve: boolean, far = false) {
+  const t = new Tailor(far);
+  for (const sign of sides) {
+    hand(t, look, sign, longSleeve);
+    if (!far) leg(t, look, sign, legWidth);
+  }
+  expression(t, look);
+  patch(t, look);
+  hat(t, look);
+  accessories(t, look, shoulder, depth);
+  return t;
+}

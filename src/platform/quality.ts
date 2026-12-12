@@ -7,6 +7,16 @@ export interface Look {
   dpr: number;
 }
 
+// Keep the browser UI at its native resolution. Bound the 3D canvas even on a 4K monitor.
+export function canvasRatio(look: Look, width: number, height: number): number {
+  if (!look.settings.performanceMode) return look.dpr;
+  // Let the browser upscale the finished canvas. Running the filmic pass at desktop
+  // resolution would make it cost the same even at the lowest quality level.
+  return Math.min(look.dpr, 1, Math.sqrt(1_280_000 / Math.max(1, width * height))) * look.settings.renderScale;
+}
+
+const PERFORMANCE_SCALE = [0.8, 0.7, 0.6, 0.5, 0.4];
+
 const SHADOWS: ShadowQuality[] = ['off', 'low', 'medium', 'high', 'ultra'];
 const atMost = (q: ShadowQuality, max: ShadowQuality) => SHADOWS[Math.min(SHADOWS.indexOf(q), SHADOWS.indexOf(max))];
 
@@ -60,6 +70,8 @@ const FUTILE = 3;
 export class AutoQuality {
   level = 0;
   enabled = true;
+  private limit = NOTCHES.length;
+  private severe = 0;
   private samples: number[] = [];
   private span = 0;
   /** Seconds still to wait after a change (new targets, shaders, the scene settling). */
@@ -84,6 +96,18 @@ export class AutoQuality {
   /** The player's settings as drawn at this level. */
   apply(s: Settings, dpr: number): Look {
     const look: Look = { settings: { ...s }, dpr };
+    // Skip the normal ladder's effects, already off in this profile. Preserve the player's
+    // preferences so switching it off restores their exact configuration.
+    this.limit = s.performanceMode ? PERFORMANCE_SCALE.length - 1 : NOTCHES.length;
+    this.level = Math.min(this.level, this.limit);
+    if (s.performanceMode) {
+      look.dpr = Math.min(1, dpr);
+      const v = look.settings;
+      v.shadows = 'off';
+      v.msaa = v.bloom = v.godrays = v.ssr = v.clouds = false;
+      v.renderScale = Math.min(s.renderScale, PERFORMANCE_SCALE[this.enabled ? this.level : 0]);
+      return look;
+    }
     if (this.enabled) for (let i = 0; i < this.level; i++) NOTCHES[i](look);
     return look;
   }
@@ -95,6 +119,7 @@ export class AutoQuality {
   reset(level = 0) {
     this.level = Math.max(0, Math.min(NOTCHES.length, Math.floor(level) || 0));
     this.samples = [];
+    this.severe = 0;
     this.span = 0;
     this.settle = 3;
     this.roomFor = 0;
@@ -107,10 +132,21 @@ export class AutoQuality {
 
   /**
    * One frame, `ms` after the last, while playing. Returns true when the level changed (the
-   * caller applies it). Frames over a quarter second (a hitch, a hidden tab) don't count.
+   * caller applies it). Ignore isolated stalls, but don't ignore a device stuck below 10 fps.
    */
   frame(ms: number): boolean {
-    if (!this.enabled || ms > 250) return false;
+    if (!this.enabled || ms <= 0 || ms > 2000) return false;
+    this.severe = ms >= 100 ? this.severe + 1 : 0;
+    if (this.severe >= 5 && this.level < this.limit) {
+      this.severe = 0;
+      this.samples.length = 0;
+      this.span = 0;
+      this.before = this.stalled = null;
+      this.futile = 0;
+      this.trying = false;
+      return this.change(Math.max(2, this.limit - 2 - this.level));
+    }
+    if (ms > 250) return false;
     this.samples.push(ms);
     this.span += ms / 1000;
     if (this.span < WINDOW) return false;
@@ -156,7 +192,7 @@ export class AutoQuality {
       this.before = null;
       return this.change(this.futileFrom - this.level);
     }
-    if (this.level >= NOTCHES.length) return false;
+    if (this.level >= this.limit) return false;
     this.before = { mean, from: this.level };
     // Far too slow (under about 23 fps): two notches at once.
     return this.change(mean > SLOW * 2 ? 2 : 1);
@@ -164,7 +200,7 @@ export class AutoQuality {
 
   private change(by: number): boolean {
     const was = this.level;
-    this.level = Math.max(0, Math.min(NOTCHES.length, this.level + by));
+    this.level = Math.max(0, Math.min(this.limit, this.level + by));
     if (by < 0 && this.stalled === null) this.trying = true;
     this.roomFor = 0;
     this.settle = 1;

@@ -1,0 +1,22 @@
+.healthbar {
+  background: #3d1a34df;
+  border-radius: 24px;
+  padding: 7px 14px;
+}
+.healthbar-track {
+  border-radius: 8px;
+  border-color: #fff1db;
+  width: 138px;
+  height: 12px;
+}
+.healthbar-fill { background: #ff668d; }
+.healthbar-text { min-width: 0; font-size: 18px; }
+.banner-title {
+  color: #fff0d8;
+  text-shadow: 0 3px 0 #942943, 0 4px 16px #4e1d39;
+  letter-spacing: .01em;
+}
+.banner-sub {
+  color: white;
+  text-shadow: 0 2px 0 #73223f, 0 3px 6px #3d1a34;
+}

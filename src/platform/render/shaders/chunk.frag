@@ -17,7 +17,7 @@ flat in uint vFlags;
 
 layout(location = 0) out vec4 fragColor;
 
-const vec3 FOLIAGE = vec3(0.66, 0.8, 0.56);
+const vec3 FOLIAGE = vec3(0.64, 0.81, 0.87);
 
 void main() {
   vec2 dx = dFdx(vUV);
@@ -69,10 +69,12 @@ void main() {
   }
 #endif
   vec3 N = Ng;
+#ifndef PERFORMANCE_MODE
   if (!isCross) {
     vec2 nxy = mat.rg * 2.0 - 1.0;
     N = normalize(T * nxy.x + B * nxy.y + Ng * sqrt(saturate(1.0 - dot(nxy, nxy))));
   }
+#endif
 
   float sky = vLight.x;
   // (Clamped: MSAA shades an edge pixel at its centre, which can be just off the triangle, and the
@@ -80,7 +82,7 @@ void main() {
   // which comes out black, dashes along the triangles' edges.)
   float blk = max(vLight.y, 0.0);
   float ao = vLight.z;
-  float aoF = 0.38 + 0.62 * ao * ao;
+  float aoF = 0.47 + 0.53 * ao * ao;
   float plantH = isCross ? fract(vUV.y) : 1.0;
   if (isCross) aoF *= mix(0.5, 1.0, plantH);
 
@@ -91,6 +93,11 @@ void main() {
   float skyOcc = smoothstep(0.3, 0.85, sky);
 
   float vis = 0.0;
+#ifdef PERFORMANCE_MODE
+  // Baked vertex light and ambient occlusion retain the block shapes without the material
+  // normal, shadow filter, caustics and reflection work.
+  if (uLightDir.y > -0.05) vis = skyOcc;
+#else
   if ((geomNdl > 0.0 || isCross || (vFlags & 2u) != 0u) && skyOcc > 0.0 && uLightDir.y > -0.05) {
     vis = shadowFactor(vRelPos, saturate(geomNdl)) * skyOcc * cloudShadow(vWorldPos);
   }
@@ -108,6 +115,7 @@ void main() {
     float shadowLight = skyOcc * cloudShadow(vWorldPos) * saturate(uLightDir.y * 4.0);
     vis = mix(vis, shadowLight, soft) * (0.75 + caustic * exp(-depth * 0.12));
   }
+#endif
   vec3 direct = uLightColor * ndl * vis;
 #ifdef CUTOUT
   // Light transmitted through leaves and grass blades.
@@ -119,8 +127,11 @@ void main() {
   vec3 amb = mix(uAmbientGround, uAmbientSky, N.y * 0.5 + 0.5) * skyVis;
   vec3 torch = uBlockLight * (pow(blk, 3.2) * 1.8 + blk * 0.06);
   vec3 lighting = direct * mix(1.0, aoF, 0.6) + (amb + torch + uMinLight) * aoF;
+  // Keep sunlit planes warm and silhouettes legible in cool open shade.
+  lighting += uAmbientSky * vec3(0.025, 0.052, 0.11) * (1.0 - ndl * vis) * skyVis * aoF;
   vec3 color = base * lighting;
 
+#ifndef PERFORMANCE_MODE
   float smoothness = mat.b;
   if (smoothness > 0.03 && !isCross) {
     float rough = max((1.0 - smoothness) * (1.0 - smoothness), 0.045);
@@ -135,6 +146,7 @@ void main() {
     color += skyRadiance(vec3(R.x, abs(R.y), R.z)) * Fv * smoothness * smoothness * skyVis * aoF * 0.8;
   }
 
+#endif
   color += base * mat.a * 4.0;
   color = applyFog(color, vRelPos, vWorldPos.y, sky);
   fragColor = vec4(color, outAlpha);

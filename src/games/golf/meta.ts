@@ -10,6 +10,7 @@ export default defineMeta({
   id: 'golf',
   title: 'Blockyard Links',
   tagline: 'Eighteen holes, a cart and your swing. Read the greens.',
+  tags: ['Golf', 'Sports', 'Simulation'],
   accent: '#7ccf4f',
   cover,
   instances: true,

@@ -90,7 +90,7 @@ export async function main(args: string[], worker?: ServeOptions['worker'], mode
     platform: platformBuild(wasm, dev),
     taken: (id) => known.some((g) => g.id === id),
     // The packager (and esbuild) load only when something's built.
-    build: async (folder, out, id) => (await import('./platform/package/build')).buildGame(folder, { out, id, dev }),
+    build: async (folder, out, id, staged) => (await import('./platform/package/build')).buildGame(folder, { out, id, dev, staged }),
     smoke: sandbox ? (dir) => sandbox.smoke(gameFiles(dir), publicUrl) : worker ? smokeInThread(worker, wasm, publicUrl) : async (dir) => (await import('./platform/host/packaged')).smokeTest(dir, wasm, { publicUrl }),
     log: (line) => console.log(line),
   });

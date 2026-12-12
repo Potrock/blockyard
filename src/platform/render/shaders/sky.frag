@@ -6,6 +6,7 @@ uniform float uNight;
 uniform mat3 uStarRot;
 uniform vec3 uCameraPos;
 uniform float uTime;
+uniform sampler2D uCloudBank;
 
 in vec2 vNdc;
 layout(location = 0) out vec4 fragColor;
@@ -42,20 +43,22 @@ void main() {
 
   // Sun disk with limb darkening.
   float cs = dot(dir, uSunDir);
-  float sunEdge = 0.99955;
+  float sunEdge = 0.9988;
+  float halo = max(cs, 0.0);
+  col += uSunDisk * (pow(halo, 45.0) * 0.007 + pow(halo, 280.0) * 0.024) * horizon;
   if (cs > sunEdge - 0.0003) {
     float r = saturate((1.0 - cs) / (1.0 - sunEdge));
-    float disk = smoothstep(1.0, 0.8, r);
+    float disk = 1.0 - smoothstep(0.92, 1.0, r);
     float limb = 0.55 + 0.45 * sqrt(saturate(1.0 - r * r));
     col += uSunDisk * disk * limb * horizon;
   }
 
   // Moon with a few craters.
   float cm = dot(dir, uMoonDir);
-  float moonEdge = 0.99945;
+  float moonEdge = 0.99865;
   if (cm > moonEdge - 0.0003) {
     float r = saturate((1.0 - cm) / (1.0 - moonEdge));
-    float disk = smoothstep(1.0, 0.85, r);
+    float disk = 1.0 - smoothstep(0.91, 1.0, r);
     vec3 side = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)));
     vec3 up = cross(side, uMoonDir);
     vec2 mp = vec2(dot(dir, side), dot(dir, up)) * 40.0;
@@ -64,8 +67,9 @@ void main() {
   }
 
   // Cloud layer.
+#ifndef PERFORMANCE_MODE
   float t = (uCloud.w - uCameraPos.y) / dir.y;
-  if (t > 0.0 && abs(dir.y) > 0.001) {
+  if (uCloud.x >= 0.0 && t > 0.0 && abs(dir.y) > 0.001) {
     vec2 cp = uCameraPos.xz + dir.xz * t;
     float cov = cloudCoverage(cp);
     if (cov > 0.002) {
@@ -76,8 +80,21 @@ void main() {
       vec3 cc = uAmbientSky * 1.25 + uLightColor * lightAmt * phase * 0.42;
       cc = mix(cc, cc * (0.7 + 0.3 * cov), 0.6);
       float fade = exp(-t * 0.00032) * smoothstep(0.0, 0.1, abs(dir.y));
-      col = mix(col, cc, cov * fade * 0.94);
+      col = mix(col, cc, cov * fade * smoothstep(0.25, 0.7, abs(dir.y)) * 0.79);
     }
+  }
+#endif
+  // The distant bank rotates slowly in azimuth. It remains level when
+  // the camera pitches or rolls. Only floating worlds see the lower deck.
+  if (uCloud.x >= 0.0 && abs(dir.y) < 0.66) {
+    vec2 uv = vec2(atan(dir.z, dir.x) / TAU + uTime * 0.00023, dir.y * 0.76 + 0.5);
+    vec2 bank = texture(uCloudBank, uv).rg;
+    float veil = 1.0 - smoothstep(0.52, 0.65, abs(dir.y));
+    if (uVoid < 0.5) veil *= smoothstep(-0.025, 0.06, dir.y);
+    vec3 shade = uAmbientSky * vec3(1.06, 1.23, 1.68);
+    vec3 cream = uAmbientSky * 1.27 + uLightColor * vec3(1.34, 1.30, 1.16);
+    vec3 rim = max(cream - shade, vec3(0.0));
+    col = col * (1.0 - bank.r * veil) + (shade * bank.r + rim * bank.g) * veil;
   }
   fragColor = vec4(col, 1.0);
 }

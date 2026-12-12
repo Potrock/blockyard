@@ -108,6 +108,8 @@ export class WidgetView {
     private onAction: (action: string, value: string) => void,
     /** The screen's own state its `$` names read (`$gun.mag`): kept up to date by the screen, in place. */
     local: PlainData = {},
+    /** A local portrait for a zero-based wardrobe selection. */
+    private outfitFor?: (index: number) => string,
   ) {
     this.root = document.createElement('div');
     this.root.className = `gw ${widgetClass(def.name)}`;
@@ -179,6 +181,17 @@ export class WidgetView {
         else if (name === 'src' && !safeUrl(v)) v = '';
         if (BOOLEAN.has(name) && (v === '' || v === 'false' || v === '0')) el.removeAttribute(name);
         else el.setAttribute(name, v);
+      });
+    }
+    if (n.tag === 'img' && this.outfitFor && n.attrs.some(([key]) => key === 'data-outfit')) {
+      let last: string | null = null;
+      ups.push(() => {
+        const key = el.getAttribute('data-outfit') ?? '';
+        if (last === key) return;
+        last = key;
+        const picture = /^\d{1,2}$/.test(key) && Number(key) < 32 ? this.outfitFor!(Number(key)) : '';
+        if (picture) el.setAttribute('src', picture);
+        else el.removeAttribute('src');
       });
     }
     if (n.action) {

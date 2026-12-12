@@ -14,11 +14,22 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSyn
 import { join } from 'node:path';
 import type { GameDefinition, GameMeta } from '../api/types';
 import type { BuiltGame } from '../package/build';
-import { BuildError, GAME_ID, packagePath, type PackageManifest } from '../package/link';
-import { unzipGame, zipFolder } from '../package/zip';
+import { BuildError, GAME_ID, PREVIEW_ID, packagePath, type PackageManifest } from '../package/link';
+import { unzipGame, writeTree, zipFolder } from '../package/zip';
 import type { Worker } from 'node:worker_threads';
 import type { SmokeResult } from './packaged';
 import type { SmokeWorkerData, SmokeWorkerResult } from './room-worker';
+
+/** Only swap a marked update function if the rest of the compiled module is unchanged. */
+function unchangedOutsideUpdate(old:string,next:string) {
+  const cut = (code:string) => {
+    const a=code.split('/*! @live-begin */'),b=code.split('/*! @live-end */');
+    if(a.length!==2||b.length!==2||!a[1].includes('/*! @live-end */')||!b[1].trimStart().startsWith('live('))return null;
+    return [a[0],b[1]];
+  };
+  const before=cut(old), after=cut(next);
+  return !!before&&!!after&&before[0]===after[0]&&before[1]===after[1];
+}
 
 /** One built version, as the library keeps it. */
 export interface VersionRecord {
@@ -41,6 +52,12 @@ export interface VersionCheck {
   at: string;
   /** What went wrong. */
   errors?: string[];
+}
+
+export interface BuildGuard {
+  preview?: boolean;
+  /** Check again after waiting for the build and smoke test, right before switching versions. */
+  conflict(): string | null;
 }
 
 /** A game in the library (`library.json`). */
@@ -84,7 +101,7 @@ export interface LibraryOptions {
   /** Ids no upload may take (the games compiled into the server). */
   taken(id: string): boolean;
   /** Build a game's folder into `out` (package/build.ts's `buildGame`, which loads esbuild: only when building). */
-  build(folder: string, out: string, id: string | undefined): Promise<BuiltGame>;
+  build(folder: string, out: string, id: string | undefined, staged?: boolean): Promise<BuiltGame>;
   /** Smoke-test a built version (its folder), in a thread of its own. */
   smoke(dir: string): Promise<SmokeResult>;
   /**
@@ -117,7 +134,7 @@ export class GameLibrary {
   /** Builds one at a time (each takes a core and some memory for a few seconds). */
   private queue: Promise<unknown> = Promise.resolve();
   /** Told when a game's hosting changes (a new current version, listed, gone): its id. */
-  onChange: ((id: string) => void) | null = null;
+  onChange: ((id: string, sameServerAs?: string, hotCode?: string) => void) | null = null;
 
   private constructor(private o: LibraryOptions) {}
 
@@ -176,6 +193,17 @@ export class GameLibrary {
     return join(this.o.root, id);
   }
 
+  /** Owner-only access to the exact ZIP someone uploaded. Never exposed by the public file routes. */
+  source(id: string, version: string, account: string): Uint8Array | undefined {
+    const game = this.record(id);
+    if (PREVIEW_ID.test(id) || !game?.owners.includes(account) || !game.versions.some((v) => v.version === version)) return;
+    return readFileSync(join(this.folder(game.id), 'source', version + '.zip'));
+  }
+
+  get editorPath() {
+    return join(this.o.root, '.drafts.sqlite');
+  }
+
   /** What a room of a game's version needs to run it (`RoomSpec.package`). */
   spec(v: HostedVersion) {
     return { dir: v.dir, publicUrl: this.o.publicUrl, version: v.version, client: this.o.publicUrl + packagePath.version(v.id, v.version, 'client.js'), modules: v.manifest.modules.client };
@@ -228,6 +256,10 @@ export class GameLibrary {
     return run;
   }
 
+  unavailable(id: string) {
+    return this.games.has(id) || this.o.taken(id) || RESERVED.has(id) || PREVIEW_ID.test(id);
+  }
+
   /** Who may manage a game: its owners (anyone, for a game nobody has yet). */
   mayManage(id: string, who: string): boolean {
     const r = this.games.get(id);
@@ -239,7 +271,7 @@ export class GameLibrary {
    * meta's. `admit`: the uploader's limits, asked once the game's id is known (whether it's a new
    * game of theirs): why not, or null.
    */
-  upload(zip: Uint8Array, by: string, id?: string, admit?: Admit): Promise<UploadResult> {
+  upload(zip: Uint8Array, by: string, id?: string, admit?: Admit, guard?: BuildGuard): Promise<UploadResult> {
     return this.serially(async (work) => {
       let folder: string;
       try {
@@ -247,7 +279,47 @@ export class GameLibrary {
       } catch (err) {
         return { ok: false, status: 400, problems: [err instanceof Error ? err.message : String(err)] };
       }
-      return this.add(folder, zip, by, id, work, admit);
+      return this.add(folder, zip, by, id, work, admit, guard);
+    });
+  }
+
+  // Keep at most one isolated source folder warm. The build queue serializes access, and
+  // Drafts shares immutable byte arrays across revisions for files the editor didn't touch.
+  private staged?: { id: string; files: ReadonlyMap<string, Uint8Array> };
+
+  private get stage() {
+    return join(this.o.root, '.incoming', 'preview');
+  }
+
+  clearPreviewSource() {
+    this.staged = undefined;
+    rmSync(this.stage, { recursive: true, force: true });
+  }
+
+  private preparePreview(id: string, files: ReadonlyMap<string, Uint8Array>) {
+    const folder = join(this.stage, 'game');
+    const prior = this.staged;
+    // Start clean on project swaps and removals, including case-only renames and file/directory swaps.
+    // Forget the cache before writing so a failed disk operation can't leave a partially valid cache.
+    this.staged = undefined;
+    if (prior?.id === id && existsSync(folder) && [...prior.files.keys()].every((p) => files.has(p))) {
+      writeTree(new Map([...files].filter(([path, bytes]) => prior.files.get(path) !== bytes)), folder);
+    } else {
+      this.clearPreviewSource();
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      writeFileSync(join(this.stage, 'package.json'), '{ "type": "module" }\n');
+      writeTree(files, folder);
+    }
+    this.staged = { id, files };
+    return folder;
+  }
+
+  preview(files: ReadonlyMap<string, Uint8Array>, by: string, id: string, admit: Admit, conflict: BuildGuard['conflict']) {
+    return this.serially(async (work) => {
+      const why = conflict();
+      if (why) return { ok: false, status: 409, problems: [why] };
+      const folder = this.preparePreview(id, files);
+      return this.add(folder, null, by, id, work, admit, { preview: true, conflict });
     });
   }
 
@@ -328,6 +400,7 @@ export class GameLibrary {
 
   /** Delete a game for good: its versions, files, source and record (its data in its own database stays). */
   remove(id: string): boolean {
+    if (this.staged?.id === id) this.clearPreviewSource();
     if (!this.games.has(id)) return false;
     this.games.delete(id);
     this.sizes.delete(id);
@@ -357,7 +430,7 @@ export class GameLibrary {
    */
   usage(by: string): { games: number; bytes: number } {
     const mine = [...this.games.values()].filter((r) => r.owners[0] === by);
-    return { games: mine.length, bytes: mine.reduce((n, r) => n + this.size(r.id), 0) };
+    return { games: mine.filter(r => !PREVIEW_ID.test(r.id)).length, bytes: mine.reduce((n, r) => n + this.size(r.id), 0) };
   }
 
   /** A game's bytes on disk (counted once, again after it changes). */
@@ -387,10 +460,10 @@ export class GameLibrary {
   }
 
   /** Build `folder` in `work`, check it may be hosted, smoke-test it, move it in and make it current. */
-  private async add(folder: string, zip: Uint8Array, by: string, asId: string | undefined, work: string, admit?: Admit): Promise<UploadResult> {
+  private async add(folder: string, zip: Uint8Array | null, by: string, asId: string | undefined, work: string, admit?: Admit, guard?: BuildGuard): Promise<UploadResult> {
     let built: BuiltGame;
     try {
-      built = await this.o.build(folder, join(work, 'out'), asId);
+      built = await this.o.build(folder, join(work, 'out'), asId, guard?.preview);
     } catch (err) {
       if (err instanceof BuildError) {
         this.note(by, `upload refused: ${err.problems[0]}`, asId);
@@ -403,46 +476,75 @@ export class GameLibrary {
       this.note(by, `upload refused: ${problems[0]}`, id);
       return { ok: false, status, problems };
     };
+    if (PREVIEW_ID.test(id) !== !!guard?.preview) return refuse(409, ['This ID is reserved for live previews']);
     if (RESERVED.has(id)) return refuse(409, [`"${id}" is a word the server keeps for itself: give your game another id`]);
     if (this.o.taken(id)) return refuse(409, [`"${id}" is a game this server has built in: give yours another id`]);
     if (!this.mayManage(id, by)) return refuse(403, [`"${id}" is someone else's game: ask one of its owners to add you, or give yours another id`]);
     // What it would add on disk: its built code, its files not kept yet, its source.
     const home = this.folder(id);
-    const adds = zip.length + dirBytes(built.dir) + built.manifest.assets.filter((a) => !existsSync(join(home, 'assets', a))).reduce((n, a) => n + statSync(join(work, 'out', id, 'assets', a)).size, 0);
+    const previous = guard?.preview ? this.current(id) : undefined;
+    const check = previous && this.record(id)?.versions.find(v => v.version === previous.version)?.check;
+    const tested = check?.ok && check.platform === this.o.platform ? previous : undefined;
+    if (tested?.version === version) {
+      const conflict = guard?.conflict();
+      if (conflict) return refuse(409, [conflict]);
+      return { ok: true, id, version, record: this.record(id)!, summary: 'Compiled output unchanged. Preview kept running.' };
+    }
+    const adds = (zip?.length ?? 0) + dirBytes(built.dir) + built.manifest.assets.filter((a) => !existsSync(join(home, 'assets', a))).reduce((n, a) => n + statSync(join(work, 'out', id, 'assets', a)).size, 0);
     const over = admit?.(id, !this.games.has(id), adds);
     if (over) return refuse(403, [over]);
-    const smoke = await this.o.smoke(built.dir);
+    // A client-only preview edit cannot affect a byte-identical simulation with the same assets.
+    // Public releases always run a fresh test, even for an unchanged version.
+    const sameServer = tested && JSON.stringify(tested.manifest.assets) === JSON.stringify(built.manifest.assets)
+      && readFileSync(join(built.dir,'server.js')).equals(readFileSync(join(tested.dir,'server.js')));
+    let hotCode:string|undefined;
+    if (tested&&!sameServer&&built.manifest.workers.length===0&&tested.manifest.workers.length===0
+        &&JSON.stringify(tested.manifest.assets)===JSON.stringify(built.manifest.assets)
+        &&readFileSync(join(built.dir,'client.js')).equals(readFileSync(join(tested.dir,'client.js')))) {
+      const next=readFileSync(join(built.dir,'server.js'),'utf8');
+      if(next.length<256000 && unchangedOutsideUpdate(readFileSync(join(tested.dir,'server.js'),'utf8'),next))hotCode=next;
+    }
+    const smoke: SmokeResult = tested && sameServer
+      ? {ok:true, meta:tested.meta, errors:[], summary:'Client rebuilt. Reused the passing server test.'}
+      : await this.o.smoke(built.dir);
     if (!smoke.ok || !smoke.meta) return refuse(400, [`it failed its smoke test (${smoke.summary}):`, ...smoke.errors]);
+    const conflict = guard?.conflict();
+    if (conflict) return refuse(409, [conflict]);
+    if (!this.mayManage(id, by)) return refuse(403, ['You no longer own this game']);
     // Moved in: the version, its new files, its source.
     mkdirSync(join(home, 'assets'), { recursive: true });
-    mkdirSync(join(home, 'source'), { recursive: true });
+    if (zip) mkdirSync(join(home, 'source'), { recursive: true });
     if (!existsSync(join(home, version))) renameSync(built.dir, join(home, version));
     for (const name of built.manifest.assets) if (!existsSync(join(home, 'assets', name))) cpSync(join(work, 'out', id, 'assets', name), join(home, 'assets', name));
-    writeFileSync(join(home, 'source', `${version}.zip`), zip);
+    if (zip) writeFileSync(join(home, 'source', `${version}.zip`), zip);
     const now = new Date().toISOString();
     const r: GameRecord = this.games.get(id) ?? { id, owners: [by], current: null, listed: false, versions: [], created: now };
     r.versions = [...r.versions.filter((v) => v.version !== version), { version, built: now, by, meta: { ...smoke.meta, id }, check: { platform: this.o.platform, ok: true, at: now } }];
     r.current = version;
     // Older versions go (their code and source; files still in use stay).
-    while (r.versions.length > KEEP_VERSIONS) {
+    while (r.versions.length > (guard?.preview ? 2 : KEEP_VERSIONS)) {
       const old = r.versions.shift()!;
       rmSync(join(home, old.version), { recursive: true, force: true });
       rmSync(join(home, 'source', `${old.version}.zip`), { force: true });
     }
     this.games.set(id, r);
+    if (guard?.preview) {
+      const live = new Set(r.versions.flatMap((v) => this.version(id, v.version)?.manifest.assets ?? []));
+      for (const name of readdirSync(join(home, 'assets'))) if (!live.has(name)) rmSync(join(home, 'assets', name), { force: true });
+    }
     this.sizes.delete(id);
-    this.save(r);
+    this.save(r, sameServer || hotCode ? tested?.version : undefined, hotCode);
     this.o.log?.(`[library] ${id}: version ${version} by ${by} (${smoke.summary})`);
-    this.note(by, `uploaded version ${version} (${smoke.meta.title})`, id);
+    if (!guard?.preview) this.note(by, `uploaded version ${version} (${smoke.meta.title})`, id);
     return { ok: true, id, version, record: r, summary: smoke.summary };
   }
 
-  private save(r: GameRecord) {
+  private save(r: GameRecord, sameServerAs?: string, hotCode?: string) {
     const file = join(this.folder(r.id), 'library.json');
     mkdirSync(this.folder(r.id), { recursive: true });
     writeFileSync(`${file}.new`, JSON.stringify(r, null, 1));
     renameSync(`${file}.new`, file);
-    this.onChange?.(r.id);
+    this.onChange?.(r.id, sameServerAs, hotCode);
   }
 }
 

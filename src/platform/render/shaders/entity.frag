@@ -36,9 +36,12 @@ void main() {
   float metal = saturate(uMaterial.x * mr.b);
   float rough = clamp(uMaterial.y * mr.g, 0.06, 1.0);
   vec3 color = albedo.rgb * (1.0 - metal) * (direct + amb * (0.85 + wrap) + torch + uMinLight);
+  vec3 V = normalize(-vRelPos);
+  float NoV = max(dot(N, V), 1e-3);
+  // A cool sky edge helps characters read against foliage, fading in caves and under roofs.
+  float edge = 1.0 - NoV;
+  color += uAmbientSky * vec3(0.15, 0.21, 0.30) * (edge * edge * edge * sky * sky);
   if (metal > 0.001 || rough < 0.97) {
-    vec3 V = normalize(-vRelPos);
-    float NoV = max(dot(N, V), 1e-3);
     vec3 F0 = mix(vec3(0.04), albedo.rgb, metal);
     float a = rough * rough;
     vec3 H = normalize(uLightDir + V);

@@ -21,6 +21,7 @@ import { flightWorld } from './flight';
 import type { ItemHost, ItemKind } from '../api/items';
 import { Presentation, type Sink } from './present';
 import { toLocal, toWorld } from './movers';
+import { Dynamics } from './physics';
 import { PropSim, PropState, type PropFrame } from './props';
 import { rayHit, surfaceY, worldQuery } from './worldquery';
 import { watchBlocks, type WorldHost } from './world';
@@ -145,6 +146,7 @@ export class Sim {
   readonly presentation: Presentation;
   readonly entities: EntitySim;
   readonly items: ItemSim;
+  private dynamics?: Dynamics;
   readonly props: PropSim;
   readonly players: PlayerSim[] = [];
   /** `game.players`: everyone in the game now, one array kept up to date as players come and go. */
@@ -395,6 +397,7 @@ export class Sim {
     if (running) {
       this.tickTimers(dt);
       this.guard(() => this.def.update?.(this.ctx, dt));
+      this.dynamics?.step(dt);
       for (const p of this.players) p.updateHealth(dt);
     }
     this.props.update(dt);
@@ -704,6 +707,7 @@ export class Sim {
   /** Reset game state and call `start` again. The clients clear their HUDs and views. */
   restart() {
     this.entities.clear();
+    this.dynamics = undefined;
     this.props.clear();
     for (const k of this.kinds) k.clear?.();
     // Put the world back the way it was generated (craters, broken blocks), unless the game
@@ -1111,6 +1115,7 @@ export class Sim {
       camera: local.camera,
       input: local.input,
       props: this.props,
+      get physics() { return sim.dynamics ??= new Dynamics(); },
       bots: this.botApi(),
       clients: this.presentation.clients(),
       replay: this.replayApi(),

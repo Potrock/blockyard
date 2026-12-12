@@ -6,11 +6,11 @@ export class Inventory {
   readonly root: HTMLElement;
   onPick: ((id: number) => void) | null = null;
 
-  constructor(parent: HTMLElement, registry: Registry, icons: Map<number, string>, onClose: () => void) {
+  constructor(parent: HTMLElement, registry: Registry, iconOf: (id: number) => string, onClose: () => void) {
     const grid = h('div.inv-grid');
     for (const b of registry.blocks) {
       if (!b.placeable) continue;
-      const cell = h('button.inv-cell', { title: b.label, onclick: () => this.onPick?.(b.id) }, h('img', { src: icons.get(b.id) ?? '', alt: b.label, draggable: false }));
+      const cell = h('button.inv-cell', { title: b.label, onclick: () => this.onPick?.(b.id) }, h('img', { src: iconOf(b.id), alt: b.label, draggable: false }));
       grid.append(cell);
     }
     this.root = h(

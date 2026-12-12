@@ -27,6 +27,7 @@ export class AccountCorner {
   /** Something to say on the page (signing in failed, say). */
   onSay: ((text: string) => void) | null = null;
   /** "Achievements" in the menu: open the profile. */
+  onCommunity: (() => void) | null = null;
   onProfile: (() => void) | null = null;
   /** "Your look" in the menu: open the locker. */
   onLocker: (() => void) | null = null;
@@ -166,6 +167,7 @@ export class AccountCorner {
       { role: 'menu' },
       h('div.home-menu-head', {}, 'Signed in with Discord'),
       h('button.home-menu-item', { onclick: () => (this.toggleMenu(false), this.onLocker?.()) }, 'Your look'),
+      h('button.home-menu-item', { onclick: () => (this.toggleMenu(false), this.onCommunity?.()) }, 'Community'),
       h('button.home-menu-item', { onclick: () => (this.toggleMenu(false), this.onProfile?.()) }, 'Your achievements'),
       this.uploader ? h('button.home-menu-item', { onclick: () => (this.toggleMenu(false), this.onGames?.()) }, 'Your games') : null,
       h('a.home-menu-item', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy'),

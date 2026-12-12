@@ -34,7 +34,9 @@ const laurel = (leaf: string, band: string, glow = false): CosmeticModel['boxes'
 export default defineMeta({
   id: 'arena',
   title: 'Arena',
+  uniform: { gloves: 'fingerless', gloveColor: '#533537', trim: GOLD, neckwear: 'bandana' },
   tagline: 'Twenty waves, four bosses and a crowd to win over',
+  tags: ['Survival', 'Co-op', 'Waves'],
   accent: '#ff8a4c',
   cover,
   instances: true,

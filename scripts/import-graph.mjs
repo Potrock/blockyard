@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseSync } from 'vite';
 
 /** This project's root. */
 export const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,23 +33,31 @@ export function sourceFiles(dir) {
   });
 }
 
-/** The code without its comments (so examples in doc comments aren't imports). */
-const code = (file) =>
-  readFileSync(file, 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^\s*\/\/.*$/gm, '');
-
 /**
  * What a file imports: `{ spec, type, dynamic }` for each static import or re-export (`type`:
  * erased by TypeScript), dynamic `import()` (`dynamic`: loaded when it's called), and
  * `new URL('./x.ts', import.meta.url)` (a worker's entry).
  */
 export function importsOf(file) {
-  const src = code(file);
+  // Studio emits whole TypeScript files as strings. Follow only imports in the actual module.
+  const src = readFileSync(file, 'utf8');
+  const { module: info, errors } = parseSync(file, src);
+  if (errors.length) throw new Error(file + ': ' + errors[0].message);
   const out = [];
-  for (const m of src.matchAll(/\b(import|export)\s+(type\s+)?(?:[\w$*{}\s,]*?\bfrom\s*)?['"]([^'"\n]+)['"]/g)) out.push({ spec: m[3], type: !!m[2], dynamic: false });
-  for (const m of src.matchAll(/\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g)) out.push({ spec: m[1], type: false, dynamic: true });
-  for (const m of src.matchAll(/new\s+URL\s*\(\s*['"]([^'"\n]+)['"]\s*,\s*import\.meta\.url\s*\)/g)) out.push({ spec: m[1], type: false, dynamic: false });
+  for (const { moduleRequest, start } of info.staticImports)
+    out.push({ spec: moduleRequest.value, type: /^import\s+type\b/.test(src.slice(start, start + 64)), dynamic: false });
+  for (const { entries, start } of info.staticExports) {
+    const type = /^export\s+type\b/.test(src.slice(start, start + 64));
+    for (const { moduleRequest } of entries) if (moduleRequest) out.push({ spec: moduleRequest.value, type, dynamic: false });
+  }
+  for (const { moduleRequest: { start, end } } of info.dynamicImports) {
+    const spec = /^(['"`])([^'"`\n]+)\1$/.exec(src.slice(start, end))?.[2];
+    if (spec) out.push({ spec, type: false, dynamic: true });
+  }
+  for (const { start } of info.importMetas) {
+    const spec = /new\s+URL\s*\(\s*['"]([^'"\n]+)['"]\s*,\s*$/.exec(src.slice(0, start))?.[1];
+    if (spec) out.push({ spec, type: false, dynamic: false });
+  }
   return out;
 }
 

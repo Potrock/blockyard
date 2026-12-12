@@ -72,12 +72,12 @@ export class Environment {
 
     // Sky ambient: bright blue by day, warm/purple at twilight, deep blue at night.
     const high = smoothstep(0.05, 0.5, sunY);
-    const day = new THREE.Vector3(0.4, 0.54, 0.8).multiplyScalar(lerp(0.7, 1.0, high));
-    const dusk = new THREE.Vector3(0.52, 0.44, 0.56).multiplyScalar(0.62);
-    const night = new THREE.Vector3(0.03, 0.042, 0.08);
+    const day = new THREE.Vector3(0.53, 0.68, 0.98).multiplyScalar(lerp(0.81, 1.0, high));
+    const dusk = new THREE.Vector3(0.42, 0.33, 0.53);
+    const night = new THREE.Vector3(0.05, 0.062, 0.123);
     const dayAmb = new THREE.Vector3().lerpVectors(dusk, day, high);
     this.ambientSky.lerpVectors(night, dayAmb, this.dayFactor);
-    this.ambientGround.copy(this.ambientSky).multiply(new THREE.Vector3(0.62, 0.55, 0.44)).multiplyScalar(0.55);
+    this.ambientGround.copy(this.ambientSky).multiply(new THREE.Vector3(0.86, 0.65, 0.58)).multiplyScalar(0.58);
     this.ambientGround.addScaledVector(this.sunTransmittance, 0.07 * sunUp);
 
     this.sunDisk.copy(this.sunTransmittance).multiplyScalar(70 * sunUp);
@@ -86,7 +86,7 @@ export class Environment {
 
     this.exposure = lerp(1.9, 1.0, this.dayFactor);
     const morning = smoothstep(0.2, 0.26, this.time) * smoothstep(0.34, 0.28, this.time);
-    this.hazeDensity = 0.0014 + morning * 0.0035;
+    this.hazeDensity = 0.0021 + morning * 0.0016;
 
     this.waterFog.set(0.02, 0.1, 0.13).multiplyScalar(lerp(0.12, 1.0, this.dayFactor));
 

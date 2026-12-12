@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { cloudBank } from './cloud-bank';
 import { Shaders } from './shaders';
 import type { Environment } from './environment';
 import { engine } from '../engine/wasm';
 
 export interface RenderSettings {
+  webgpu?: boolean;
+  performanceMode: boolean;
   msaa: number;
   shadowRes: number;
   shadowDistance: number;
@@ -116,8 +119,8 @@ export class Renderer {
   fogEnd = 190;
 
   private sceneRT!: THREE.WebGLRenderTarget;
-  private copyRT!: THREE.WebGLRenderTarget;
-  private raysRT!: THREE.WebGLRenderTarget;
+  private copyRT?: THREE.WebGLRenderTarget;
+  private raysRT?: THREE.WebGLRenderTarget;
   private bloomRTs: THREE.WebGLRenderTarget[] = [];
   private shadowRT: THREE.WebGLRenderTarget | null = null;
   private lutRT: THREE.WebGLRenderTarget;
@@ -127,7 +130,10 @@ export class Renderer {
   private skyMesh: THREE.Mesh;
   private mats: Record<string, THREE.RawShaderMaterial> = {};
   private lastLutSun = new THREE.Vector3(9, 9, 9);
-  private lutFrames = 0;
+  private lastLutMoon = new THREE.Vector3(9, 9, 9);
+  private lastLutIntensity = new THREE.Vector2(-1, -1);
+  private lightArray = new Float64Array(3);
+  private eyeArray = new Float64Array(3);
   private tmpM = new THREE.Matrix4();
   private tmpV = new THREE.Vector3();
   private vp = new THREE.Matrix4();
@@ -245,6 +251,7 @@ export class Renderer {
       fragmentShader: Shaders.sky.fragment,
       uniforms: {
         ...U,
+        uCloudBank: { value: null },
         uInvViewProj: { value: new THREE.Matrix4() },
         uMoonDir: { value: new THREE.Vector3() },
         uSunDisk: { value: new THREE.Vector3() },
@@ -301,7 +308,7 @@ export class Renderer {
       uFar: { value: 1000 },
       uTime: U.uTime,
       uSaturation: { value: 1.03 },
-      uVignette: { value: 0.28 },
+      uVignette: { value: 0.20 },
       uResolution: { value: new THREE.Vector2() },
     });
 
@@ -309,7 +316,6 @@ export class Renderer {
     this.shadowCamera.matrixWorldAutoUpdate = false;
     this.shadowCamera.layers.set(LAYER_CHUNKS);
 
-    this.createTargets(1, 1);
     this.applySettings(settings);
   }
 
@@ -339,10 +345,39 @@ export class Renderer {
     this.gl.compile(this.opaqueScene, camera);
   }
 
+  private present?:Awaited<ReturnType<typeof import('./gpu-present').presenter>>;
+  private sequence=0;
+  private presentation(enabled:boolean){
+    const request=++this.sequence;
+    const close=()=>{
+      if(request!==this.sequence)return;
+      this.present?.close();this.present=undefined;
+    };
+    close();
+    if(!enabled||!navigator.gpu)return;
+    void import('./gpu-present').then(m=>m.presenter(this.gl.domElement,close)).then(view=>{
+      if(request!==this.sequence)view.close();else this.present=view;
+    }).catch(close);
+  }
+
   applySettings(s: RenderSettings) {
+    if(!this.sceneRT||s.webgpu!==this.settings.webgpu)this.presentation(!!s.webgpu);
     const prev = this.settings;
     this.settings = { ...s };
-    if (!this.sceneRT || prev.msaa !== s.msaa || prev.renderScale !== s.renderScale) {
+    if (!this.sceneRT || prev.performanceMode !== s.performanceMode) {
+      for (const mat of [this.materials.opaque, this.materials.cutout, this.materials.water, this.mats.sky, this.mats.composite]) {
+        if (s.performanceMode) mat.defines.PERFORMANCE_MODE = 1;
+        else delete mat.defines.PERFORMANCE_MODE;
+        mat.needsUpdate = true;
+      }
+      // In performance mode the surface blends directly over the opaque scene.
+      this.materials.water.transparent = s.performanceMode;
+      this.materials.water.forceSinglePass = true;
+      this.lutRT.setSize(s.performanceMode ? 128 : 256, s.performanceMode ? 64 : 128);
+      this.lastLutSun.set(9, 9, 9);
+    }
+    if (!this.sceneRT || prev.msaa !== s.msaa || prev.renderScale !== s.renderScale || prev.bloom !== s.bloom ||
+        prev.godrays !== s.godrays || prev.performanceMode !== s.performanceMode) {
       this.createTargets(this.width, this.height);
     }
     // Shadows off keeps a 1x1 map, never drawn into: the shaders' shadow sampler must always have
@@ -375,10 +410,10 @@ export class Renderer {
   }
 
   setSize(cssWidth: number, cssHeight: number, dpr: number) {
-    this.gl.setPixelRatio(dpr);
-    this.gl.setSize(cssWidth, cssHeight, false);
     const w = Math.max(1, Math.floor(cssWidth * dpr));
     const h = Math.max(1, Math.floor(cssHeight * dpr));
+    if (this.width === w && this.height === h && this.gl.getPixelRatio() === dpr) return;
+    this.gl.setDrawingBufferSize(cssWidth, cssHeight, dpr);
     this.width = w;
     this.height = h;
     this.createTargets(w, h);
@@ -388,6 +423,8 @@ export class Renderer {
     const s = this.settings;
     const sw = Math.max(1, Math.floor(w * (s?.renderScale ?? 1)));
     const sh = Math.max(1, Math.floor(h * (s?.renderScale ?? 1)));
+    if (this.sceneRT?.width === sw && this.sceneRT.height === sh && this.sceneRT.samples === s.msaa &&
+        !!this.bloomRTs.length === s.bloom && !!this.raysRT === s.godrays && !!this.copyRT !== s.performanceMode) return;
     this.sceneRT?.dispose();
     this.copyRT?.dispose();
     this.raysRT?.dispose();
@@ -406,7 +443,7 @@ export class Renderer {
       magFilter: THREE.LinearFilter,
       generateMipmaps: false,
     });
-    this.copyRT = new THREE.WebGLRenderTarget(sw, sh, {
+    this.copyRT = s.performanceMode ? undefined : new THREE.WebGLRenderTarget(sw, sh, {
       // Full floats where they can be drawn to (most screens); half floats where not (some phones).
       type: this.gl.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType,
       format: THREE.RGBAFormat,
@@ -416,22 +453,23 @@ export class Renderer {
       generateMipmaps: false,
     });
     const half = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false } as const;
-    this.raysRT = new THREE.WebGLRenderTarget(Math.max(1, sw >> 1), Math.max(1, sh >> 1), half);
+    this.raysRT = s.godrays ? new THREE.WebGLRenderTarget(Math.max(1, sw >> 1), Math.max(1, sh >> 1), half) : undefined;
     let bw = Math.max(1, sw >> 1);
     let bh = Math.max(1, sh >> 1);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; s.bloom && i < 6; i++) {
       this.bloomRTs.push(new THREE.WebGLRenderTarget(bw, bh, half));
       bw = Math.max(1, bw >> 1);
       bh = Math.max(1, bh >> 1);
     }
     const water = this.materials?.water;
     if (water) {
-      (water.uniforms.uSceneCopy as Uniform<THREE.Texture>).value = this.copyRT.texture;
+      water.uniforms.uSceneCopy.value = this.copyRT?.texture ?? null;
       (water.uniforms.uResolution as Uniform<THREE.Vector2>).value.set(sw, sh);
     }
   }
 
-  private swapped: { mesh: THREE.Mesh; material: THREE.Material }[] = [];
+  private swapped: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = [];
+  private noShadow = new THREE.MeshBasicMaterial({ visible: false });
 
   /** Entities use their `customDepthMaterial` (alpha-tested, per atlas) in the shadow pass. */
   private renderEntityShadows(sc: THREE.Camera) {
@@ -439,17 +477,23 @@ export class Renderer {
     list.length = 0;
     this.entityScene.traverseVisible((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh && m.customDepthMaterial) {
-        list.push({ mesh: m, material: m.material as THREE.Material });
-        m.material = m.customDepthMaterial;
+      if (m.isMesh) {
+        // A lit material can sample this very depth target. Effects without a depth pass
+        // must skip the draw while continuing to visit any children that cast shadows.
+        list.push({ mesh: m, material: m.material });
+        m.material = m.customDepthMaterial ?? this.noShadow;
       }
     });
     if (list.length === 0) return;
     const mask = sc.layers.mask;
-    sc.layers.enableAll();
-    this.gl.render(this.entityScene, sc);
-    sc.layers.mask = mask;
-    for (const s of list) s.mesh.material = s.material;
+    try {
+      sc.layers.enableAll();
+      this.gl.render(this.entityScene, sc);
+    } finally {
+      sc.layers.mask = mask;
+      for (const s of list) s.mesh.material = s.material;
+      list.length = 0;
+    }
   }
 
   private pass(material: THREE.Material, target: THREE.WebGLRenderTarget | null) {
@@ -469,6 +513,7 @@ export class Renderer {
     U.uAmbientGround.value.copy(env.ambientGround);
     U.uCloud.value.copy(env.cloud);
     if (!this.settings.clouds) U.uCloud.value.x = -1;
+    else this.mats.sky.uniforms.uCloudBank.value ??= cloudBank();
     U.uFog.value.set(env.hazeDensity, this.fogEnd * 0.62, this.fogEnd, 0);
     const sky = this.mats.sky.uniforms;
     (sky.uMoonDir as Uniform<THREE.Vector3>).value.copy(env.moonDir);
@@ -493,19 +538,23 @@ export class Renderer {
     this.updateUniforms(env, camera);
 
     // 1. Sky LUT (only when the sun moved noticeably).
-    this.lutFrames++;
-    if (this.lastLutSun.distanceToSquared(env.sunDir) > 1e-7 || this.lutFrames > 30) {
+    const tolerance = this.settings.performanceMode ? 1e-5 : 1e-7;
+    if (this.lastLutSun.distanceToSquared(env.sunDir) > tolerance || this.lastLutMoon.distanceToSquared(env.moonDir) > tolerance ||
+        Math.abs(this.lastLutIntensity.x - env.sunIntensity) > 0.02 || Math.abs(this.lastLutIntensity.y - env.moonIntensity) > 0.001) {
       this.pass(this.mats.skyLut, this.lutRT);
       this.lastLutSun.copy(env.sunDir);
-      this.lutFrames = 0;
+      this.lastLutMoon.copy(env.moonDir);
+      this.lastLutIntensity.set(env.sunIntensity, env.moonIntensity);
     }
 
     // 2. Shadow map.
     const s = this.settings;
     if (this.shadowRT && s.shadowRes > 0 && env.lightDir.y > 0.02) {
+      env.lightDir.toArray(this.lightArray);
+      camera.position.toArray(this.eyeArray);
       const m = engine.shadow_camera(
-        new Float64Array([env.lightDir.x, env.lightDir.y, env.lightDir.z]),
-        new Float64Array([camera.position.x, camera.position.y, camera.position.z]),
+        this.lightArray,
+        this.eyeArray,
         s.shadowDistance,
         SHADOW_DEPTH,
         s.shadowRes,
@@ -541,7 +590,7 @@ export class Renderer {
 
     // 4. Copy colour + linear depth for water refraction / reflections (a full-screen float
     // target: only when there's water on screen to read it).
-    if (water) {
+    if (water && this.copyRT) {
       const copy = this.mats.copy.uniforms;
       (copy.uColor as Uniform<THREE.Texture>).value = this.sceneRT.texture;
       (copy.uDepth as Uniform<THREE.Texture | null>).value = this.sceneRT.depthTexture;
@@ -551,15 +600,17 @@ export class Renderer {
     }
 
     // 5. Water.
-    (this.materials.water.uniforms.uFar as Uniform<number>).value = camera.far;
-    gl.setRenderTarget(this.sceneRT);
-    gl.render(this.waterScene, camera);
+    if (water) {
+      this.materials.water.uniforms.uFar.value = camera.far;
+      if (this.copyRT) gl.setRenderTarget(this.sceneRT);
+      gl.render(this.waterScene, camera);
+    }
     gl.render(this.fxScene, camera);
     if (this.overlay) gl.render(this.overlay.scene, this.overlay.camera);
 
     // 6. God rays.
     let rays = 0;
-    if (s.godrays && env.sunDir.y > -0.05) {
+    if (this.raysRT && env.sunDir.y > -0.05) {
       this.tmpV.copy(env.sunDir).multiplyScalar(1000).add(camera.position).project(camera);
       const facing = this.tmpV.z < 1;
       const onScreen = Math.max(Math.abs(this.tmpV.x), Math.abs(this.tmpV.y));
@@ -602,9 +653,9 @@ export class Renderer {
     const c = this.mats.composite.uniforms;
     (c.uScene as Uniform<THREE.Texture>).value = this.sceneRT.texture;
     (c.uDepth as Uniform<THREE.Texture | null>).value = this.sceneRT.depthTexture;
-    (c.uBloom as Uniform<THREE.Texture>).value = this.bloomRTs[0].texture;
+    c.uBloom.value = this.bloomRTs[0]?.texture ?? null;
     (c.uBloomStrength as Uniform<number>).value = s.bloom ? 0.055 : 0;
-    (c.uRays as Uniform<THREE.Texture>).value = this.raysRT.texture;
+    c.uRays.value = this.raysRT?.texture ?? null;
     (c.uRayColor as Uniform<THREE.Vector3>).value.copy(env.rayColor).multiplyScalar(rays > 0.001 ? 0.9 : 0);
     (c.uExposure as Uniform<number>).value = env.exposure;
     (c.uUnderwater as Uniform<number>).value = underwater;
@@ -613,6 +664,9 @@ export class Renderer {
     (c.uFar as Uniform<number>).value = camera.far;
     (c.uResolution as Uniform<THREE.Vector2>).value.set(this.width, this.height);
     this.pass(this.mats.composite, null);
+    if(this.present){
+      try{ this.present.draw(); }catch{ this.presentation(false); }
+    }
 
     this.stats.calls = gl.info.render.calls;
     this.stats.triangles = gl.info.render.triangles;

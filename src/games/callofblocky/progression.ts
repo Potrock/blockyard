@@ -1,7 +1,6 @@
 import type { GameContext, IconRef, MenuEntry, Player } from '@platform';
-import { ATLAS, OUTFITS, skinOrigin } from './art';
-import { FIGHTERS as FIGHTER_MODELS } from './models/fighters';
-import { COLORS, fighterModel } from './shared';
+import { OUTFITS } from './art';
+import { COLORS } from './shared';
 import { LETHALS, WEAPONS } from './weapons';
 
 /**
@@ -58,11 +57,11 @@ export interface Unlock {
  * so the server can show one by name (`{ item: 'outfit_bowler' }` in a menu, a level-up) and each
  * screen draws it as it has it: its fighter's picture (`client/progression.ts` gives the look).
  */
-export const outfitId = (i: number) => `outfit_${FIGHTER_MODELS[i % FIGHTER_MODELS.length].id}`;
+export const outfitId = (i: number) => `outfit_${OUTFITS[i % OUTFITS.length].id}`;
 
 const item = (level: number, kind: UnlockKind, id: string): Unlock => ({ level, kind, id, name: WEAPONS[id]?.name ?? LETHALS[id]?.name ?? id });
 const outfit = (level: number, id: string): Unlock => {
-  const i = FIGHTER_MODELS.findIndex((m) => m.id === id);
+  const i = OUTFITS.findIndex((m) => m.id === id);
   return { level, kind: 'outfit', id: `outfit_${id}`, name: OUTFITS[i]?.name ?? id };
 };
 
@@ -491,8 +490,7 @@ export function setupProgression(game: GameContext): Progression {
             active: current === i,
             onSelect: () => {
               if (!has(p, id)) return locked(p, id);
-              p.setSkin(skinOrigin(i), ATLAS);
-              p.setModel(fighterModel(i));
+              p.setUniform(OUTFITS[i].uniform);
               keep(p, { outfit: i });
               picked(i);
             },

@@ -9,8 +9,18 @@ export default defineMeta({
   id: 'obby',
   title: 'Sky Obby',
   tagline: 'Ten stages of parkour in the sky. Race the clock, or your friends.',
+  tags: ['Parkour', 'Time trial', 'Racing'],
   accent: '#ffd36b',
   cover,
+  uniform: {
+    top: 'track',
+    emblem: 'wings',
+    topColor: '#167e93',
+    accent: '#ffcb54',
+    gloves: 'fingerless',
+    gloveColor: '#213554',
+    trim: '#ffad36',
+  },
   controls: [
     ['Ctrl', 'sprint'],
     ['Shift', 'sneak: don’t fall off edges'],

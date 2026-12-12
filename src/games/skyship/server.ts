@@ -41,6 +41,7 @@ interface ShipState {
 const Z =new math.Vector3(0, 0, 1);
 
 let shipModel: PropModel;
+let moored: Prop | undefined;
 let screwModel: PropModel;
 let ship: Prop;
 let screw: Prop;
@@ -238,6 +239,9 @@ export default defineServer(shared, {
   items: [melee()],
   setup(game) {
     shipModel = game.props.model(airship());
+    // Show the ship at its mooring before Play. The first voyage reuses this hull.
+    moored = game.props.spawn(shipModel, { solid: true });
+    moored.position.set(MOORING.x, MOORING.y, MOORING.z);
     screwModel = game.props.model(propeller());
     // (Its voices, the beacon's bell and the hull's thud, are each screen's, `client/sounds.ts`: played here by name.)
     game.events.on('playerJoin', ({ player }) => {
@@ -272,7 +276,8 @@ export default defineServer(shared, {
     objective = '';
     s = { x: MOORING.x, y: MOORING.y, z: MOORING.z, yaw: 0, speed: 0, turn: 0, climb: 0, roll: 0, pitch: 0, t: 0, spin: 0 };
     thudAt = -Infinity;
-    ship = game.props.spawn(shipModel, { solid: true });
+    ship = moored ?? game.props.spawn(shipModel, { solid: true });
+    moored = undefined;
     screw = game.props.spawn(screwModel);
     screw.attach(ship);
     pose(s, ship.position, ship.quaternion);

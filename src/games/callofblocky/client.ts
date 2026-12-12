@@ -1,6 +1,7 @@
 import { defineClient } from '@platform/client';
 import { effects, figures, firstPerson, hud, items, sounds } from '@platform/client/kits';
 import { killcam } from './client/killcam';
+import { scenery } from './client/scenery';
 import { defineLooks } from './client/looks';
 import { potg } from './client/potg';
 import { progressionHud } from './client/progression';
@@ -20,6 +21,7 @@ import { shared } from './shared';
  * the match's XP (`client/progression.ts`).
  */
 export default defineClient(shared, {
+  scenery,
   kits: [items.throwables(), items.guns(), ...sounds.standard(), ...firstPerson.standard(), figures.humanoid(), hud.gunner(), hud.throwables(), effects.gunfire(), effects.throwables(), killcam(), potg(), streakCam(), progressionHud()],
   setup(client) {
     defineLooks(client);

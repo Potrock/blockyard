@@ -6,8 +6,18 @@ export default defineMeta({
   id: 'heart-hunt',
   title: 'Heart Hunt',
   tagline: 'A gentle hunt for ten hidden hearts',
+  tags: ['Scavenger hunt', 'Exploration', 'Casual'],
   accent: '#ff5a7a',
   cover,
+  uniform: {
+    top: 'jacket',
+    emblem: 'heart',
+    topColor: '#c53962',
+    accent: '#fff5c9',
+    trim: '#ffb44c',
+    gloves: 'fingerless',
+    gloveColor: '#553454',
+  },
   controls: [['Walk', 'into hearts to collect']],
   achievements: {
     first_heart: { title: 'Sweetheart', description: 'Find your first heart' },

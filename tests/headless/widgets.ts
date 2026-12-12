@@ -499,6 +499,13 @@ function building() {
     createDocumentFragment: () => new FakeNode('#fragment'),
   };
   try {
+    const preview = compileWidget('portraits', { html: '<img data-each="options" data-outfit="{{index}}">' })!;
+    const portraits = new WidgetView(preview, { options: [{index: 0}, {index: 2}, {index: -1}] }, () => {}, {}, i => 'data:image/png;base64,' + i);
+    const pics = (portraits.root as unknown as FakeElement).all('img');
+    check(pics[0].getAttribute('src')?.endsWith(',0') && pics[1].getAttribute('src')?.endsWith(',2') && !pics[2].getAttribute('src'), 'wardrobe portraits take only valid indexes');
+    portraits.data.options = [{index: 1}];
+    portraits.update();
+    check(pics[0].getAttribute('src')?.endsWith(',1'), 'a portrait follows its changing binding');
     const def = compileWidget('board', {
       html: `<table><tr data-each="rows" class="row {{cls}}" data-if="name != ''"><td>{{$n}}</td><td>{{name}}</td><td style="--w: {{w}}">{{kills}}/{{limit}}</td></tr></table>
              <p data-if="!rows.length">Nobody yet</p><p data-if="leader == me">You lead</p>

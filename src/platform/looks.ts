@@ -35,5 +35,5 @@ export function resolveIcon(ref: IconRef, item: (id: string) => ItemDefinition |
   const def = item(ref.item);
   if (!def) return null;
   const icon = def.icon ?? PLACEHOLDER_ICON;
-  return ref.view && typeof icon === 'object' && 'gltf' in icon ? { gltf: icon.gltf, view: ref.view } : icon;
+  return ref.view && typeof icon === 'object' && 'gltf' in icon ? { ...icon, view: ref.view } : icon;
 }

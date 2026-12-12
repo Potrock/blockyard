@@ -41,7 +41,8 @@ export function runRoomProcess(wasmPath: string) {
   function deliver(msg: ToRoom) {
     if (!core) return;
     try {
-      if (msg.t === 'connect') core.connect(msg.client, msg.who);
+      if(msg.t==='rules')core.updateRules(msg.code);
+      else if (msg.t === 'connect') core.connect(msg.client, msg.who, msg.preview);
       else if (msg.t === 'command') core.command(msg.client, msg.cmd);
       else if (msg.t === 'identify') core.identify(msg.client, msg.who);
       else if (msg.t === 'disconnect') core.disconnect(msg.client);

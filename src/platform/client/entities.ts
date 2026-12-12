@@ -120,6 +120,7 @@ export class EntityView {
     private scene: THREE.Scene,
     private world: VoxelWorld,
     private content: Content,
+    private eye?: THREE.Vector3,
   ) {
     const view = this;
     this.figures = {
@@ -198,8 +199,12 @@ export class EntityView {
    * pose onto its model (what it holds going with its hand through a clip); others animate
    * themselves unless client code posed them. Then the clips the frame asks for start or stop.
    */
-  finish() {
+  finish(performanceMode = false) {
     for (const v of this.drawn) {
+      if (this.eye && v.model.detailAt) {
+        const distance = this.eye.distanceToSquared(v.model.root.position) / Math.max(0.01, v.scale * v.scale);
+        v.model.detailAt(distance * (performanceMode ? 2.25 : 1));
+      }
       if (v.model.rig || !v.figure.posed) v.model.animate(v.anim, v.heldMesh && v.mount);
       v.figure.posed = false;
       // A clip to play (on a screen that sees it late, part way through), or to stop.
@@ -346,6 +351,7 @@ export class EntityView {
       let look = this.looks.get(id);
       if (!look) this.looks.set(id, (look = cosmeticLook(c.model)));
       const mesh = new THREE.Mesh(look.geometry, this.graphics.materialFor(look.albedo, look.emissive));
+      mesh.customDepthMaterial = this.graphics.gltf.shadow(look.albedo);
       anchor.add(mesh);
       v.worn.push(mesh);
     }
@@ -384,6 +390,7 @@ export class EntityView {
     }
     const { geometry, model } = look;
     const mesh = new THREE.Mesh(geometry, this.graphics.materialFor(look.albedo, look.emissive, look.surface));
+    mesh.customDepthMaterial = this.graphics.gltf.shadow(look.albedo);
     if (look.points?.muzzle) mesh.userData.muzzle = look.points.muzzle.clone();
     else if (model?.muzzle) mesh.userData.muzzle = new THREE.Vector3(...model.muzzle).divideScalar(16);
     // What it hangs from: the hand, until client code moves it (it stays where it's put).

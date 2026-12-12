@@ -15,7 +15,10 @@
  * update(game, dt) { talk.update(); build.update(dt); },
  * ```
  */
+export { motorRover } from './rover';
+export { mountScene } from './scene';
 export { building, defaultBreakTime, type Builder, type Building, type BuildingOptions } from './building';
+export { outfitPicker } from './outfit-picker';
 export { interactions, type Interactions } from './interact';
 export { navGrid, type NavCell, type NavEdge, type NavGrid, type NavGridOptions } from './navgrid';
 export { skipVote, type SkipVote, type SkipVoteOptions } from './skipvote';

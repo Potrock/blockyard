@@ -1,4 +1,5 @@
-import type { CharacterLook, Uniform } from '@platform';
+import { KITS, uniformOf } from './meta';
+import type { CharacterLook } from '@platform';
 
 /**
  * The teams (all made up), their colours and their benches of bots. A game is two of them: the
@@ -23,14 +24,7 @@ const dude = (skin: string, hair: CharacterLook['hair'], hairColor: string, extr
 
 export const TEAMS: TeamDef[] = [
   {
-    id: 'blaze',
-    city: 'Blocktown',
-    name: 'Blaze',
-    abbr: 'BLZ',
-    color: '#ff6b1a',
-    trim: '#ffffff',
-    shorts: '#ff6b1a',
-    shoes: '#f5f5f5',
+    ...KITS.blaze,
     bench: [
       { name: 'Dez "Torch" Parker', look: dude('#6e4a30', 'buzz', '#1a1a1a', { facialHair: 'goatee' }) },
       { name: 'Ricky Flint', look: dude('#e0a882', 'swept', '#c9a46a', { build: 'slim' }) },
@@ -39,14 +33,7 @@ export const TEAMS: TeamDef[] = [
     ],
   },
   {
-    id: 'cubes',
-    city: 'Cobalt City',
-    name: 'Cubes',
-    abbr: 'CCC',
-    color: '#2f6fe0',
-    trim: '#ffd23f',
-    shorts: '#1d4fb8',
-    shoes: '#1c1c22',
+    ...KITS.cubes,
     bench: [
       { name: 'Jalen "Ice" Brooks', look: dude('#6e4a30', 'afro', '#1a1a1a', { build: 'slim' }) },
       { name: 'Vinnie Sato', look: dude('#f1c9a5', 'slick', '#1a1a1a', { face: 'shades' }) },
@@ -55,28 +42,14 @@ export const TEAMS: TeamDef[] = [
     ],
   },
   {
-    id: 'rockets',
-    city: 'Redstone',
-    name: 'Rockets',
-    abbr: 'RSR',
-    color: '#e0303a',
-    trim: '#1c1c22',
-    shorts: '#1c1c22',
-    shoes: '#e0303a',
+    ...KITS.rockets,
     bench: [
       { name: 'Marcus Vane', look: dude('#9b6a46', 'mohawk', '#1a1a1a') },
       { name: 'Sly Kowalski', look: dude('#f1c9a5', 'short', '#a33a1c', { facialHair: 'stubble' }) },
     ],
   },
   {
-    id: 'gators',
-    city: 'Swamp Lake',
-    name: 'Gators',
-    abbr: 'SLG',
-    color: '#2bb673',
-    trim: '#f2f2f2',
-    shorts: '#1b7a4b',
-    shoes: '#f2f2f2',
+    ...KITS.gators,
     bench: [
       { name: 'Otis "Chomp" Bell', look: dude('#6e4a30', 'crew', '#1a1a1a', { build: 'heavy' }) },
       { name: 'Lena Voss', look: dude('#e0a882', 'bob', '#c9a46a', { curvy: true, build: 'slim' }) },
@@ -84,10 +57,7 @@ export const TEAMS: TeamDef[] = [
   },
 ];
 
-/** A team's kit, over a player's own look. */
-export function uniformOf(t: TeamDef): Uniform {
-  return { top: 'tank', topColor: t.color, accent: t.trim, bottom: 'shorts', bottomColor: t.shorts, shoes: 'sneakers', shoeColor: t.shoes };
-}
+export { uniformOf };
 
 /** A bot's whole look: theirs, in the team's kit. */
 export function botLook(t: TeamDef, look: CharacterLook): CharacterLook {

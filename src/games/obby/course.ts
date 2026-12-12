@@ -265,7 +265,7 @@ class Builder {
     for (let f = r.f0; f <= r.f1; f++)
       for (let l = r.l0; l <= r.l1; l++) {
         const inner = Math.abs(f - fc) <= 1 && Math.abs(l - lc) <= 1;
-        this.set(f, y, l, inner ? 'glowstone' : 'stone_bricks', special);
+        this.set(f, y, l, inner ? 'glowstone' : 'flight_deck', special);
         if (Math.abs(f - fc) <= 1 && Math.abs(l - lc) <= 1) this.set(f, y - 1, l, 'stone');
       }
     this.set(fc, y - 2, lc, 'stone');
@@ -342,12 +342,26 @@ function build(): Course {
     [1, 4, 'dandelion'],
   ] as const)
     b.set(f, START_Y + 1, l, flower);
+  // Deck markings point across the first gap. Keep the start's original checkpoint footprint.
+  for (let f = -4; f <= 4; f++) for (let l = -2; l <= 2; l++) {
+    const arrow = (f + Math.abs(l) + 1) % 3 === 0 && f >= 0;
+    const surface = Math.abs(l) === 2 ? 'flight_deck' : arrow ? 'white_concrete' : 'cyan_concrete';
+    b.set(f, START_Y, l, surface, { kind: 'checkpoint', stage: 0 });
+  }
+  for (const s of [-1, 1]) {
+    for (let y = 1; y <= 5; y++)
+      b.set(4, START_Y + y, s * 4, y === 5 ? 'glowstone' : y % 2 ? 'cyan_concrete' : 'spruce_planks');
+    for (let i = 1; i <= 4; i++) {
+      b.set(4, START_Y + 4, s * (4 + i), i === 1 ? 'white_wool' : 'red_concrete');
+      if (i < 4) b.set(4, START_Y + 3, s * (4 + i), i === 1 ? 'white_wool' : 'orange_concrete');
+    }
+  }
   b.waypoint(0, 0, START_Y);
   b.beginStage(0, 0, START_Y, 'east', 'First Steps', 'Sprint (Ctrl or double-tap W) and jump the gaps');
   b.last = { f0: -4, f1: 4, l0: -4, l1: 4, y: START_Y };
 
   // 1. First Steps: wide planks, short gaps.
-  const planks = 'oak_planks';
+  const planks = 'flight_deck';
   b.hop({ g: 1, len: 2, width: 3, block: planks });
   b.hop({ g: 2, len: 2, width: 3, lat: 1, block: planks });
   b.hop({ g: 1, dy: 1, len: 2, width: 3, block: planks });

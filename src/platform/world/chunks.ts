@@ -105,6 +105,9 @@ export class ChunkManager {
   private index: THREE.BufferAttribute;
   private indexQuads = 0;
   private vpArray = new Float64Array(16);
+  private vp = new THREE.Matrix4();
+  private dispatchNeeded = true;
+  private disposing = false;
   private candidates: { col: Column; score: number; mesh: boolean }[] = [];
   private viewX = 0;
   private viewZ = -1;
@@ -130,11 +133,12 @@ export class ChunkManager {
     this.world = new VoxelWorld();
     this.culler = new Culler();
     this.renderDistance = renderDistance;
-    this.index = this.makeIndex(1 << 16);
+    // Most columns fit a 16-bit index. WebGL reserves 65535 for primitive restart.
+    this.index = this.makeIndex((1 << 14) - 1);
   }
 
   private makeIndex(quads: number): THREE.BufferAttribute {
-    const idx = new Uint32Array(quads * 6);
+    const idx = quads < 1 << 14 ? new Uint16Array(quads * 6) : new Uint32Array(quads * 6);
     for (let q = 0, i = 0; q < quads; q++, i += 6) {
       const v = q * 4;
       idx[i] = v;
@@ -163,7 +167,7 @@ export class ChunkManager {
   }
 
   /** Per-frame: stream columns around the player, dispatch jobs, apply finished meshes. */
-  update(px: number, pz: number, viewX: number, viewZ: number) {
+  update(px: number, pz: number, viewX: number, viewZ: number, loading = false) {
     // (Wrapped, round where the screen last drew from instead, if it said: `follow`.)
     if (this.wrap && this.followed) {
       px = this.followX;
@@ -181,7 +185,7 @@ export class ChunkManager {
       this.refreshWanted();
     }
     this.flushDamage();
-    this.dispatch(px, pz);
+    if (this.dispatchNeeded) this.dispatch(px, pz, loading);
     this.flushBatches(false);
     this.applyPending();
   }
@@ -206,6 +210,7 @@ export class ChunkManager {
   }
 
   private refreshWanted() {
+    this.dispatchNeeded = true;
     const R = this.renderDistance + 1;
     const r2 = (R + 0.5) * (R + 0.5);
     // (Wrapped, a copy wherever a column would be meshed.)
@@ -280,7 +285,7 @@ export class ChunkManager {
       m.removeFromParent();
       // Detach the live shared index so disposing one mesh doesn't free it for everyone.
       // Retired (outgrown) index buffers stay attached and are freed with their last user.
-      if (m.geometry.index === this.index) m.geometry.setIndex(null);
+      if (!this.disposing && m.geometry.index === this.index) m.geometry.setIndex(null);
       m.geometry.dispose();
       col.meshes[l] = null;
     }
@@ -307,8 +312,10 @@ export class ChunkManager {
     );
   }
 
-  private dispatch(px: number, pz: number) {
-    let capacity = this.pool.capacity(2);
+  private dispatch(px: number, pz: number, loading: boolean) {
+    // Fill idle workers while the loading screen is up. Once playing, keep the queue short
+    // so edits directly around the player don't wait behind distant terrain.
+    let capacity = this.pool.capacity(loading ? 4 : 2);
     if (capacity <= 0) return;
     const cands = this.candidates;
     cands.length = 0;
@@ -320,7 +327,11 @@ export class ChunkManager {
         cands.push({ col, score: this.score(col, px, pz) * 0.45, mesh: true });
       }
     }
-    if (cands.length === 0) return;
+    if (cands.length === 0) {
+      // Wake on a move, an edit or a worker result. Avoid scanning the entire world at rest.
+      this.dispatchNeeded = false;
+      return;
+    }
     cands.sort((a, b) => a.score - b.score);
     let meshBudget = 8;
     for (const c of cands) {
@@ -349,6 +360,7 @@ export class ChunkManager {
   }
 
   private onGen(res: WorkerResponse, cx: number, cz: number) {
+    this.dispatchNeeded = true;
     if (res.type === 'error') {
       // Retry a few times, then leave the column empty rather than looping forever.
       const col = this.cols.get(keyOf(cx, cz));
@@ -375,6 +387,7 @@ export class ChunkManager {
     col.inflight++;
     this.pool.mesh(col.cx, col.cz, region, (res) => {
       col.inflight--;
+      if (col.version !== version || res.type === 'error') this.dispatchNeeded = true;
       if (res.type === 'error' && col.requestedVersion === version && ++col.failures < 3) col.requestedVersion = version - 1;
       if (res.type !== 'mesh') return;
       if (!this.cols.has(col.key) || this.cols.get(col.key) !== col) return;
@@ -645,6 +658,7 @@ export class ChunkManager {
 
   /** After one block changed: remesh every column whose lighting could change, atomically. */
   private remeshNear(x: number, z: number) {
+    this.dispatchNeeded = true;
     const cx = Math.floor(x / 16);
     const cz = Math.floor(z / 16);
     // (Wrapped, a block past the base columns isn't drawn.)
@@ -713,6 +727,7 @@ export class ChunkManager {
    * columns alone, in one batch.
    */
   private remeshAround(columns: Iterable<[number, number]>, only: Iterable<[number, number]> = []) {
+    this.dispatchNeeded = true;
     const batch: Batch = { need: new Map(), ready: new Map(), created: performance.now() };
     const seen = new Set<number>();
     const remesh = (cx: number, cz: number) => {
@@ -740,7 +755,7 @@ export class ChunkManager {
    * whether any water is on screen.
    */
   applyMainVisibility(camera: THREE.PerspectiveCamera): boolean {
-    const vp = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const vp = this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.vpArray.set(vp.elements);
     const p = camera.position;
     this.culler.cull(this.vpArray, p.x, p.y, p.z, this.renderDistance + 1, this.occlusion);
@@ -815,6 +830,7 @@ export class ChunkManager {
   }
 
   dispose() {
+    this.disposing = true;
     for (const col of [...this.cols.values()]) this.unload(col);
     this.world.free();
     this.culler.free();

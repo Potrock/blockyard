@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import type { GameDefinition } from '../api/types';
-import type { ClientCommand } from '../net/protocol';
+import type { ClientCommand, ServerWelcome } from '../net/protocol';
 import type { Who } from './game';
 import { loadPackaged, smokeTest, type SmokeResult } from './packaged';
 import { PrivateStore, RoomCore, type RoomSpec } from './room';
@@ -32,7 +32,8 @@ export interface SmokeWorkerResult {
 
 /** The server to a room's worker. */
 export type ToRoom =
-  | { t: 'connect'; client: string; who?: Who }
+  | { t: 'rules';code:string }
+  | { t: 'connect'; client: string; who?: Who; preview?: ServerWelcome['package'] }
   | { t: 'identify'; client: string; who: Who }
   | { t: 'command'; client: string; cmd: ClientCommand }
   | { t: 'disconnect'; client: string }
@@ -106,7 +107,8 @@ export async function serveRoomWorker(find: (id: string, dev: boolean) => GameDe
   void ended.then(() => clearInterval(alive));
   port.on('message', (m: ToRoom) => {
     try {
-      if (m.t === 'connect') core.connect(m.client, m.who);
+      if(m.t==='rules')core.updateRules(m.code);
+      else if (m.t === 'connect') core.connect(m.client, m.who, m.preview);
       else if (m.t === 'command') core.command(m.client, m.cmd);
       else if (m.t === 'identify') core.identify(m.client, m.who);
       else if (m.t === 'disconnect') core.disconnect(m.client);

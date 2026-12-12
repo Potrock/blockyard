@@ -1,5 +1,11 @@
 // The game server's routes for games that aren't compiled into it (see host/library.ts):
 //
+//   POST   /mcp                            remote editing tools (Streamable HTTP, editor token)
+//   POST   /uploads/editor                 the same project actions for Studio (site session)
+//   POST   /uploads/editor/token           create a scoped editor token (DELETE revokes them)
+//   GET    /uploads/editor/changes         private draft revision events for Studio
+//   GET    /uploads/editor/export          an owner's saved draft as a ZIP
+//   GET    /g/<id>/live                    the passing preview build's version events
 //   GET    /g/<id>                         what a screen loads (`PackageEntry`): the current version
 //   GET    /g/<id>/<version>/client.js     a kept version's client code (and its .map, game.json, workers/)
 //   GET    /g/<id>/assets/<file>           its files
@@ -25,15 +31,18 @@
 // may also manage every game: approve one for the home page, take one off, stop hosting it, ban an
 // account from uploading, resolve reports. A banned account may neither upload nor manage. Never a
 // built game's server code.
+import { readBody } from './request-body';
+import { EditorOAuth } from './editor-oauth';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
-import { packagePath, type AdminView, type DirectoryGame, type MyGame, type MyGames, type PackageEntry } from '../package/link';
+import { PREVIEW_ID, packagePath, type AdminView, type DirectoryGame, type MyGame, type MyGames, type PackageEntry } from '../package/link';
 import { discordCreated, type Account, type Accounts } from './accounts';
 import type { Auth } from './auth';
 import type { ErrorLog } from './errors';
 import type { Stats } from './stats';
-import type { GameLibrary, GameRecord } from './library';
+import type { Admit, GameLibrary, GameRecord } from './library';
+import { DraftError, Drafts, type EditorAccess } from './drafts';
 
 /** What an uploader may do (admins: anything). */
 export interface UploadLimits {
@@ -43,13 +52,15 @@ export interface UploadLimits {
   bytes: number;
   /** Uploads an hour. */
   perHour: number;
+  /** Tested previews an hour, separate from public releases. */
+  previewPerHour: number;
   /** Builds waiting at once (anyone's): past it, an upload is asked to wait. */
   queue: number;
   /** With `UPLOADERS=*` (anyone signed in): how old a Discord account must be (days). */
   minAgeDays: number;
 }
 
-export const UPLOAD_LIMITS: UploadLimits = { games: 10, bytes: 200 * 1024 * 1024, perHour: 20, queue: 10, minAgeDays: 7 };
+export const UPLOAD_LIMITS: UploadLimits = { games: 10, bytes: 200 * 1024 * 1024, perHour: 20, previewPerHour: 240, queue: 10, minAgeDays: 7 };
 
 /** The upload terms uploaders accept before their first upload: which version, and where to read them. */
 export interface UploadTerms {
@@ -106,25 +117,88 @@ const VERSION = /^[0-9a-f]{12}$/;
 
 export class Uploads {
   private readonly own: string;
+  private readonly oauth?: EditorOAuth;
 
   private readonly limits: UploadLimits;
   /** Each uploader's uploads in the last hour (when). */
   private recent = new Map<string, number[]>();
+  private previews = new Map<string, number[]>();
+  private drafts?: Drafts;
+
+  private editor() {
+    return (this.drafts ??= new Drafts(this.o.library, this.o.errors, (preview, state) => this.changed('draft:' + preview, state)));
+  }
+
+  forget(account: string) {
+    this.editor().forget(account);
+  }
+  private live = new Map<ServerResponse, string>();
+
+  stopStreams() {
+    for (const res of this.live.keys()) res.end();
+  }
+
+  close() {
+    this.drafts?.close();
+  }
+
+  /** An open preview gets the new content hash, never source or diagnostic data. */
+  changed(id: string, version: string | null) {
+    for (const [res, game] of this.live) {
+      if (game !== id) continue;
+      if (!version) res.end('data: stopped\n\n');
+      else if (!res.write('data: ' + version + '\n\n')) res.end();
+    }
+  }
+
+  private watch(res: ServerResponse, id: string, version: string) {
+    if (this.live.size >= 256) return this.json(res, 503, { error: 'Too many open previews.' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+    res.write('retry: 1500\ndata: ' + version + '\n\n');
+    this.live.set(res, id);
+    const alive = setInterval(() => {
+      if (!res.write(': live\n\n')) res.end();
+    }, 25000);
+    res.once('close', () => {
+      clearInterval(alive);
+      this.live.delete(res);
+    });
+  }
 
   constructor(private o: UploadsOptions) {
     this.own = new URL(o.library.publicUrl).origin;
     this.limits = { ...UPLOAD_LIMITS, ...o.limits };
+    if (o.auth && o.accounts) {
+      this.oauth = new EditorOAuth({
+        origin: this.own,
+        dev: o.dev,
+        auth: o.auth,
+        accounts: o.accounts,
+        blocked: (account) => this.whyNot({ by: account.id, account }),
+        terms: (account) => this.pendingTerms(account),
+        accept: (account, version) => this.recordTerms(account, version),
+      });
+    }
   }
 
   /** Answer a `/g…` or `/uploads…` request: true if it was one. */
   handle(req: IncomingMessage, res: ServerResponse, path: string): boolean {
-    if (path !== '/g' && !path.startsWith('/g/') && path !== '/uploads' && !path.startsWith('/uploads/') && path !== '/admin' && !path.startsWith('/admin/')) return false;
+    if (this.oauth?.handle(req, res, path)) return true;
+    if (path !== '/mcp' && path !== '/g' && !path.startsWith('/g/') && path !== '/uploads' && !path.startsWith('/uploads/') && path !== '/admin' && !path.startsWith('/admin/')) return false;
     const method = req.method ?? 'GET';
     // The site's pages ask with the player's sign-in (their games, uploads, changes).
+    if (path === '/mcp' || path.startsWith('/uploads/editor')) {
+      res.removeHeader('Access-Control-Allow-Origin');
+      const origin = req.headers.origin;
+      if (origin !== undefined && !this.o.auth?.allowed(origin) && origin !== this.own) {
+        this.json(res, 403, { error: 'Unexpected origin' });
+        return true;
+      }
+    }
     this.cors(req, res);
     if (method !== 'GET' && method !== 'HEAD') {
       if (method === 'OPTIONS') {
-        res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' }).end();
+        res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version, MCP-Session-Id, MCP-Method, MCP-Name', 'Access-Control-Max-Age': '600' }).end();
         return true;
       }
     }
@@ -136,6 +210,7 @@ export class Uploads {
   }
 
   private async route(req: IncomingMessage, res: ServerResponse, path: string, method: string) {
+    if (path === '/mcp' || path === '/uploads/editor' || path === '/uploads/editor/token' || path === '/uploads/editor/changes' || path === '/uploads/editor/export') return this.edit(req,res,path,method);
     if (path === '/uploads') return method === 'GET' ? this.tokenPage(res) : this.json(res, 405, { error: 'GET it' });
     if (path === '/uploads/token') return method === 'POST' ? this.newToken(req, res) : this.json(res, 405, { error: 'POST it' });
     if (path === '/uploads/terms') return method === 'POST' ? this.acceptTerms(req, res) : this.json(res, 405, { error: 'POST it' });
@@ -170,6 +245,10 @@ export class Uploads {
     const lib = this.o.library;
     const [id] = parts;
     const missing = () => res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
+    if (parts.length === 2 && parts[1] === 'live' && PREVIEW_ID.test(id)) {
+      const version = lib.record(id)?.current;
+      return version ? this.watch(res,id,version) : missing();
+    }
     if (parts.length === 1) {
       const v = lib.current(id);
       if (!v) return missing();
@@ -197,40 +276,144 @@ export class Uploads {
     }
   }
 
+
+  /** One build queue and disk quota. Preview refreshes have a separate hourly budget. */
+  private reserve(by: string, exempt: boolean, preview: boolean): Admit {
+    const now = Date.now();
+    const ledger = preview ? this.previews : this.recent;
+    const max = preview ? this.limits.previewPerHour : this.limits.perHour;
+    const recent = (ledger.get(by) ?? []).filter((t) => now - t < 3600_000);
+    if (!exempt && recent.length >= max)
+      throw new DraftError(`That's ${max} ${preview ? 'preview builds' : 'uploads'} this hour: the most. Try again later`, 429);
+    if (this.o.library.waiting >= this.limits.queue) throw new DraftError('Busy building other games: try again in a minute', 503);
+    if (!exempt) ledger.set(by, [...recent, now]);
+    return (_id, isNew, bytes) => {
+      if (exempt) return null;
+      const used = this.o.library.usage(by);
+      if (!preview && isNew && used.games >= this.limits.games)
+        return `You have ${used.games} games here: the most is ${this.limits.games}. Delete one for good (Your games) to make room`;
+      if (used.bytes + bytes > this.limits.bytes)
+        return `Your games take ${mb(used.bytes)} of ${mb(this.limits.bytes)}: delete old ones (Your games) to make room`;
+      return null;
+    };
+  }
+
+  private async edit(req: IncomingMessage, res: ServerResponse, path: string, method: string) {
+    const mcp = path === '/mcp';
+    const tokenRoute = path === '/uploads/editor/token';
+    const accounts = this.o.accounts;
+    const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    const resolve = () => {
+      if (mcp) return token ? accounts?.editorToken(token) : null;
+      // Only the site's signed-in UI can create or revoke editor credentials.
+      const account = this.o.auth?.who(req, this.own);
+      return account ? { account, publish: true } : null;
+    };
+    const session = resolve();
+    if (!accounts || !session) {
+      if (mcp) res.setHeader('WWW-Authenticate', this.oauth?.challenge ?? 'Bearer realm="Blockyard editor"');
+      return this.json(res, 401, { error: mcp ? 'Connect your editor with OAuth or send a Blockyard editor token.' : 'Sign in first.' });
+    }
+    const { account, publish } = session;
+    if (tokenRoute && method === 'GET') return this.json(res, 200, { connections: accounts.editorGrants.connections(account.id) });
+    if (tokenRoute && method === 'DELETE') {
+      const id = new URL(req.url!, this.own).searchParams.get('connection');
+      if (id === null) return this.json(res, 200, { revoked: accounts.revokeEditorTokens(account.id) });
+      if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return this.json(res, 400, { error: 'Invalid connection.' });
+      return this.json(res, 200, { revoked: accounts.editorGrants.revokeConnection(account.id, Number(id)) });
+    }
+    if (path === '/uploads/editor/changes' || path === '/uploads/editor/export') {
+      if (method !== 'GET') return this.json(res, 405, { error: 'Use GET.' });
+      const why = this.whyNot({ account, by: account.id });
+      if (why) return this.json(res, 403, { error: why });
+      const params = new URL(req.url ?? '/', 'http://server').searchParams;
+      const game = params.get('game') ?? '';
+      const channel = this.editor().channel(account.id, game);
+      if (!channel) return this.json(res, 404, { error: 'No such remote project.' });
+      if (path.endsWith('/changes')) return this.watch(res, 'draft:' + channel.preview, channel.state);
+      const zip = this.editor().export(account.id, game, params.get('revision') ?? '');
+      if (!zip) return this.json(res, 409, { error: 'Refresh before downloading.' });
+      return res
+        .writeHead(200, { 'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="' + game + '.zip"' })
+        .end(zip);
+    }
+    if (method !== 'POST') {
+      res.setHeader('Allow', tokenRoute ? 'GET, POST, DELETE' : 'POST');
+      return this.json(res, 405, { error: 'Use POST.' });
+    }
+    const who = { account, by: account.id };
+    const why = this.whyNot(who);
+    if (why) return this.json(res, 403, { error: why });
+    const exempt = this.isAdmin(who) || this.o.dev;
+    if (this.pendingTerms(account))
+      return this.json(res, 403, { error: 'First accept the upload terms in Your games.' });
+    if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) return this.json(res, 415, { error: 'Use application/json.' });
+    const data = await readBody(req, tokenRoute ? 1024 : 3 * 1024 * 1024);
+    if (!data) return this.json(res, 413, { error: 'Request too large.' });
+    let body: unknown;
+    try {
+      body = JSON.parse(data.toString());
+    } catch {
+      return this.json(res, 400, mcp ? { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } } : { error: 'Invalid JSON.' });
+    }
+    const access: EditorAccess = {
+      account: account.id,
+      publish,
+      site: (!mcp && req.headers.origin && this.o.auth?.allowed(req.headers.origin) ? req.headers.origin : this.o.sites[0] || 'http://localhost:5173').replace(
+        /\/+$/,
+        '',
+      ),
+      reserve: (preview) => this.reserve(account.id, exempt, preview),
+      allowed: () => resolve()?.account.id === account.id && this.mayUpload(who),
+    };
+    if (!access.allowed()) return this.json(res, 403, { error: 'Editing access expired.' });
+    if (tokenRoute) {
+      const release = (body as { publish?: boolean } | null)?.publish === true;
+      return this.json(res, 201, { token: accounts.newEditorToken(account.id, release), publish: release });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    if (!mcp) res.setHeader('Content-Type', 'application/json');
+    const { editorRequest } = await import('./editor');
+    return editorRequest(this.editor(), access, req, res, body, mcp);
+  }
+
   private async upload(req: IncomingMessage, res: ServerResponse, asId: string | undefined) {
     const who = this.who(req);
-    if (!who) return this.json(res, 401, { error: req.headers.authorization ? 'That upload token is unknown or revoked' : 'Sign in, or send an upload token (Authorization: Bearer …)' });
+    if (!who)
+      return this.json(res, 401, {
+        error: req.headers.authorization ? 'That upload token is unknown or revoked' : 'Sign in, or send an upload token (Authorization: Bearer …)',
+      });
     const why = this.whyNot(who);
     if (why) return this.json(res, 403, { error: why });
     const exempt = this.isAdmin(who) || this.o.dev;
     if (!exempt && this.o.terms && who.account && (this.o.accounts?.termsAccepted(who.account.id) ?? 0) < this.o.terms.version) {
       return this.json(res, 403, { error: `Accept the upload terms first: Your games, on the site (${this.o.terms.url})`, terms: this.o.terms });
     }
-    const now = Date.now();
-    const recent = (this.recent.get(who.by) ?? []).filter((t) => now - t < 3600_000);
-    if (!exempt && recent.length >= this.limits.perHour) return this.json(res, 429, { error: `That's ${this.limits.perHour} uploads this hour: the most. Try again later` });
-    if (this.o.library.waiting >= this.limits.queue) return this.json(res, 503, { error: 'Busy building other games: try again in a minute' });
-    this.recent.set(who.by, [...recent, now]);
+    let admit: Admit;
+    try {
+      admit = this.reserve(who.by, exempt, false);
+    } catch (err) {
+      if (err instanceof DraftError) return this.json(res, err.status, { error: err.message });
+      throw err;
+    }
     const zip = await readBody(req, MAX_UPLOAD);
     if (!zip) return this.json(res, 413, { error: `Too big: ${MAX_UPLOAD / 1024 / 1024} MB at most` });
     if (!zip.length) return this.json(res, 400, { error: "Send the zip of a game's folder as the body" });
     const t0 = performance.now();
-    // Its creator's limits, once its id is known: games and room on disk.
-    const admit = exempt
-      ? undefined
-      : (_id: string, isNew: boolean, bytes: number) => {
-          const used = this.o.library.usage(who.by);
-          if (isNew && used.games >= this.limits.games) return `You have ${used.games} games here: the most is ${this.limits.games}. Delete one for good (Your games) to make room`;
-          if (used.bytes + bytes > this.limits.bytes) return `Your games take ${mb(used.bytes)} of ${mb(this.limits.bytes)}: delete old ones (Your games) to make room`;
-          return null;
-        };
     const result = await this.o.library.upload(new Uint8Array(zip.buffer, zip.byteOffset, zip.length), who.by, asId, admit);
     if (!result.ok) {
       this.o.log?.(`[uploads] ${who.account?.name ?? who.by}'s upload refused (${result.status}): ${result.problems[0]}`);
       return this.json(res, result.status, { error: "Your game can't be hosted", problems: result.problems });
     }
     const play = this.o.sites[0] ? `${this.o.sites[0]}/?game=${result.id}` : null;
-    this.json(res, 201, { id: result.id, version: result.version, summary: result.summary, ms: Math.round(performance.now() - t0), listed: result.record.listed, play });
+    this.json(res, 201, {
+      id: result.id,
+      version: result.version,
+      summary: result.summary,
+      ms: Math.round(performance.now() - t0),
+      listed: result.record.listed,
+      play,
+    });
   }
 
   /** A game's record (`change` null), or a change to it: its owners only. */
@@ -243,6 +426,8 @@ export class Uploads {
     const admin = this.isAdmin(who);
     if (!admin && this.banned(who)) return this.json(res, 403, { error: "You're banned from managing games here" });
     if (!this.o.dev && !admin && !record.owners.includes(who.by)) return this.json(res, 403, { error: `"${id}" isn't yours` });
+    if (change && PREVIEW_ID.test(id) && !(admin && (change.forever || (change.current === null && Object.keys(change).length === 1))))
+      return this.json(res, 403, { error: 'Manage this preview through its remote draft.' });
     if (change?.forever) {
       lib.remove(id);
       this.o.stats?.forget(id);
@@ -286,7 +471,7 @@ export class Uploads {
     if (!who) return this.json(res, 401, { error: 'Sign in first' });
     const games = this.o.library
       .records()
-      .filter((r) => this.o.dev || r.owners.includes(who.by))
+      .filter((r) => !PREVIEW_ID.test(r.id) && (this.o.dev || r.owners.includes(who.by)))
       .map((r) => this.myGame(r))
       .sort((a, b) => (b.versions[0]?.built ?? '').localeCompare(a.versions[0]?.built ?? ''));
     const exempt = this.isAdmin(who) || this.o.dev;
@@ -484,6 +669,17 @@ export class Uploads {
     return null;
   }
 
+  private pendingTerms(account: Account) {
+    const terms = this.o.terms;
+    if (!terms || this.o.dev || this.isAdmin({ account })) return null;
+    return (this.o.accounts?.termsAccepted(account.id) ?? 0) < terms.version ? terms : null;
+  }
+
+  private recordTerms(account: Account, version: number) {
+    this.o.accounts!.acceptTerms(account.id, version);
+    this.o.library.note(account.id, `accepted the upload terms (version ${version})`);
+  }
+
   /** `POST /uploads/terms {version}`: the signed-in account (or a token's) accepts the upload terms. */
   private async acceptTerms(req: IncomingMessage, res: ServerResponse) {
     const who = this.who(req);
@@ -496,8 +692,7 @@ export class Uploads {
       // (no version)
     }
     if (!this.o.terms || version !== this.o.terms.version) return this.json(res, 400, { error: 'Those terms are out of date: read them again', terms: this.o.terms });
-    this.o.accounts.acceptTerms(who.account.id, version);
-    this.o.library.note(who.by, `accepted the upload terms (version ${version})`);
+    this.recordTerms(who.account, version);
     this.json(res, 200, { ok: true });
   }
 
@@ -553,31 +748,6 @@ function describeChange(c: Change, name: (account: string) => string): string {
   return said.join('; ') || 'changed it';
 }
 
-/** A request's body, or null if it's longer than `limit`. */
-function readBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
-  return new Promise((done, fail) => {
-    const declared = Number(req.headers['content-length'] ?? 0);
-    if (declared > limit) {
-      req.resume();
-      return done(null);
-    }
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let over = false;
-    req.on('data', (c: Buffer) => {
-      if (over) return;
-      size += c.length;
-      if (size > limit) {
-        over = true;
-        chunks.length = 0;
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => done(over ? null : Buffer.concat(chunks)));
-    req.on('error', fail);
-  });
-}
 
 const TOKEN_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

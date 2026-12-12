@@ -17,7 +17,7 @@ export class Hud {
   /** Client code's own layers (see `layer`), by name. */
   private layers = new Map<string, HTMLElement>();
 
-  constructor(parent: HTMLElement, private registry: Registry, private icons: Map<number, string>) {
+  constructor(parent: HTMLElement, private registry: Registry, private iconOf: (id: number) => string) {
     this.toast = h('div.toast');
     const bar = h('div.hotbar');
     for (let i = 0; i < 9; i++) {
@@ -35,7 +35,7 @@ export class Hud {
   setHotbar(ids: number[], selected: number, announce: boolean) {
     ids.forEach((id, i) => {
       const img = this.slots[i].querySelector('img')!;
-      const src = this.icons.get(id) ?? '';
+      const src = this.iconOf(id);
       if (img.getAttribute('src') !== src) img.src = src;
       this.slots[i].classList.toggle('selected', i === selected);
       this.slots[i].title = this.registry.blocks[id]?.label ?? '';
