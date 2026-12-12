@@ -47,8 +47,7 @@ interface Entry {
 /**
  * Every game, over the home page: the ones played lately first (to jump back in), then the home
  * page's games, then the community's (uploaded by players, not on the home page), as a grid of
- * cards to search and to narrow to what's being played now. Picking one plays it. The shelf along
- * the bottom of the home page shows a row; this is all of them.
+ * cards to search and to narrow to what's being played now. Picking one features it on the page.
  */
 export class LibraryPanel {
   readonly root = h<'dialog'>('dialog.screen.library-screen', { 'aria-label': 'Browse games' });

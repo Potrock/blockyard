@@ -112,8 +112,8 @@ export class FrameHost {
           }
         }
         this.post({ t: 'init', kept, name: title.name(), avatar: title.avatar() });
-        title.onCover = (covered) => this.post({ t: 'cover', covered });
-        if (title.covered) title.onCover(true);
+        title.onPlayBounds = () => this.arm();
+        this.post({ t: 'cover', covered: title.covered });
         return;
       }
       case 'show': {
@@ -151,6 +151,8 @@ export class FrameHost {
       case 'press':
         // (Only while the button may be pressed: a frame can't press it at will.)
         if (!this.armed) return;
+        // The join dialog held focus. Return it before the frame requests pointer lock.
+        this.frame?.focus({ preventScroll: true });
         // A phone: the whole screen, sideways (the tap in the frame lets this page ask too).
         if (isHandheld()) void TouchControls.fill();
         title.press();
@@ -226,7 +228,7 @@ export class FrameHost {
 
   close() {
     if (!this.frame || !this.open) return;
-    this.title.onCover = undefined;
+    this.title.onPlayBounds = undefined;
     this.fault?.remove();
     this.fault = undefined;
     this.changes?.close();

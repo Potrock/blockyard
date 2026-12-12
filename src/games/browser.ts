@@ -19,18 +19,18 @@ const entry = (meta: GameMeta, load: () => Promise<{ default: ClientGame }>): Ga
 
 /** The browser's catalog: the games the launcher lists, in order (the first is the default). Each loads its client code when picked. */
 export const games: GameEntry[] = [
+  entry(skyship, () => import('./skyship/client')),
+  entry(blockjam, () => import('./blockjam/client')),
+  entry(bedwars, () => import('./bedwars/client')),
+  entry(heartHunt, () => import('./heart-hunt/client')),
+  entry(golf, () => import('./golf/client')),
   entry(callofblocky, () => import('./callofblocky/client')),
   entry(blockfront, () => import('./blockfront/client')),
-  entry(blockjam, () => import('./blockjam/client')),
   entry(blockice, () => import('./blockice/client')),
   entry(arena, () => import('./arena/client')),
   entry(starfighter, () => import('./starfighter/client')),
-  entry(skyship, () => import('./skyship/client')),
-  entry(bedwars, () => import('./bedwars/client')),
-  entry(golf, () => import('./golf/client')),
   entry(obby, () => import('./obby/client')),
   entry(sandbox, () => import('./sandbox/client')),
-  entry(heartHunt, () => import('./heart-hunt/client')),
   entry(blocktaceous, () => import('./blocktaceous/client')),
 ];
 

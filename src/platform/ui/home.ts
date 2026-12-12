@@ -1,3 +1,4 @@
+import { ChevronLeft, ChevronRight, createElement, LockKeyhole, Play, Plus, Search, UsersRound, X, type IconNode } from 'lucide';
 import { h } from './dom';
 import { AccountCorner } from './account';
 import { Profile, tally, type Earned } from './profile';
@@ -8,10 +9,9 @@ import { WearCatalog, cosmeticGame } from '../client/wear';
 import type { GameMeta } from '../api/types';
 import { hintChips, keyHints, type GameControls } from './controls';
 import { MyGamesPanel } from './mygames';
-import { tags } from './directory';
 import { LibraryPanel, type LibraryState } from './library';
 import { notePlayed, recentGames } from './recent';
-import { GameShelf } from './shelf';
+import { GameShelf, genres } from './shelf';
 import { PREVIEW_ID, type PackageEntry } from '../package/link';
 
 /** Playing on a game server: the home page asks for a name, and says who's on. */
@@ -26,32 +26,10 @@ export interface OnlineOptions {
   onRoom?: (own: boolean) => void;
 }
 
-/** Blockyard's mark: the yard (a plot with a build on it, and someone holding up the next block), drawn isometric. */
-export const MARK = '<svg aria-hidden="true" viewBox="15.8 -1.9 168.5 168.5"><defs><filter id="by-mark" x="-10%" y="-10%" width="120%" height="120%"><feMorphology in="SourceAlpha" operator="dilate" radius="2.0" result="d"/><feFlood flood-color="#0c0e12"/><feComposite in2="d" operator="in" result="o"/><feMerge><feMergeNode in="o"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g filter="url(#by-mark)"><polygon points="100.00,74.96 171.08,116.00 100.00,157.04 28.92,116.00" fill="#515761" />\n<polygon points="171.08,120.56 100.00,161.60 100.00,157.04 171.08,116.00" fill="#1b202a" />\n<polygon points="28.92,120.56 100.00,161.60 100.00,157.04 28.92,116.00" fill="#262d3a" />\n<polygon points="100.00,72.30 130.93,90.16 100.00,108.02 69.07,90.16" fill="#575f6e" />\n<polygon points="130.93,97.00 100.00,114.86 100.00,108.02 130.93,90.16" fill="#242b38" />\n<polygon points="69.07,97.00 100.00,114.86 100.00,108.02 69.07,90.16" fill="#323c4e" />\n<polygon points="100.00,75.87 124.75,90.16 100.00,104.45 75.25,90.16" fill="#686f7c" />\n<polygon points="127.84,98.10 103.09,112.39 103.09,106.92 127.84,92.63" fill="#252d3a" />\n<polygon points="72.16,98.10 96.91,112.39 96.91,106.92 72.16,92.63" fill="#3a4455" />\n<polygon points="67.09,91.30 98.03,109.16 67.09,127.02 36.16,109.16" fill="#5d6677" />\n<polygon points="98.03,116.00 67.09,133.86 67.09,127.02 98.03,109.16" fill="#2a3240" />\n<polygon points="36.16,116.00 67.09,133.86 67.09,127.02 36.16,109.16" fill="#3a4559" />\n<polygon points="132.91,91.30 163.84,109.16 132.91,127.02 101.97,109.16" fill="#5d6677" />\n<polygon points="163.84,116.00 132.91,133.86 132.91,127.02 163.84,109.16" fill="#2a3240" />\n<polygon points="101.97,116.00 132.91,133.86 132.91,127.02 101.97,109.16" fill="#3a4559" />\n<polygon points="67.09,94.87 91.84,109.16 67.09,123.45 42.34,109.16" fill="#6e7685" />\n<polygon points="94.93,117.10 70.18,131.39 70.18,125.92 94.93,111.63" fill="#2b3443" />\n<polygon points="39.25,117.10 64.00,131.39 64.00,125.92 39.25,111.63" fill="#424c60" />\n<polygon points="132.91,94.87 157.66,109.16 132.91,123.45 108.16,109.16" fill="#6e7685" />\n<polygon points="160.75,117.10 136.00,131.39 136.00,125.92 160.75,111.63" fill="#2b3443" />\n<polygon points="105.07,117.10 129.82,131.39 129.82,125.92 105.07,111.63" fill="#424c60" />\n<polygon points="100.00,110.30 130.93,128.16 100.00,146.02 69.07,128.16" fill="#575f6e" />\n<polygon points="130.93,135.00 100.00,152.86 100.00,146.02 130.93,128.16" fill="#242b38" />\n<polygon points="69.07,135.00 100.00,152.86 100.00,146.02 69.07,128.16" fill="#323c4e" />\n<polygon points="100.00,113.87 124.75,128.16 100.00,142.45 75.25,128.16" fill="#686f7c" />\n<polygon points="127.84,136.10 103.09,150.39 103.09,144.92 127.84,130.63" fill="#252d3a" />\n<polygon points="72.16,136.10 96.91,150.39 96.91,144.92 72.16,130.63" fill="#3a4455" />\n<polygon points="100.00,41.14 128.30,57.48 100.00,73.82 71.70,57.48" fill="#ff786e" />\n<polygon points="128.30,90.16 100.00,106.50 100.00,73.82 128.30,57.48" fill="#b84138" />\n<polygon points="71.70,90.16 100.00,106.50 100.00,73.82 71.70,57.48" fill="#ff5a4e" />\n<polygon points="100.00,45.06 121.51,57.48 100.00,69.90 78.49,57.48" fill="#ff857c" />\n<polygon points="124.91,88.20 103.40,100.62 103.40,75.78 124.91,63.36" fill="#bf433a" />\n<polygon points="75.09,88.20 96.60,100.62 96.60,75.78 75.09,63.36" fill="#ff6155" />\n<polygon points="67.09,75.72 95.39,92.06 67.09,108.40 38.79,92.06" fill="#ffcd60" />\n<polygon points="95.39,109.16 67.09,125.50 67.09,108.40 95.39,92.06" fill="#b88c2c" />\n<polygon points="38.79,109.16 67.09,125.50 67.09,108.40 38.79,92.06" fill="#ffc23d" />\n<polygon points="67.09,80.30 87.47,92.06 67.09,103.82 46.71,92.06" fill="#ffd270" />\n<polygon points="91.43,109.05 71.05,120.82 71.05,108.51 91.43,96.74" fill="#bf912e" />\n<polygon points="42.75,109.05 63.13,120.82 63.13,108.51 42.75,96.74" fill="#ffc445" />\n<polygon points="132.91,60.14 161.21,76.48 132.91,92.82 104.61,76.48" fill="#61b5ff" />\n<polygon points="161.21,109.16 132.91,125.50 132.91,92.82 161.21,76.48" fill="#2d77b8" />\n<polygon points="104.61,109.16 132.91,125.50 132.91,92.82 104.61,76.48" fill="#3ea5ff" />\n<polygon points="132.91,64.06 154.42,76.48 132.91,88.90 111.40,76.48" fill="#71bdff" />\n<polygon points="157.81,107.20 136.31,119.62 136.31,94.78 157.81,82.36" fill="#2e7cbf" />\n<polygon points="108.00,107.20 129.51,119.62 129.51,94.78 108.00,82.36" fill="#46a9ff" />\n<polygon points="100.00,3.14 128.30,19.48 100.00,35.82 71.70,19.48" fill="#54dfac" />\n<polygon points="128.30,52.16 100.00,68.50 100.00,35.82 128.30,19.48" fill="#229c6f" />\n<polygon points="71.70,52.16 100.00,68.50 100.00,35.82 71.70,19.48" fill="#2fd89a" />\n<polygon points="100.00,7.06 121.51,19.48 100.00,31.90 78.49,19.48" fill="#66e2b5" />\n<polygon points="124.91,50.20 103.40,62.62 103.40,37.78 124.91,25.36" fill="#23a273" />\n<polygon points="75.09,50.20 96.60,62.62 96.60,37.78 75.09,25.36" fill="#37da9e" />\n<polygon points="96.05,121.32 100.33,123.79 93.75,127.59 89.47,125.12" fill="#f6f4ee" />\n<polygon points="100.33,126.83 93.75,130.63 93.75,127.59 100.33,123.79" fill="#b0aea8" />\n<polygon points="89.47,128.16 93.75,130.63 93.75,127.59 89.47,125.12" fill="#f4f1ea" />\n<polygon points="101.65,124.55 105.92,127.02 99.34,130.82 95.06,128.35" fill="#f6f4ee" />\n<polygon points="105.92,130.06 99.34,133.86 99.34,130.82 105.92,127.02" fill="#b0aea8" />\n<polygon points="95.06,131.39 99.34,133.86 99.34,130.82 95.06,128.35" fill="#f4f1ea" />\n<polygon points="96.38,110.11 100.00,112.20 95.39,114.86 91.77,112.77" fill="#526282" />\n<polygon points="100.00,123.60 95.39,126.26 95.39,114.86 100.00,112.20" fill="#202d49" />\n<polygon points="91.77,124.17 95.39,126.26 95.39,114.86 91.77,112.77" fill="#2c3f66" />\n<polygon points="101.97,113.34 105.59,115.43 100.99,118.09 97.37,116.00" fill="#526282" />\n<polygon points="105.59,126.83 100.99,129.49 100.99,118.09 105.59,115.43" fill="#202d49" />\n<polygon points="97.37,127.40 100.99,129.49 100.99,118.09 97.37,116.00" fill="#2c3f66" />\n<polygon points="96.38,96.05 107.57,102.51 100.99,106.31 89.80,99.85" fill="#f4f2ed" />\n<polygon points="107.57,115.43 100.99,119.23 100.99,106.31 107.57,102.51" fill="#aeaca8" />\n<polygon points="89.80,112.77 100.99,119.23 100.99,106.31 89.80,99.85" fill="#f1efe9" />\n<polygon points="93.09,107.07 93.91,107.55 93.91,103.75 93.09,103.27" fill="#ff5a4e" />\n<polygon points="96.71,109.16 97.53,109.64 97.53,105.84 96.71,105.36" fill="#ff5a4e" />\n<polygon points="91.77,112.39 99.01,116.57 99.01,112.77 91.77,108.59" fill="#d4d2cd" />\n<polygon points="97.37,82.18 109.21,89.02 99.34,94.72 87.49,87.88" fill="#f3c69f" />\n<polygon points="109.21,101.94 99.34,107.64 99.34,94.72 109.21,89.02" fill="#ad8563" />\n<polygon points="87.49,100.80 99.34,107.64 99.34,94.72 87.49,87.88" fill="#f0b98a" />\n<polygon points="97.37,80.09 110.20,87.50 99.34,93.77 86.51,86.36" fill="#6b5548" />\n<polygon points="110.20,90.54 99.34,96.81 99.34,93.77 110.20,87.50" fill="#352317" />\n<polygon points="86.51,89.40 99.34,96.81 99.34,93.77 86.51,86.36" fill="#4a3020" />\n<polygon points="86.50,91.68 99.34,99.09 99.34,96.43 86.50,89.02" fill="#3b2619" />\n<polygon points="110.21,93.58 99.35,99.85 99.35,95.29 110.21,89.02" fill="#2c1c12" />\n<polygon points="87.32,93.68 89.96,95.20 89.96,93.30 87.32,91.78" fill="#3b2619" />\n<polygon points="91.60,96.15 94.23,97.67 94.23,95.77 91.60,94.25" fill="#3b2619" />\n<polygon points="95.55,98.43 98.18,99.95 98.18,98.05 95.55,96.53" fill="#3b2619" />\n<polygon points="88.97,98.43 90.61,99.38 90.61,96.72 88.97,95.77" fill="#1c120e" />\n<polygon points="94.56,101.66 96.21,102.61 96.21,99.95 94.56,99.00" fill="#1c120e" />\n<polygon points="91.60,102.23 94.23,103.75 94.23,102.80 91.60,101.28" fill="#906f53" />\n<polygon points="105.60,100.99 103.63,102.13 103.63,99.47 105.60,98.33" fill="#a37e5e" />\n<polygon points="89.14,77.81 92.43,79.71 88.48,81.99 85.19,80.09" fill="#f4f2ed" />\n<polygon points="92.43,99.47 88.48,101.75 88.48,81.99 92.43,79.71" fill="#aeaca8" />\n<polygon points="85.19,99.85 88.48,101.75 88.48,81.99 85.19,80.09" fill="#f1efe9" />\n<polygon points="89.14,74.58 92.10,76.29 88.48,78.38 85.52,76.67" fill="#f3c69f" />\n<polygon points="92.10,79.71 88.48,81.80 88.48,78.38 92.10,76.29" fill="#ad8563" />\n<polygon points="85.52,80.09 88.48,81.80 88.48,78.38 85.52,76.67" fill="#f0b98a" />\n<polygon points="106.91,88.07 110.20,89.97 106.25,92.25 102.96,90.35" fill="#f4f2ed" />\n<polygon points="110.20,109.73 106.25,112.01 106.25,92.25 110.20,89.97" fill="#aeaca8" />\n<polygon points="102.96,110.11 106.25,112.01 106.25,92.25 102.96,90.35" fill="#f1efe9" />\n<polygon points="106.91,84.84 109.87,86.55 106.25,88.64 103.29,86.93" fill="#f3c69f" />\n<polygon points="109.87,89.97 106.25,92.06 106.25,88.64 109.87,86.55" fill="#ad8563" />\n<polygon points="103.29,90.35 106.25,92.06 106.25,88.64 103.29,86.93" fill="#f0b98a" />\n<polygon points="94.08,55.96 113.16,66.98 98.68,75.34 79.60,64.32" fill="#a086ff" />\n<polygon points="113.16,83.70 98.68,92.06 98.68,75.34 113.16,66.98" fill="#644eb8" />\n<polygon points="79.60,81.04 98.68,92.06 98.68,75.34 79.60,64.32" fill="#8b6cff" />\n<polygon points="94.72,58.67 108.46,66.61 98.04,72.63 84.30,64.69" fill="#a993ff" />\n<polygon points="111.14,82.53 100.71,88.55 100.71,76.51 111.14,70.49" fill="#6851bf" />\n<polygon points="82.27,80.24 96.01,88.18 96.01,76.14 82.27,68.20" fill="#9072ff" /></g><path d="M79.9 51.7 L81.0 54.4 L83.6 55.4 L81.0 56.4 L79.9 59.0 L78.9 56.4 L76.3 55.4 L78.9 54.4 Z" fill="#fff6c9"/><path d="M124.4 58.2 L125.1 60.1 L127.1 60.9 L125.1 61.7 L124.4 63.6 L123.6 61.7 L121.6 60.9 L123.6 60.1 Z" fill="#fff6c9"/><path d="M88.2 60.4 L88.8 62.1 L90.6 62.8 L88.8 63.5 L88.2 65.2 L87.5 63.5 L85.7 62.8 L87.5 62.1 Z" fill="#fff6c9"/></svg>';
+const icon = (shape: IconNode) => createElement(shape, { 'aria-hidden': 'true' });
 
 /** How many of the game's control hints the home page shows before "more". */
 const HINTS = 6;
-
-const INK = '#0b0d10';
-
-/**
- * What's written on a game's colour (its Play button and room tag): near black on the light
- * ones (nearly all of them), white on a dark one. The colour is any CSS colour, read as a canvas
- * reads it; one that can't be read counts as light.
- */
-function inkOn(color: string): string {
-  const ctx = document.createElement('canvas').getContext('2d');
-  if (!ctx) return INK;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillStyle = color;
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(ctx.fillStyle));
-  if (!m) return INK;
-  const [r, g, b] = m.slice(1).map((x) => {
-    const c = parseInt(x, 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3 ? INK : '#ffffff';
-}
 
 /** What the home page shows for one game (and does when played or another game is picked). */
 export interface HomeGame extends GameControls {
@@ -78,7 +56,7 @@ export interface HomeGame extends GameControls {
  */
 export interface HomeScreen {
   readonly root: HTMLElement;
-  /** A full-window editor covers the game. The connection can continue without drawing. */
+  /** The library or editor covers the game. Loading can continue without drawing. */
   readonly covered: boolean;
   onListed: ((entries: PackageEntry[]) => void) | null;
   show(g: HomeGame): void;
@@ -94,16 +72,20 @@ export interface HomeScreen {
 }
 
 /**
- * The home page, shown while the world loads and until the player clicks Play. The game on show
- * fills the page (its world, slowly circling, behind everything; its cover, blurred, until the
- * world is in): its name and pitch large on the left, the name to play under and one button that
- * fills as the world loads and then starts the game, and a shelf of every game along the bottom
- * (with how many are playing each). It outlives a game: picking another switches in place
- * (`select`, then `show` for the new game), with the page staying put.
+ * One library survives each switch. The hero and the join dialog follow the same
+ * selection while the runtime connects, loads a world and enables Play.
  */
 export class TitleScreen implements HomeScreen {
   readonly root: HTMLElement;
   private nameInput: HTMLInputElement;
+  private page = h('div.home-page');
+  private join = h<'dialog'>('dialog.home-join', { 'aria-labelledby': 'join-title' });
+  private joinTitle = h('h2#join-title');
+  private poster = h('div.home-poster');
+  private notice = h('div.home-notice', { role: 'status' });
+  private launch: HTMLButtonElement;
+  private privateRoom: HTMLButtonElement;
+  private friends: HTMLButtonElement;
   private cover: HTMLElement;
   private kicker: HTMLElement;
   private heading: HTMLElement;
@@ -125,10 +107,9 @@ export class TitleScreen implements HomeScreen {
   private locker: Locker;
   private community?: import('./community').CommunityPanel;
   private studio?: import('../studio/editor').Studio;
-  onCover?: (value: boolean) => void;
-  get covered() {
-    return !!this.studio?.root.open;
-  }
+  /** An uploaded game needs the final Play button's position to receive its own click. */
+  onPlayBounds?: () => void;
+  readonly covered = true;
   /** An uploader's games (the account menu's "Your games"). */
   private mygames = new MyGamesPanel();
   private library = new LibraryPanel();
@@ -172,25 +153,23 @@ export class TitleScreen implements HomeScreen {
     /** A preview can use a community game's details without adding it to the shelf. */
     private lookup: (id: string) => GameMeta | undefined,
   ) {
-    const mark = h('span.home-mark');
-    mark.innerHTML = MARK;
     this.cover = h('div.home-cover');
     this.kicker = h('div.home-kicker');
-    this.heading = h('h1.home-title');
+    this.heading = h('h1.home-title', { 'aria-live': 'polite' });
     this.tagline = h('p.home-tagline');
-    this.status = h('div.home-status');
+    this.status = h('div.home-status', { role: 'status' });
     this.fill = h('span.home-play-fill');
     this.label = h('span.home-play-label', {}, 'Starting the engine…');
     this.button = h('button.home-play', { disabled: true, onclick: () => void this.play() }, this.fill, this.label) as HTMLButtonElement;
     this.nameInput = this.makeName();
     this.nameInput.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') void this.play();
+      if (e.key === 'Enter' && !e.isComposing) void this.play();
     });
     this.nameInput.addEventListener('input', () => this.status.classList.remove('error'));
     this.account = new AccountCorner(() => this.nameInput.value.trim());
-    this.account.onSay = (text) => this.setStatus(text);
+    this.account.onSay = (text) => { this.notice.textContent = text; };
     this.account.onChange = (me) => {
+      this.friends.disabled = false;
       if (me) this.nameInput.value = me.name;
       this.guest.classList.toggle('hidden', !!me || !this.game?.online);
       void this.refreshEarned();
@@ -199,10 +178,11 @@ export class TitleScreen implements HomeScreen {
     this.profile = new Profile(games);
     this.profile.onSignIn = () => this.account.signIn();
     this.account.onCommunity = async () => {
-      if(!this.account.server || !this.game)return;
-      const {CommunityPanel}=await import('./community');
-      this.community??=new CommunityPanel(this.account.server);
-      this.community.show(this.game.current);
+      if (!this.account.server) return;
+      if (!this.account.me) return this.account.showSignIn();
+      const { CommunityPanel } = await import('./community');
+      this.community ??= new CommunityPanel(this.account.server);
+      if (!this.root.classList.contains('hidden')) this.community.show(this.selected);
     };
     this.account.onProfile = () => this.openProfile();
     this.feats = h('button.home-feats.hidden', { onclick: () => this.openProfile(this.game?.current) });
@@ -231,18 +211,18 @@ export class TitleScreen implements HomeScreen {
       else this.pick(id);
     };
     const signIn = h('button.home-guest-signin', { onclick: () => this.account.signIn() }, 'Sign in with Discord');
-    this.guest = h('div.home-guest.hidden', {}, 'Playing as a guest: what you earn lasts this visit. ', signIn, ' to keep it. ', h('a.home-guest-privacy', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy'));
+    this.guest = h('div.home-guest.hidden', {}, 'Guest rewards last this visit. ', signIn, ' to keep them. ', h('a.home-guest-privacy', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy'));
     const faceButton = h('button.home-face-button', { onclick: () => this.openLocker(), title: 'Your look', 'aria-label': 'Your look' }, this.face);
-    this.actions = h('div.home-actions', {}, faceButton, h('label.home-name', {}, h('span', {}, 'Playing as'), this.nameInput), this.button);
+    this.actions = h('div.home-actions', {}, faceButton, h('label.home-name', {}, h('span', {}, 'Playing as'), this.nameInput));
     // The face once the page is up: its renderer (a WebGL context of its own, a room's light, its
     // shaders) takes a moment to make, which the page and the game loading behind it don't wait for.
     const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 80));
     idle(() => this.drawFace(), { timeout: 2000 });
     this.rooms = h('div.home-rooms');
     this.hints = h('div.home-hints');
-    this.shelf = new GameShelf((id) => this.pick(id), () => this.openDirectory('community'));
+    this.shelf = new GameShelf((id) => this.pick(id), () => this.openDirectory());
     this.online = h('button.home-online', { onclick: () => this.openDirectory('live'), 'aria-haspopup': 'dialog' });
-    const create = h<'button'>('button.home-browse.home-create', {
+    const create = h<'button'>('button.home-create', {
       'aria-label': 'Create a game', title: 'Create a game', 'aria-haspopup': 'dialog',
       onclick: async () => {
         create.disabled = true;
@@ -251,34 +231,79 @@ export class TitleScreen implements HomeScreen {
             const { Studio } = await import('../studio/editor');
             this.studio = new Studio(() => this.account.signIn());
             this.root.append(this.studio.root);
-            this.studio.root.addEventListener('close', () => this.onCover?.(false));
           }
           const http = this.account.server;
           if (!this.root.classList.contains('hidden')) {
             this.studio.show(this.look.avatar, http && this.account.uploader
               ? (zip, name) => this.mygames.show(http, { zip, name }) : undefined, http ?? undefined, this.studioTarget || undefined);
             this.studioTarget = '';
-            this.onCover?.(true);
           }
         } catch {
-          this.setStatus('Studio could not open. Please try again.');
+          this.notice.textContent = 'Studio could not open. Please try again.';
         } finally {
           create.disabled = false;
         }
       },
-    }, h('span.create-icon', { 'aria-hidden': 'true' }, '+'), h('span', {}, 'Create'));
+    }, icon(Plus), h('span', {}, 'Create'));
     this.createButton = create;
-    const browse = h('button.home-browse', { onclick: () => this.openDirectory(), 'aria-label': 'Browse games', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': '/', title: 'Browse games (/)' },
-      h('span.browse-icon', { 'aria-hidden': 'true' }), h('span', {}, 'Browse games'), h('kbd', {}, '/'));
-    this.hero = h('main.home-hero', {}, this.kicker, this.heading, this.tagline, this.feats, this.status, this.actions, this.guest, homeScreenTip(), this.rooms, this.hints, this.report);
+    const browse = h('button.home-browse', {
+      onclick: () => this.openDirectory(), 'aria-label': 'Find a game', 'aria-haspopup': 'dialog',
+      'aria-keyshortcuts': '/', title: 'Find a game (/)',
+    }, icon(Search), h('span', {}, 'Find a game'), h('kbd', {}, '/'));
+    this.friends = h<'button'>('button.home-friends', {
+      disabled: true, title: 'Friends', 'aria-label': 'Friends', onclick: () => this.account.onCommunity?.(),
+    }, icon(UsersRound), h('span', {}, 'Friends'));
+    const top = h('header.home-top', {}, h('img.home-brand', { src: '/blockyard.svg', alt: 'Blockyard' }),
+      browse, create, this.friends, this.account.root);
+
+    this.launch = h<'button'>('button.home-launch', {
+      'aria-haspopup': 'dialog', onclick: () => this.openJoin(),
+    }, icon(Play), 'Play now');
+    this.privateRoom = h<'button'>('button.home-room', {
+      'aria-haspopup': 'dialog', onclick: () => {
+        const online = this.game?.online;
+        if (!online?.room) online?.onRoom?.(true);
+        this.openJoin();
+      },
+    }, icon(LockKeyhole), 'Private room');
+    const arrow = (step: number, label: string) => h('button', {
+      'aria-label': label, onclick: () => {
+        const i = this.games.findIndex((g) => g.id === this.selected);
+        const n = this.games.length;
+        const next = i < 0 ? (step < 0 ? n - 1 : 0) : (i + step + n) % n;
+        this.pick(this.games[next].id);
+      },
+    }, icon(step < 0 ? ChevronLeft : ChevronRight));
+    this.hero = h('div.home-about', {}, this.kicker, this.heading, this.tagline,
+      h('div.home-buttons', {}, this.launch, this.privateRoom), this.notice);
+    const feature = h('section.home-hero', { 'aria-label': 'Featured game' }, this.cover, this.hero,
+      h('div.home-arrows', {}, arrow(-1, 'Previous game'), arrow(1, 'Next game')));
+    this.page.append(h('div.home-content', {}, top, h('main', {}, feature, this.shelf.root),
+      h('footer.home-footer', {}, this.online, h('button', { onclick: () => this.openDirectory('community') }, 'Community games'),
+        h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy'), homeScreenTip())));
+
+    const close = h('button.home-close', { 'aria-label': 'Close', autofocus: true, onclick: () => this.join.close() }, icon(X));
+    const panel = h('div.home-join-panel', {},
+      h('header', {}, this.joinTitle, close), this.poster, this.actions, this.rooms, this.status,
+      this.button, this.guest, this.feats, this.hints, this.report);
+    this.join.append(panel);
+    this.join.addEventListener('click', (e) => { if (e.target === this.join) this.join.close(); });
+    this.join.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') this.join.close();
+    });
+    this.join.addEventListener('close', () => {
+      if (this.join.open) return;
+      this.page.inert = false;
+      this.onPlayBounds?.();
+    });
+    this.join.addEventListener('scroll', () => this.onPlayBounds?.());
+    new ResizeObserver(() => this.onPlayBounds?.()).observe(panel);
     this.root = h(
       'div.screen.title-screen.home',
       {},
-      this.cover,
-      h('div.home-scrim'),
-      h('header.home-top', {}, h('div.home-brand', {}, mark, h('span.home-logo', {}, 'Blockyard'), h('span.home-pitch', {}, 'Block games anyone can build, played together')), h('div.home-top-right', {}, this.online, browse, create, this.account.root)),
-      this.hero,
-      this.shelf.root,
+      this.page,
+      this.join,
       this.profile.root,
       this.locker.root,
       this.mygames.root,
@@ -286,7 +311,7 @@ export class TitleScreen implements HomeScreen {
     );
     window.addEventListener('keydown', (e) => {
       if (e.key !== '/' || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (this.root.classList.contains('hidden') || this.profile.open || this.community?.root.open || this.locker.open || this.mygames.open || this.studio?.root.open || this.library.root.open) return;
+      if (this.root.classList.contains('hidden') || this.profile.open || this.community?.root.open || this.locker.open || this.mygames.open || this.studio?.root.open || this.join.open || this.library.root.open) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       e.preventDefault();
       this.openDirectory();
@@ -295,7 +320,21 @@ export class TitleScreen implements HomeScreen {
     parent.append(this.root);
   }
 
+  private openJoin() {
+    if (this.game?.current === '') return this.pick(this.selected);
+    if (this.join.open) return;
+    // A native modal would block the trusted pointer event that must reach an uploaded game's frame.
+    if (document.body.classList.contains('framed')) {
+      this.page.inert = true;
+      this.join.show();
+    } else this.join.showModal();
+    this.join.scrollTop = 0;
+    this.onPlayBounds?.();
+  }
+
   private pick(id: string) {
+    this.page.scrollTop = 0;
+    if (this.shelf.root.contains(document.activeElement)) this.launch.focus({ preventScroll: true });
     if (!this.game) {
       this.pending = id;
       this.feature(id);
@@ -312,6 +351,7 @@ export class TitleScreen implements HomeScreen {
     this.actions.querySelector('.home-name')?.classList.toggle('hidden', !g.online);
     if (this.http) {
       this.account.use(this.http);
+      this.friends.disabled = !this.account.loaded;
       this.library.connected(this.http);
     }
     // Back from a game, include both achievements and any new wearable rewards.
@@ -419,6 +459,7 @@ export class TitleScreen implements HomeScreen {
   }
 
   private openLocker() {
+    this.join.close();
     this.locker.show(this.look, { signedIn: !!this.account.me, owned: this.owned, name: this.nameInput.value.trim() || this.account.me?.name || 'You' });
   }
 
@@ -444,6 +485,7 @@ export class TitleScreen implements HomeScreen {
   }
 
   private openProfile(game?: string) {
+    this.join.close();
     this.profile.show(this.account.me, this.earned, game);
     void this.refreshEarned().then(() => this.profile.open && this.profile.show(this.account.me, this.earned, game));
   }
@@ -465,7 +507,10 @@ export class TitleScreen implements HomeScreen {
     const entry = this.lookup(id);
     this.title = entry?.title ?? title ?? 'the game';
     this.root.style.setProperty('--game', entry?.accent ?? '#7fd46b');
-    this.root.style.setProperty('--on-game', inkOn(entry?.accent ?? '#7fd46b'));
+    this.privateRoom.hidden = !entry?.instances;
+    this.privateRoom.disabled = !this.game?.online?.onRoom;
+    this.notice.textContent = '';
+    if (changed) this.join.close();
     if (!quiet) this.root.classList.remove('hidden');
     this.root.classList.remove('ready');
     if (changed && !quiet) {
@@ -475,12 +520,12 @@ export class TitleScreen implements HomeScreen {
     }
     this.ready = false;
     this.cover.style.backgroundImage = entry?.cover ? `url("${entry.cover}")` : '';
-    this.heading.textContent = this.title;
+    this.poster.hidden = !entry?.cover;
+    this.poster.style.backgroundImage = this.cover.style.backgroundImage;
+    this.heading.textContent = this.joinTitle.textContent = this.title;
     this.tagline.textContent = entry?.tagline ?? '';
     this.renderFeats(id);
-    this.kicker.replaceChildren();
-    const genres = entry && tags(entry).slice(0, 3);
-    if (genres?.length) this.kicker.append(h('span.home-genres', {}, genres.join('  /  ')));
+    this.kicker.textContent = entry ? genres(entry) : 'Community game';
     this.status.replaceChildren();
     this.status.classList.remove('error');
     this.shelf.select(this.selected);
@@ -494,7 +539,6 @@ export class TitleScreen implements HomeScreen {
     this.catalog.add(more);
     setGameNames([...this.earnedGames.values(), ...this.games]);
     this.shelf.listGames(this.games);
-    this.shelf.select(this.selected);
   }
 
   /**
@@ -503,21 +547,20 @@ export class TitleScreen implements HomeScreen {
    */
   private renderRooms(online: OnlineOptions | null) {
     this.rooms.replaceChildren();
+    this.privateRoom.hidden = !online?.onRoom;
     if (!online?.onRoom) return;
     const onRoom = online.onRoom;
     if (!online.room) {
-      this.rooms.append(
-        h('button.home-alt', { onclick: () => onRoom(true) }, h('span.home-alt-title', {}, 'Start a private game'), h('span.home-alt-note', {}, 'Just you and the bots, or friends you send the link to')),
-      );
+      this.rooms.append(h('button.home-alt', { onclick: () => onRoom(true) }, icon(LockKeyhole), 'Start a private room'));
       return;
     }
-    this.kicker.replaceChildren(h('span.home-room-tag', {}, 'Private game'));
-    const copy = h('button.home-alt.compact', {}, 'Copy invite link') as HTMLButtonElement;
+    this.kicker.textContent = 'Private room';
+    const copy = h('button.home-alt', {}, 'Copy invite link') as HTMLButtonElement;
     copy.onclick = () => copyInvite((text) => {
       copy.textContent = text;
       window.setTimeout(() => (copy.textContent = 'Copy invite link'), 2000);
     });
-    this.rooms.append(copy, h('button.home-alt.compact', { onclick: () => onRoom(false) }, 'Back to the public game'));
+    this.rooms.append(copy, h('button.home-alt', { onclick: () => onRoom(false) }, 'Go public'));
   }
 
   /** The controls in a line: the first few, and the rest on asking. */
@@ -553,13 +596,13 @@ export class TitleScreen implements HomeScreen {
 
   /** Where the Play button is, while it may be pressed and the page is up (null: not now). */
   playRect(): DOMRect | null {
-    if (!this.ready || this.button.disabled || this.root.classList.contains('hidden')) return null;
+    if (!this.join.open || !this.ready || this.button.disabled || this.root.classList.contains('hidden')) return null;
     const r = this.button.getBoundingClientRect();
     return r.width ? r : null;
   }
 
   private async play() {
-    if (!this.ready || !this.game) return;
+    if (!this.ready || !this.game || !this.join.open) return;
     const game = this.game;
     const me = this.account.me;
     const typed = this.nameInput.value.trim();
@@ -583,7 +626,7 @@ export class TitleScreen implements HomeScreen {
     const here = names.join(', ');
     if (here === this.here) return;
     this.here = here;
-    this.setStatus(names.length ? `Here now: ${here}` : 'Nobody here yet: send friends the link to play together', names.length > 0);
+    this.setStatus(names.length ? `Here now · ${here}` : 'Invite friends with your room link.', names.length > 0);
   }
 
   private setStatus(text: string, live = false) {
@@ -681,6 +724,9 @@ export class TitleScreen implements HomeScreen {
     // Any game may be picked again, this one included (its public game).
     this.game = { current: '', onPlay: () => {}, onPick };
     this.root.classList.remove('hidden');
+    this.join.close();
+    this.privateRoom.hidden = true;
+    this.notice.textContent = text + ' Select Play now to retry.';
     this.label.textContent = `Couldn't load ${this.title}`;
     this.status.classList.add('error');
     this.setStatus(text);
@@ -698,11 +744,15 @@ export class TitleScreen implements HomeScreen {
     }
     this.status.classList.remove('error');
     this.root.classList.remove('hidden');
+    this.privateRoom.hidden = true;
     this.loading(`Waiting for ${this.title}…`);
     const said = text.replace(/[.\s]+$/, '');
     return new Promise((done) => {
       let left = seconds;
-      const tick = () => this.setStatus(`${said}. Trying again in ${left} s, or pick another game.`);
+      const tick = () => {
+        this.notice.textContent = `${said}. Retrying in ${left} s.`;
+        this.setStatus(this.notice.textContent);
+      };
       tick();
       const timer = window.setInterval(() => {
         if (--left > 0) return tick();
@@ -726,6 +776,7 @@ export class TitleScreen implements HomeScreen {
   hide() {
     this.poll?.abort();
     this.library.close();
+    this.join.close();
     this.root.classList.add('hidden');
     if (this.game?.current && !PREVIEW_ID.test(this.game.current)) notePlayed(this.game.current);
   }
