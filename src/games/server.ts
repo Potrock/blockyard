@@ -14,7 +14,7 @@ import golf from './golf/server';
 import blocktaceous from './blocktaceous/server';
 
 /** The games a server hosts, as it runs them (shared definition and rules), in the launcher's order. */
-export const games: GameDefinition[] = [callofblocky, blockfront, blockjam, blockice, arena, starfighter, skyship, bedwars, golf, obby, sandbox, heartHunt, blocktaceous];
+export const games: GameDefinition[] = [skyship, blockjam, bedwars, heartHunt, golf, callofblocky, blockfront, blockice, arena, starfighter, obby, sandbox, blocktaceous];
 
 /**
  * Development-only games (a development server hosts them when named; the headless tests use
