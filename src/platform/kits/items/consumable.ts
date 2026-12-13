@@ -52,7 +52,8 @@ export function consumables(): ItemKit<ItemKind<ConsumableItem>> {
           use.game.audio.play(def.sounds?.use ?? 'eat', { at: me.position, pitch: 0.85 + Math.random() * 0.3, volume: 0.6 });
           const eye = me.eye;
           const d = me.look;
-          use.game.fx.burst({ x: eye.x + d.x * 0.35, y: eye.y - 0.2, z: eye.z + d.z * 0.35 }, { color: '#e8c24a', count: 4, speed: 1.2, gravity: 14, size: 0.06, life: 0.5 });
+          use.game.fx.burst({ x: eye.x + d.x * .41, y: eye.y - .15 + d.y * .41, z: eye.z + d.z * .41 },
+            { color: '#ffcb55', count: 4, speed: .74, up: .85, gravity: 9, size: .014, life: .36, spread: .12, collide: false });
         }
         if (e.t < def.useTime) return;
         eating.delete(me);

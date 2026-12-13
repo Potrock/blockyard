@@ -1,0 +1,38 @@
+.cover-studio {
+  color-scheme:dark; color:#f4f5f7; background:#191a1e; border-radius:14px; border:1px solid #44454e;
+  padding:0; width:min(690px,95vw); max-width:98vw; max-height:94dvh; margin:auto; overflow:auto;
+  font:500 14px/1.45 'DM Sans',system-ui,sans-serif; box-shadow:0 28px 115px #0009;
+}
+.cover-studio::backdrop { background:#090a10be; }
+.cover-studio :is(header,.cs-row,.cs-actions) { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.cover-studio :is(header,p) { padding:13px 19px; }
+.cover-studio header { border-bottom:1px solid #35363d; }
+.cover-studio h2 { margin:0 auto 0 0; font-size:18px; letter-spacing:-.03em; }
+.cover-studio p { margin:0; padding-top:0; overflow-wrap:anywhere; color:#b2b5bf; font-size:13px; }
+.cover-studio .problem { color:#ffaa94; }
+.cover-studio svg { width:16px; height:16px; }
+.cover-studio header > svg { color:#cbfa65; width:20px; height:20px; }
+.cover-studio button {
+  cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  border:1px solid #404249; padding:9px 12px; font:inherit; font-weight:600; border-radius:7px;
+  color:#edf0f4; background:#2a2c31;
+}
+.cover-studio button:hover { background:#363840; }
+.cover-studio button.primary { background:#cbfa65; color:#132102; border-color:transparent; }
+.cover-studio button.primary:hover { background:#dbff8c; }
+.cover-studio button:disabled { opacity:.5; }
+.cover-studio :focus-visible { outline:2px solid #c5fa80; outline-offset:2px; }
+.cs-work { padding:17px 19px; display:grid; gap:15px; }
+.cs-work :is(.cs-row,.cs-actions) { color:#babbc3; }
+.cs-actions span { margin-left:auto; font-size:13px; }
+.cs-row input[type=range] { flex:1; min-width:35px; accent-color:#c8fb6f; }
+.cs-preview { background:#0d0e11; border-radius:11px; overflow:hidden; }
+.cs-preview canvas { width:100%; height:auto; aspect-ratio:16/9; display:block; cursor:move; touch-action:none; }
+.cs-preview:focus-within { outline:2px solid #c5fa80; }
+.cs-preview:not(.loaded) canvas { visibility:hidden; }
+@media (max-width:520px) {
+  .cs-work { padding:12px; }
+  .cover-studio button { font-size:13px; padding:9px; }
+  .cs-actions span { display:none; }
+  .cs-actions button.primary { margin-left:auto; }
+}

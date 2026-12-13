@@ -1,6 +1,6 @@
 import type { Client } from '@platform/client';
 import type { SkateState } from '../moves';
-import { MSG, type CallMsg, type FlightKind, type MomentMsg, type PuckMsg, type SkatersMsg, type TeamsMsg } from '../protocol';
+import { MSG, type CallMsg, type FlightKind, type MomentMsg, type PuckMsg, type SkatersMsg } from '../protocol';
 import { advance, launch, type PuckEvent, type PuckState } from '../puck';
 
 /**
@@ -18,11 +18,25 @@ export interface SkaterView {
   stop: boolean;
   /** A goalie, its save's kind (0 none) and seconds since. */
   goalie: boolean;
+  /** Leave the arms on a special save, hit or celebration pose. */
+  freeHand?: boolean;
   save: number;
   saveT: number;
+  /** Screen-local stride and action timing. */
+  phase?: number;
+  lastSpeed?: number;
+  accel?: number;
+  stopping?: number;
+  checkedAt?: number;
+  pokedAt?: number;
+  scoredAt?: number;
 }
 
 export class IceView {
+  /** Show the cutaway rail along the spectator's side. */
+  reverse = false;
+  /** Actual rendered position, including a bounce or a carry on the blade. */
+  focus: { x: number; y: number; z: number } | null = null;
   holder: string | null = null;
   flight: PuckState | null = null;
   kind: FlightKind = 'loose';
@@ -37,8 +51,6 @@ export class IceView {
   calls: CallMsg[] = [];
   /** When the puck last changed hands (this screen's clock). */
   caughtAt = 0;
-  /** The teams playing (their ids: the home side's, the visitors'), for their helmets. */
-  teams: [string, string] = ['', ''];
 
   constructor(client: Client) {
     client.on(MSG.puck, (data) => {
@@ -57,21 +69,30 @@ export class IceView {
         this.flightAt = client.time;
       }
     });
+    // Each message is the full roster. Keep each player's prediction and animation
+    // state while they play, then release it when a substitute takes the slot.
+    const active = new Set<string>();
     client.on(MSG.skaters, (data) => {
+      active.clear();
       for (const [id, wind, shot, stun, fire, team, stop, save, saveT, goalie] of data as SkatersMsg) {
-        const v = { wind, shot, stun, fire: !!fire, team, stop: !!stop, goalie: !!goalie, save, saveT };
-        // (Ours is our own screen's, but for the team and the save.)
+        active.add(id);
         const b = this.skaters.get(id);
-        if (id === client.me.id && b) {
-          b.team = team;
+        if (!b) {
+          this.skaters.set(id, { wind, shot, stun, fire: !!fire, team, stop: !!stop, save, saveT, goalie: !!goalie });
           continue;
         }
-        if (b) Object.assign(b, v);
-        else this.skaters.set(id, v);
+        b.team = team;
+        if (id === client.me.id) continue;
+        b.wind = wind;
+        b.shot = shot;
+        b.stun = stun;
+        b.fire = !!fire;
+        b.stop = !!stop;
+        b.save = save;
+        b.saveT = saveT;
+        b.goalie = !!goalie;
       }
-    });
-    client.on(MSG.teams, (data) => {
-      this.teams = data as TeamsMsg;
+      for (const id of this.skaters.keys()) if (!active.has(id)) this.skaters.delete(id);
     });
     client.on(MSG.moment, (data) => this.moments.push(data as MomentMsg));
     client.on(MSG.call, (data) => this.calls.push(data as CallMsg));
@@ -79,7 +100,7 @@ export class IceView {
 
   /** Each frame, before the kits: the flight played on, the clocks run on, ours as predicted. */
   frame(client: Client, dt: number) {
-    this.events = [];
+    this.events.length = 0;
     if (this.flight) advance(this.flight, client.time - this.flightAt, this.events);
     for (const b of this.skaters.values()) {
       if (b.shot > 0) b.shot += dt;
@@ -87,11 +108,13 @@ export class IceView {
     }
     const me = client.me.id;
     const s = client.me.abilities?.skate as unknown as SkateState | undefined;
-    if (me && s) {
-      const b = this.skaters.get(me);
-      const ours = { wind: s.wind, shot: s.shot, stun: s.stun, fire: !!s.fire, team: b?.team ?? 0, stop: s.stop > 0, goalie: false, save: 0, saveT: 9 };
-      if (b) Object.assign(b, ours);
-      else this.skaters.set(me, ours);
+    const local = me && this.skaters.get(me);
+    if (local && s) {
+      local.wind = s.wind;
+      local.shot = s.shot;
+      local.stun = s.stun;
+      local.fire = !!s.fire;
+      local.stop = s.stop > 0;
     }
   }
 

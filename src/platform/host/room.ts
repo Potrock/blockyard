@@ -5,6 +5,7 @@ import { quantize } from '../net/delta';
 import type { ClientCommand, ServerWelcome, WireBatch } from '../net/protocol';
 import type { SimFrame } from '../sim/sim';
 import { GameHost, type Who } from './game';
+import { InitialContent } from './initial';
 import type { SavedPlayer, SavedWorld, Store } from './store';
 
 /** Longest step a room takes (seconds): a stall longer than this is lost time. */
@@ -84,6 +85,7 @@ export class PrivateStore implements Store {
  * that serves the sockets; either way it talks through `RoomOut`.
  */
 export class RoomCore {
+  private initial = new InitialContent();
   private rules=Promise.resolve();
 
   /** Runs only inside the preview's existing worker or sandbox process. Never import a
@@ -146,18 +148,19 @@ export class RoomCore {
   }
 
   /** A client watching (they join with `start`): their welcome and a batch catching them up. `who`: signed in, or not. */
-  connect(client: string, who?: Who, preview?: ServerWelcome['package']) {
+  connect(client: string, who?: Who, preview?: ServerWelcome['package'], compact = false) {
     const { id, batch } = this.host.connect(undefined, who);
     this.ids.set(client, id);
     const sp = this.host.sim.spawn;
-    const welcome: ServerWelcome = { t: 'welcome', game: this.def.id, room: this.spec.instance, ...(this.spec.shard ? { shard: this.spec.shard } : {}), seed: this.host.seed, player: null, spawn: { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw }, tickRate: this.spec.tickRate };
+    const welcome: ServerWelcome = { t: 'welcome', game: this.def.id, room: this.spec.instance, ...(this.spec.shard ? { shard: this.spec.shard } : {}), seed: this.host.seed, player: null, spawn: { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw, pitch: sp.pitch }, tickRate: this.spec.tickRate };
     const pkg = this.spec.package;
     if (pkg) welcome.package = preview ?? { version: pkg.version, client: pkg.client, modules: pkg.modules };
     if (this.host.blocks.keys.length) welcome.blocks = this.host.blocks.keys;
     this.out.send(client, encode(welcome));
     const frame = batch.frame ? quantize(batch.frame) : undefined;
     if (frame) this.had.set(client, frame);
-    this.out.send(client, encode({ events: batch.events, f: frame, time: this.time } satisfies WireBatch));
+    const intro = compact ? this.initial.prepare(batch.events) : { events: batch.events };
+    this.out.send(client, encode({ ...intro, f: frame, time: this.time } satisfies WireBatch));
     this.count();
   }
 

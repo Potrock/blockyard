@@ -66,8 +66,8 @@ const CASES: Record<string, Case> = {
   skyship: {
     server: skyship,
     client: skyshipClient,
-    kits: ON_SCREEN,
-    voices: ['bell', 'thud'],
+    kits: [...ON_SCREEN, 'skyship.flight', 'skyship.view', 'skyship.chart', 'firstPerson.contact'],
+    voices: ['bell', 'lift', 'thud'],
     items: [],
     seconds: 3,
     dev: [`me.teleport(${JSON.stringify(beaconPad(ISLES[0]))}, 0, 0); return true;`],

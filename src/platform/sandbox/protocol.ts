@@ -1,3 +1,4 @@
+import type { TestPlan } from '../studio/playtest-model';
 // The sandbox (docs/PROPOSAL-OPEN-UPLOADS.md, stage 2): uploaded games' rooms run on a machine of
 // their own, with no secrets and no data of the server's, each in a process of its own (no network,
 // a user of its own, Node's permission model). The game server keeps the sockets, the accounts and
@@ -48,7 +49,7 @@ export type ToSandbox =
   | { t: 'room'; room: string; msg: ToRoom }
   /** Stop a room's process at once (stuck, say). */
   | { t: 'kill'; room: string }
-  | { t: 'smoke'; id: number; files: GameFiles; publicUrl: string };
+  | { t: 'smoke'; id: number; files: GameFiles; publicUrl: string; plan?: TestPlan };
 
 /** The supervisor to the game server. */
 export type FromSandbox =
@@ -70,7 +71,7 @@ export type Isolation = 'full' | 'permission' | 'off';
 export type ToRoomProcess =
   | { t: 'start'; spec: RoomSpec; dir: string; snapshot: StoreSnapshot }
   | { t: 'room'; msg: ToRoom }
-  | { t: 'smoke'; dir: string; publicUrl: string };
+  | { t: 'smoke'; dir: string; publicUrl: string; plan?: TestPlan };
 
 /** A room's process to the supervisor. */
 export type FromRoomProcess = { t: 'room'; msg: FromRoom } | { t: 'store'; change: StoreOp } | { t: 'smoked'; result: SmokeResult };

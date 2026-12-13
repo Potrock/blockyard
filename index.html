@@ -2,6 +2,49 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- built-in clients -->
+    <script>
+      // Fetch the selected built-in and engine during page startup. A hosted game
+      // has its own sandboxed page, which preloads its own copy of the engine.
+      {
+        const params = new URLSearchParams(location.search);
+        let game = params.get('game');
+        if (game === null) {
+          try {
+            const server = params.get('server');
+            const recent = JSON.parse(localStorage.getItem('voxel.recent') ?? '[]');
+            if (!server || !new URL(server).pathname.replace(/\/+$/, '')) {
+              game = recent.find(item => typeof item?.id === 'string' && typeof item.at === 'number')?.id;
+            }
+          } catch { /* private browsing or old settings */ }
+        }
+        const client = Array.from(document.querySelectorAll('meta[name="blockyard-client"]')).find(m => m.dataset.game === game);
+        const engine = document.querySelector('meta[name="blockyard-engine"]');
+        function hint(href, as, rel) {
+          const link = document.createElement('link');
+          Object.assign(link, { href, as, rel, crossOrigin: 'anonymous' });
+          if (as === 'fetch') link.fetchPriority = 'high';
+          document.head.append(link);
+        }
+        const openingGame = !params.get('studio') && (params.get('server') || document.querySelector('meta[name="blockyard-host"]'));
+        // Pick the compressed file even if play is deferred until Studio closes.
+        if (engine && typeof DecompressionStream === 'function') engine.content += '.bin';
+        if (openingGame && engine && (!game || client)) {
+          hint(engine.content, 'fetch', 'preload');
+          const renderer = document.querySelector('meta[name="blockyard-renderer"]');
+          const files = [renderer?.content, client?.content, client?.dataset.deps].filter(Boolean);
+          for (const href of files.join(' ').split(' ')) hint(href, 'script', 'modulepreload');
+        } else if (openingGame && engine && /^[a-z][a-z0-9-]{1,31}$/.test(game)) {
+          // Ask for the published metadata while the hub is loading. The
+          // creator's code and renderer belong to the isolated frame.
+          const server = params.get('server') || document.querySelector('meta[name="blockyard-host"]')?.content;
+          if (server && /^wss?:\/\/[a-z0-9.:\[\]-]+\/*$/i.test(server)) {
+            hint(server.replace(/^ws/i, 'http').replace(/\/+$/, '') + '/g/' + game, 'fetch', 'preload');
+          }
+        }
+      }
+    </script>
+    <!-- public room -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#121416" media="(prefers-color-scheme: dark)" />
@@ -35,9 +78,6 @@
     <meta name="twitter:image" content="https://blockyard.gg/og.jpg" />
     <meta name="twitter:image:alt" content="The Blockyard wordmark above Skyship, Block Jam, Bed Wars, Heart Hunt, Block Ice and Sky Obby." />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Silkscreen:wght@400;700&family=Inter:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/src/platform/style.css" />
     <link rel="stylesheet" href="/src/platform/menus.css" />
     <link rel="stylesheet" href="/src/platform/home.css" />

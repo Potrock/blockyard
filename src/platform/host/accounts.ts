@@ -262,9 +262,9 @@ export class Accounts {
 
   editorToken(token: string) {
     if (token.startsWith('bya_')) {
-      const id = this.editorGrants.account(token);
-      const account = id ? this.get(id) : null;
-      return account ? { account, publish: false } : null;
+      const grant = this.editorGrants.access(token);
+      const account = grant && this.get(grant.account);
+      return account ? { account, publish: false, pack: grant.pack } : null;
     }
     if (!token.startsWith('bye_')) return null;
     const row = this.db.prepare('SELECT account, publish FROM editor_tokens WHERE hash = ?').get(hash(token)) as { account: string; publish: number } | undefined;

@@ -3,6 +3,10 @@ import { engine } from '../engine/wasm';
 
 export const BIOME_MAP_SIZE = 1024;
 
+/** Only installed while drawing with a native adapter. On return to WebGL,
+ * the texture's complete backing array can be uploaded again in one call. */
+export const biomeUpdates = new WeakMap<THREE.Texture, (x: number, y: number, rgba: Uint8Array) => void>();
+
 export interface TextureSet {
   albedo: THREE.DataArrayTexture;
   material: THREE.DataArrayTexture;
@@ -119,6 +123,12 @@ export class BiomeMap {
     }
     const x = ((cx * 16) % BIOME_MAP_SIZE + BIOME_MAP_SIZE) % BIOME_MAP_SIZE;
     const z = ((cz * 16) % BIOME_MAP_SIZE + BIOME_MAP_SIZE) % BIOME_MAP_SIZE;
+    const backing = this.texture.image.data as Uint8Array;
+    for (let row = 0; row < 16; row++) {
+      backing.set(d.subarray(row * 64, row * 64 + 64), ((z + row) * BIOME_MAP_SIZE + x) * 4);
+    }
+    const upload = biomeUpdates.get(this.texture);
+    if (upload) return upload(x, z, d);
     this.pos.set(x, z);
     this.renderer.copyTextureToTexture(this.tile, this.texture, null, this.pos);
   }

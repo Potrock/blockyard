@@ -1,7 +1,28 @@
 import type { GameMeta } from '../api/types';
-import { ArrowRight, createElement } from 'lucide';
+import { ArrowRight, Bookmark, createElement } from 'lucide';
 import { tags } from './directory';
 import { h } from './dom';
+
+let cards: Map<string, string> | undefined;
+
+export function cardSource(cover: string) {
+  cards ??= new Map([...document.querySelectorAll<HTMLMetaElement>('meta[name="blockyard-card"]')]
+    .map(m => [m.dataset.cover!, m.content]));
+  return cards.get(cover) ?? cover;
+}
+
+/** The game's name is already in the button. Defer pictures below the fold,
+ * including creator uploads, so Play and the featured artwork get priority. */
+export function cardArt(art: HTMLElement, cover?: string) {
+  if (!cover) {
+    art.classList.add('blank');
+    return;
+  }
+  const src = cardSource(cover);
+  const image = h<'img'>('img', { alt: '', loading: 'lazy', decoding: 'async', fetchpriority: 'low', src });
+  if (src !== cover) image.addEventListener('error', () => { image.src = cover; }, { once: true });
+  art.prepend(image);
+}
 
 /** Move focus through visible cards without loading their games. In the grid, up from the first row goes back to search. */
 export function cardKeys(list: HTMLElement, search?: HTMLInputElement) {
@@ -70,9 +91,8 @@ export class GameShelf {
       if (this.cards.has(game.id)) continue;
       const live = h('span.home-card-live');
       const art = h('span.home-card-art', {}, live);
-      if (game.cover) art.style.backgroundImage = `url("${game.cover}")`;
-      else art.classList.add('blank');
-      const el = h('button.home-card', { title: game.tagline ?? game.title, onclick: () => this.pick(game.id) },
+      cardArt(art, game.cover);
+      const el = h('button.home-card', { 'data-game': game.id, title: game.tagline ?? game.title, onclick: () => this.pick(game.id) },
         art, h('strong', {}, game.title), h('span.home-card-tags', {}, genres(game)));
       el.style.setProperty('--game', game.accent ?? '#7fd46b');
       this.cards.set(game.id, { el, live, tags: tags(game) });
@@ -91,6 +111,16 @@ export class GameShelf {
   select(id: string) {
     this.current = id;
     this.refresh();
+  }
+
+  mark(saved: string[]) {
+    const ids = new Set(saved);
+    for (const [id, { el }] of this.cards) {
+      const badge = el.querySelector('.home-card-saved');
+      if (ids.has(id) && !badge) el.firstElementChild?.append(h('span.home-card-saved', { title: 'Saved' },
+        createElement(Bookmark, { 'aria-label': 'Saved' })));
+      if (!ids.has(id)) badge?.remove();
+    }
   }
 
   private refresh() {

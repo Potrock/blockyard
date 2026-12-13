@@ -63,9 +63,7 @@ export function islands(): ClientKit {
     late(client) {
       const eye = client.camera.position;
       const t = client.time;
-      // In narrow views the same tree fills more of the screen. Cap the
-      // zoom adjustment so distant islands keep their simpler models.
-      const focal = Math.min(1.55, Math.max(1, Math.tan((75 * Math.PI) / 360) / Math.tan((client.camera.fov * Math.PI) / 360)));
+      const detail = client.camera.detailScale;
       jobs.clear();
       for (const skin in props) submit(skin, -1, skin === 'skiff/coral' ? 30 : 69);
       for (let i = 0; i < plan.length; i++) {
@@ -77,7 +75,7 @@ export function islands(): ClientKit {
           continue;
         }
         const coarse = a.name + '/far';
-        const far = a.detail !== undefined && d > a.detail * focal + (slot.key === a.name ? 5 : 0);
+        const far = a.detail !== undefined && d > (a.detail + (slot.key === a.name ? 5 : 0)) * detail;
         let key = far ? coarse : a.name;
         if (!cache.has(key)) {
           // A quick silhouette first, so neither a fast voyage nor a slow CPU

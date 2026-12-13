@@ -6,15 +6,22 @@
 import { isHandheld } from './platform/settings';
 import type { FrameToShell, ShellToFrame } from './platform/client/frame-protocol';
 import { RemoteTitle } from './platform/client/remote-title';
-import { PREVIEW_ID } from './platform/package/link';
+import { packagePath, PREVIEW_ID } from './platform/package/link';
+import { entryOf, webOrigin } from './platform/client/packaged';
 import { report, reportErrors } from './platform/client/errors';
 import { keepWith } from './platform/client/storage';
 import { Runtime } from './platform/runtime';
+import { samplePreview } from './platform/client/preview-sample';
 import { invite } from './platform/ui/home';
 import { games } from './games/browser';
 
 // In development, `__game` is the frame's runtime (tests reach in), as in a page of the site's.
-if (import.meta.env.DEV) Runtime.onStart = (rt) => ((window as unknown as { __game: Runtime }).__game = rt);
+let studio: Runtime | undefined;
+const params = new URLSearchParams(location.search);
+Runtime.onStart = (rt) => {
+  if (import.meta.env.DEV) (window as unknown as { __game: Runtime }).__game = rt;
+  if (params.has('studioPreview') && PREVIEW_ID.test(params.get('game') ?? '')) studio = rt;
+};
 
 // What goes wrong in the game here is reported to the game server, as its own (client/errors.ts).
 reportErrors('frame');
@@ -95,11 +102,14 @@ let started = false;
 window.addEventListener('message', (e) => {
   if (e.source !== parent) return;
   const m = e.data as ShellToFrame;
+  if (m?.t === 'studioSample') {
+    if (studio && playing) samplePreview(studio, m, shell);
+    return;
+  }
   if (m.t === 'playButton') playButton = m.rect;
   else title.receive(m);
   if (m.t === 'init' && !started) {
     started = true;
-    const params = new URLSearchParams(location.search);
     if (PREVIEW_ID.test(params.get('game') ?? '')) {
       Runtime.resumePreview = params.has('resumePreview');
       Runtime.previewError = (err) => {
@@ -108,7 +118,13 @@ window.addEventListener('message', (e) => {
       };
     }
     for (const [key, value] of Object.entries(m.kept)) kept.set(key, value);
-    Runtime.start(canvas, ui, games, [], { title }).catch((err: unknown) => {
+    // Reuse the shell's catalog lookup for this exact game and host. A
+    // stand-alone preview or older shell can still fetch its own manifest.
+    const { entry } = m;
+    const server = params.get('server');
+    const matches = entry && server && entry.id === params.get('game') &&
+      entry.client === webOrigin(server) + packagePath.version(entry.id, entry.version, 'client.js');
+    Runtime.start(canvas, ui, games, matches ? [entryOf(entry)] : [], { title }).catch((err: unknown) => {
       if (Runtime.previewError) {
         report('frame', err);
         Runtime.previewError(err);

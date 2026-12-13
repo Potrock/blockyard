@@ -7,12 +7,16 @@ type Joint = Exclude<CharacterJoint, 'gripL' | 'gripR'>;
 
 /** Secondary joints ride on the named skeleton. Their offsets are in the parent's frame. */
 export interface DetailJoint {
-  kind: 'digit' | 'eyelids' | 'fringe' | 'brow';
+  kind: 'heel' | 'digit' | 'fingerJoint' | 'eyelids' | 'fringe' | 'brow' | 'mouth' | 'corner' | 'smile' | 'gaze';
   parent: Joint;
   offset: P;
   turn: number;
-  /** Additional bends on the close-up palm, ending at the middle or tip segment. */
+  /** Additional bends in the hand, ending at the middle or tip segment. */
   bend?: 1 | 2;
+  /** Index to little finger (0..3), or thumb (4), on a full character. */
+  finger?: number;
+  /** Number of shared quads across the start of this joint. */
+  seam?: number;
   first: number;
   end: number;
 }
@@ -34,15 +38,16 @@ export class Tailor {
 
   constructor(readonly far: boolean) {}
 
-  moving(kind: DetailJoint['kind'], offset: P, turn: number, make: () => void, bend?: 1 | 2) {
+  moving(kind: DetailJoint['kind'], offset: P, turn: number, make: () => void, digit?: Pick<DetailJoint, 'finger' | 'bend'>) {
     const first = this.patches.length;
     make();
     if (this.far) return; // Both meshes share the near skeleton. Bind distant cloth to its parent.
-    this.joints.push({ kind, parent: this.part, offset, turn, bend, first, end: this.patches.length });
+    this.joints.push({ kind, parent: this.part, offset, turn, ...digit, first, end: this.patches.length });
   }
 
   /** Courses run from the bottom to the top. The outline is clockwise looking down. */
-  shape(colour: string | string[], courses: Course[], warp?: (p: P) => P, underside?: string) {
+  shape(colour: string | string[], courses: Course[], warp?: (p: P) => P, underside?: string,
+    atBand?: (i: number, quads: number) => void) {
     const sections = courses.map(([y, width, depth, r = 0, x = 0, z = 0]) => {
       const a = width / 2;
       const b = depth / 2;
@@ -75,6 +80,7 @@ export class Tailor {
     for (let i = 1; i < sections.length; i++) {
       const lo = sections[i - 1],
         hi = sections[i];
+      atBand?.(i, lo.length);
       for (let j = 0; j < lo.length; j++) {
         const k = (j + 1) % lo.length;
         add(tone(i - 1), [lo[j], hi[j], hi[k], lo[k]]);
@@ -154,6 +160,22 @@ export function gloveBack(t: Tailor, gloves: GloveStyle, side = 0) {
   }
 }
 
+// Knuckle to fingertip. Each row gives x, z, bend, width, depth and bevel
+// in the wrist frame. All eight fingers follow the curve at different sizes.
+const FINGER_CURVE = [
+  [1.56, 0.84, 0.02, 0.89, 1.23, 0.25],
+  [1.45, 1.52, 0.59, 0.99, 1.43, 0.27],
+  [0.87, 1.91, 1.31, 0.99, 1.45, 0.29],
+  [0.02, 1.94, 1.62, 0.93, 1.36, 0.27],
+  [-0.13, 1.92, 1.72, 0.87, 1.21, 0.23],
+  [-0.9, 1.69, 2.11, 0.96, 1.4, 0.28],
+  [-1.46, 1.12, 2.63, 0.91, 1.25, 0.27],
+  [-1.54, 0.87, 2.91, 0.84, 1.13, 0.23],
+  [-1.59, 0.22, 3.19, 0.88, 1.19, 0.26],
+  [-1.47, -0.36, 3.41, 0.7, 0.96, 0.21],
+].map(([x, z, a, w, d, r]) => ({ x, z, cos: Math.cos(a), sin: Math.sin(a), w, d, r }));
+const FINGER_SECTIONS: Course[] = FINGER_CURVE.map(({ w, d, r }, i) => [i, w, d, r]);
+
 /** A tapered palm, four independently curled fingers, opposed thumb and cuff. */
 function hand(t: Tailor, look: Look, sign: number, longSleeve: boolean) {
   const side = sign > 0 ? 'L' : 'R';
@@ -163,8 +185,28 @@ function hand(t: Tailor, look: Look, sign: number, longSleeve: boolean) {
   const seam = covered ? 'gloveDark' : 'skinShade';
   const edge = covered ? 'gloveEdge' : 'skinLight';
   t.part = ('lowerArm' + side) as Joint;
-  // Close the outside of the hinge as a bent forearm swings away from the sleeve.
-  if (!t.far) t.box(longSleeve ? 'top' : 'skin', 0, 0.05, 0, 3.91, 1.87, 3.91, 0.32);
+  // A narrower wrist, a fuller elbow and a bevel to catch the sky. The
+  // distant mesh keeps its voxel sleeve. Both use the same joint at the elbow.
+  if (!t.far) {
+    const sleeve = longSleeve ? 'top' : 'skin';
+    const seam = longSleeve ? 'topShade' : 'skinShade';
+    t.shape(
+      [seam, sleeve, sleeve, sleeve, sleeve],
+      [
+        [-6.89, 3.11, 3.02, 0.51],
+        [-6.27, 3.41, 3.26, 0.62],
+        [-4.33, 3.66, 3.62, 0.67],
+        [-1.61, 4.08, 4.19, 0.8],
+        [0.22, 4.01, 4.05, 0.77],
+        [1.11, 3.39, 3.44, 0.67],
+      ],
+    );
+    if (look.top === 'track') t.box('accent', sign * 1.98, -2.22, 0.01, 0.31, 4.44, 1.68, 0.12);
+    if (look.top === 'apron') {
+      t.box('topShade', 0, -0.49, 0, 4.32, 1.46, 4.38, 0.58);
+      t.box('top', 0, -0.53, 0, 4.45, 0.82, 4.51, 0.6);
+    }
+  }
   if (covered) {
     t.shape(
       [seam, palm, edge],
@@ -193,12 +235,11 @@ function hand(t: Tailor, look: Look, sign: number, longSleeve: boolean) {
           t.box('top', 0, -3.31, 0, 4.39, 0.44, 4.38, 0.33);
           t.box('topShade', 0, -1.36, 0, 4.32, 0.62, 4.38, 0.39, sign * 0.055);
         }
-        for (let i = -2; i <= 2; i++) {
-          t.box('trim', i * 0.75, -4.84, -2.37, 0.37, 0.11, 0.09);
-          t.box('trim', -sign * 2.37, -4.84, i * 0.75, 0.09, 0.11, 0.37);
-          t.box('trim', i * 0.75, -4.84, 2.37, 0.37, 0.11, 0.09);
-          t.box('trim', sign * 2.37, -4.84, i * 0.75, 0.09, 0.11, 0.37);
-        }
+        for (const edge of [-2.39, 2.39])
+          for (let i = -2; i <= 2; i++) {
+            t.stitch(i * 0.75, -4.84, edge, 0.37, 0.11);
+            t.stitch(edge, -4.84, i * 0.75, 0.37, 0.11, true);
+          }
       }
     }
   } else if (longSleeve) {
@@ -215,6 +256,11 @@ function hand(t: Tailor, look: Look, sign: number, longSleeve: boolean) {
     t.box(bareTips ? 'skin' : edge, -sign * 2, -1.96, 0.71, 1.58, 2.68, 2.48);
     return;
   }
+  // The gripping palm lines up with a vertical handle. This extra joint rolls
+  // it into line with the forearm when the fingers reach out. Leave the actual
+  // hand and item attachment frames alone.
+  const heel: DetailJoint = { kind: 'heel', parent: t.part, offset: [0, 0, 0], turn: sign, first: t.patches.length, end: 0 };
+  t.joints.push(heel);
   t.shape(
     [seam, palm, seam, palm],
     [
@@ -225,42 +271,78 @@ function hand(t: Tailor, look: Look, sign: number, longSleeve: boolean) {
       [0.82, 3.63, 3.62, 0.46],
     ],
   );
+  const leather = covered && look.gloves !== 'wraps';
+  const knuckle = leather ? palm : 'skin';
+  const end = bareTips ? 'skin' : palm;
+  const joint = bareTips ? 'skinShade' : 'gloveShade';
+  const pad = look.gloves === 'padded' ? 'plate' : edge;
   for (let i = 0; i < 4; i++) {
-    const y = -1.29 - i * 1.01,
-      z = [1.69, 1.86, 1.8, 1.52][i];
-    const w = [3.44, 3.63, 3.49, 3.14][i],
-      x = sign * (0.19 - i * 0.045);
-    const knuckle = look.gloves === 'wraps' ? 'skin' : palm;
-    const light = look.gloves === 'wraps' ? 'skinLight' : edge;
-    t.moving('digit', [sign * 1.58, y, z - 0.28], sign * (0.39 - i * 0.055), () => {
-      t.box(seam, x, y - 0.035, z - 0.25, w + 0.12, 1.08, 1.74, 0.37);
+    const y = -1.29 - i * 1.01;
+    const depth = [0.95, 1, 0.97, 0.86][i];
+    const width = [1, 1.03, 0.98, 0.89][i];
+    const digit: DetailJoint = {
+      kind: 'digit',
+      parent: t.part,
+      offset: [sign * 1.58, y, 1.46 * depth],
+      turn: sign * (0.39 - i * 0.055),
+      finger: i,
+      first: t.patches.length,
+      end: 0,
+    };
+    t.joints.push(digit);
+    const bends: DetailJoint[] = [];
+    // Sweep a bevelled section around the closed grip, from the knuckle to
+    // the fingertip. A recessed joint separates the two exposed links.
+    t.shape(
+      [leather ? seam : joint, knuckle, knuckle, joint, end, end, joint, end, joint],
+      FINGER_SECTIONS,
+      ([u, j, v]) => {
+        const { x, z, cos, sin } = FINGER_CURVE[j];
+        return [sign * (x + v * cos) * width, y + sign * u * width, (z + v * sin) * depth];
+      },
+      undefined,
+      (j, seam) => {
+        if (j !== 3 && j !== 6) return;
+        const k = FINGER_CURVE[j];
+        bends.push({
+          ...digit,
+          kind: 'fingerJoint',
+          bend: j === 3 ? 1 : 2,
+          offset: [sign * k.x * width, y, k.z * depth],
+          first: t.patches.length,
+          seam,
+        });
+      },
+    );
+    for (const b of bends) b.end = t.patches.length;
+    if (leather) t.box(pad, sign * 2.05 * width, y, 1.47 * depth, 0.62, 0.69, 0.87, 0.21);
+    digit.end = t.patches.length;
+    t.joints.push(...bends);
+  }
+  // Oppose the thumb over the index finger with a broad web and a short tip.
+  t.moving(
+    'digit',
+    [-sign * 1.32, -0.5, -0.6],
+    -sign * 0.66,
+    () => {
       t.shape(
-        [bareTips ? 'skinShade' : 'gloveShade', knuckle, light],
+        [end, end, leather ? edge : knuckle, knuckle, palm, palm],
         [
-          [y - 0.48, w - 0.22, 1.35, 0.28, x, z],
-          [y - 0.34, w, 1.63, 0.37, x, z],
-          [y + 0.31, w, 1.65, 0.39, x, z],
-          [y + 0.47, w - 0.26, 1.35, 0.33, x, z],
+          [-3.2, 0.86, 0.91, 0.24, -sign * 1.75, 2.04],
+          [-2.94, 1.34, 1.29, 0.35, -sign * 1.91, 1.94],
+          [-2.32, 1.56, 1.66, 0.38, -sign * 2.12, 1.64],
+          [-2.12, 1.65, 1.81, 0.38, -sign * 2.13, 1.46],
+          [-1.48, 1.96, 2.29, 0.46, -sign * 2.01, 0.91],
+          [-0.43, 2.28, 2.3, 0.52, -sign * 1.52, -0.02],
+          [0.38, 1.72, 1.96, 0.45, -sign * 1.06, -0.24],
         ],
       );
-      t.box(bareTips ? 'skin' : 'gloveShade', -sign * (1.43 - i * 0.08), y, z - 0.88, 1.56, 0.91, 1.89, 0.4);
-      t.box(bareTips ? 'skinShade' : seam, -sign * (1.34 - i * 0.08), y, z - 1.5, 1.34, 0.83, 1.3, 0.31);
-    });
-  }
-  t.moving('digit', [-sign * 1.32, -0.5, -0.6], -sign * 0.66, () => {
-    t.box(seam, -sign * 1.65, -1.13, 0.09, 1.96, 2.96, 2.18, 0.39, -sign * 0.3, -0.29);
-    t.box(palm, -sign * 1.93, -1.11, 0.38, 1.93, 2.78, 2.13, 0.42, -sign * 0.34, -0.42);
-    t.box(bareTips ? 'skinLight' : edge, -sign * 2.14, -2.02, 1.24, 1.64, 1.87, 1.8, 0.38, -sign * 0.14, -0.66);
-    t.box(bareTips ? 'skin' : palm, -sign * 1.95, -2.53, 1.67, 1.49, 1.33, 1.31, 0.35, -sign * 0.1, -0.47);
-  });
-  if (covered) {
-    t.box('gloveShade', sign * 1.91, -2.42, -0.06, 0.6, 2.76, 2.85, 0.18);
-    t.box('glove', sign * 2.16, -2.32, -0.11, 0.29, 2.51, 2.51, 0.1);
-    for (const z of [-0.77, 0, 0.77]) t.box(edge, sign * 2.31, -2.21, z, 0.13, 1.57, 0.19);
-    if (look.gloves === 'padded') {
-      for (let i = 0; i < 4; i++) t.box('plate', sign * (2.15 - 0.04 * i), -1.29 - i * 1.01, 1.22, 0.79, 0.74, 1.11, 0.21);
-    }
-  }
+      if (bareTips) t.box('skinLight', -sign * 1.98, -2.61, 2.54, 0.77, 0.64, 0.14, 0.07, sign * 0.18, -0.12);
+    },
+    { finger: 4 },
+  );
+  gloveBack(t, look.gloves, sign);
+  heel.end = t.patches.length;
 }
 
 // The face plane sits at z=6 in head space. Shallow layers keep the eyes readable from the side.
@@ -270,8 +352,19 @@ function expression(t: Tailor, look: Look) {
   const lips = look.face === 'lipstick';
   const mouth = lips ? 'lips' : 'mouth';
   const smile = look.facialHair === 'none' || look.facialHair === 'stubble';
-  t.box(mouth, 0, 1.78, 6.04, 2.26, lips ? 0.66 : 0.42, 0.13);
-  if (smile) for (const s of sides) t.box(mouth, s * 1.4, 1.99, 6.04, 0.84, 0.43, 0.14, 0, s * 0.55);
+  t.moving('mouth', [0, 1.78, 6.04], lips ? 0.75 : 1, () => {
+    t.box(mouth, 0, 1.78, 6.04, 2.26, lips ? 0.66 : 0.42, 0.13);
+  });
+  if (smile) {
+    for (const s of sides)
+      t.moving('corner', [s * 1.07, 1.79, 6.04], s, () => {
+        t.box(mouth, s * 1.36, 1.96, 6.04, 0.84, 0.43, 0.14, 0, s * 0.47);
+      });
+    if (!t.far)
+      t.moving('smile', [0, 1.89, 6.14], 0, () => {
+        t.box('eyeShine', 0, 1.89, 6.14, 1.92, 0.27, 0.045);
+      });
+  }
   if (!t.far) {
     t.shape(
       ['skinShade', 'skin', 'skinLight'],
@@ -300,11 +393,13 @@ function expression(t: Tailor, look: Look) {
       t.box('skinShade', s * 3.1, 4.63, 6.01, 2.18, 0.14, 0.06);
     }
     if (look.face !== 'freckles' && !lips) t.box('cheek', s * 4.08, 3.8, 6.01, 1.65, 0.48, 0.08);
-    t.box('eye', x, 5.94, 6.1, 1.65, framed ? 1.96 : 2.32, 0.11);
-    t.box('lash', x, 6.16, 6.17, 1.23, 1.49, 0.07);
-    t.box('irisLight', x, framed ? 5.12 : 4.98, 6.16, 1.29, 0.32, 0.06);
-    t.box('eyeShine', x - 0.31, 6.49, 6.23, 0.57, 0.54, 0.09);
-    t.box('eyeShine', x + 0.42, 5.62, 6.23, 0.21, 0.21, 0.09);
+    t.moving('gaze', [x, 5.94, 6.1], s, () => {
+      t.box('eye', x, 5.94, 6.1, 1.65, framed ? 1.96 : 2.32, 0.11);
+      t.box('lash', x, 6.16, 6.17, 1.23, 1.49, 0.07);
+      t.box('irisLight', x, framed ? 5.12 : 4.98, 6.16, 1.29, 0.32, 0.06);
+      t.box('eyeShine', x - 0.31, 6.49, 6.23, 0.57, 0.54, 0.09);
+      t.box('eyeShine', x + 0.42, 5.62, 6.23, 0.21, 0.21, 0.09);
+    });
   }
   if (t.far) return;
   t.moving('eyelids', [0, 7.08, 0], 0, () => {
@@ -318,7 +413,8 @@ function expression(t: Tailor, look: Look) {
 /** Printed in the chest plane. Use flat facets to keep the badge on the body's single draw. */
 function patch(t: Tailor, look: Look) {
   const mark = look.emblem === 'auto' ? (look.top === 'tee' ? 'cube' : 'none') : look.emblem;
-  if (mark === 'none' || look.outerwear !== 'none' || look.ragged) return;
+  const visible = look.outerwear === 'none' || (look.outerwear === 'jersey' && (look.top !== 'tank' || !look.jerseyNumber));
+  if (mark === 'none' || !visible || look.ragged) return;
   t.part = 'chest';
   const z = look.curvy ? 5.07 : 4.07;
   // The left edge of each band is paired with the right edge above it.
@@ -439,6 +535,35 @@ function hat(t: Tailor, look: Look) {
       t.box('accent', s * 8.46, 7.62, -0.75, 0.32, 2.95, 3.17, 0.12);
       if (!t.far) t.box('trim', s * 8.65, 7.62, -0.75, 0.11, 0.57, 1.9);
     }
+  } else if (look.hat === 'hockey') {
+    // Flared brow above the eyes, then a fitted shell. Side guards stop short of the face.
+    t.shape(
+      ['feltDark', 'feltEdge', 'felt', 'feltEdge'],
+      [
+        [8.24, 15.55, 15.52, 2.45, 0, -0.13],
+        [8.91, 16.24, 16.1, 2.51, 0, -0.12],
+        [9.2, 16.18, 15.91, 2.58, 0, -0.21],
+        [12.85, 15.92, 15.72, 2.75, 0, -0.39],
+        [14.31, 13.22, 12.72, 2.95, 0, -0.51],
+      ],
+    );
+    t.box('feltDark', 0, 6.75, -6.99, 12.3, 3.91, 2.51, 0.97);
+    t.box('decal', 0, 10.64, 7.73, 3.12, 1.71, 0.41, 0.16, 0, -0.08);
+    for (const s of sides) {
+      t.box('felt', s * 7.3, 6.95, -1.78, 2.05, 5.19, 7.41, 0.77);
+      t.box('decal', s * 8, 10.92, -0.66, 0.24, 0.97, 9.01, 0.09);
+      if (t.far) continue;
+      t.box('feltDark', s * 8.38, 6.47, -0.55, 0.27, 2.86, 2.79, 0.1);
+      t.box('feltEdge', s * 8.55, 6.53, -0.58, 0.19, 1.89, 1.84, 0.09);
+      t.box('feltDark', s * 8.67, 6.55, -0.58, 0.13, 0.86, 0.89);
+      t.box('feltEdge', s * 3.17, 14.32, -0.9, 1.43, 0.41, 10.73, 0.19);
+      for (const z of [-3.72, 1.12]) t.box('feltDark', s * 1.55, 14.33, z, 0.77, 0.18, 3.12);
+      t.box('feltDark', s * 3.82, 11.79, 7.56, 2.72, 0.66, 0.37, 0.12, 0.03 * s, -0.09);
+    }
+    if (!t.far) {
+      t.diamond('felt', 0, 10.64, 7.98, 0.7);
+      t.box('decal', 0, 6.66, -8.25, 9.34, 0.7, 0.21);
+    }
   } else if (look.hat === 'beanie') {
     t.shape(
       ['felt', 'feltDark', 'felt'],
@@ -451,6 +576,82 @@ function hat(t: Tailor, look: Look) {
     );
     t.box('trim', -3, 9.46, 7.56, 2.35, 1.55, 0.21);
     t.diamond('felt', -3, 9.46, 7.69, 0.64);
+  }
+}
+
+// Three bits per row, top first. Merge adjoining pixels into one piece of ink.
+const numerals = [
+  [7, 5, 5, 5, 7],
+  [2, 6, 2, 2, 7],
+  [7, 1, 7, 4, 7],
+  [7, 1, 7, 1, 7],
+  [5, 5, 7, 1, 1],
+  [7, 4, 7, 1, 7],
+  [7, 4, 7, 5, 7],
+  [7, 1, 2, 2, 2],
+  [7, 5, 7, 5, 7],
+  [7, 5, 7, 1, 7],
+];
+
+function jerseyPrint(t: Tailor, number: string, z: number) {
+  if (!/^\d{1,2}$/.test(number)) return;
+  const unit = z < 0 ? 1.12 : 0.86;
+  const dx = Math.sign(z) * unit;
+  const left = (1 - 4 * number.length) / 2;
+  for (let i = 0; i < number.length; i++) {
+    const rows = numerals[Number(number[i])];
+    for (let row = 0; row < rows.length; row++) {
+      const y = (z < 0 ? 3.74 : 3.06) + (1.5 - row) * unit;
+      for (let col = 0; col < 3; col++) {
+        if (!(rows[row] & (4 >> col))) continue;
+        const x0 = (left + 4 * i + col) * dx;
+        while (col < 2 && rows[row] & (2 >> col)) col++;
+        const x1 = (left + 4 * i + col + 1) * dx;
+        t.patches.push({
+          part: 'chest',
+          colour: 'thread',
+          points: [
+            [x0, y, z],
+            [x1, y, z],
+            [x1, y + unit, z],
+            [x0, y + unit, z],
+          ],
+        });
+      }
+    }
+  }
+}
+
+function jersey(t: Tailor, look: Look, sh: number) {
+  const tank = look.top === 'tank';
+  const width = look.build === 'heavy' ? 5.49 : 4.49;
+  for (const s of sides) {
+    t.part = 'chest';
+    t.box('accent', s * 1.68, 6.57, 4.22, 3.94, 0.78, 0.53, 0.16, s * 0.46);
+    if (tank) {
+      t.box('accent', s * (sh - 2.6), 5.39, 4.11, 0.64, 4.94, 0.36, 0.09, s * 0.12);
+      t.box('topShade', s * (sh - 2.08), 1.51, 4.03, 1.12, 3.07, 0.34, 0.09);
+    }
+    t.part = s > 0 ? 'upperArmL' : 'upperArmR';
+    if (tank) {
+      if (s < 0) t.box('accent', 0, -3.72, 0, width, 1.6, width, 0.46);
+    } else {
+      t.shape(
+        ['top', 'trim', 'accent', 'top', 'trim'],
+        [
+          [-5.63, width, width, 0.49],
+          [-4.4, width + 0.41, width + 0.41, 0.61],
+          [-3.8, width + 0.57, width + 0.57, 0.67],
+          [-2.45, width + 0.74, width + 0.74, 0.76],
+          [1.14, width + 0.98, width + 1, 0.87],
+          [2.21, width - 0.16, width + 0.26, 0.86],
+        ],
+      );
+    }
+  }
+  if (!t.far) {
+    jerseyPrint(t, look.jerseyNumber, -4.12);
+    if (tank) jerseyPrint(t, look.jerseyNumber, look.curvy ? 5.12 : 4.12);
   }
 }
 
@@ -542,6 +743,8 @@ function accessories(t: Tailor, look: Look, sh: number, depth: number) {
     t.part = 'chest';
     t.box('outerShade', 0, 3.63, -4.18, sh * 1.7, 8.65, 1.58, 0.61);
     t.box('accent', 0, 4, -5, sh * 1.28, 1.28, 0.36);
+  } else if (look.outerwear === 'jersey') {
+    jersey(t, look, sh);
   } else if (look.outerwear === 'varsity') {
     t.box('accent', -3.38, 4.83, depth + 0.41, 3.47, 3.91, 1, 0.38);
     t.diamond('trim', -3.38, 4.86, depth + 0.94, 1.32);
@@ -597,12 +800,21 @@ function leg(t: Tailor, look: Look, sign: number, width: number) {
       t.box('brass', sign * (half - 1.94), -3.62, half + 0.23, 0.35, 0.35, 0.14);
       t.box('pantsShade', 0, -3.9, -half, width - 1, 3.05, 0.54, 0.21);
       t.box('seam', 0, -2.76, -half - 0.31, width - 1, 0.22, 0.13);
+    } else if (look.bottom === 'shorts' && look.outerwear === 'jersey') {
+      t.box('accent', 0, -7.54, 0, width + 0.32, 0.68, width + 0.37, 0.51);
+      t.box('top', sign * (half + 0.11), -4.63, 0, 0.42, 5.23, 2.41, 0.18);
+      t.box('accent', sign * (half + 0.33), -4.63, 0.61, 0.15, 5.23, 0.49);
     } else if (look.bottom === 'shorts') {
       t.box('pantsShade', 0, -7.87, 0, width + 0.26, 0.8, width + 0.3, 0.67);
       t.box('seam', sign * (half - 0.9), -4.7, half, 1.98, 0.21, 0.23, 0, 0.58 * sign);
     }
     t.part = `lowerLeg${side}`;
-    if (field && look.bottom !== 'shorts') {
+    if (look.outerwear === 'jersey' && look.bottom === 'shorts') {
+      const h = look.top === 'tank' ? -3.41 : -0.25;
+      t.box('top', 0, (h - 8) / 2, 0, width + 0.19, h + 8, width + 0.21, 0.48);
+      t.box('accent', 0, h - 1.05, 0, width + 0.31, 0.85, width + 0.32, 0.53);
+      t.box('trim', 0, h - 2.01, 0, width + 0.31, 0.52, width + 0.32, 0.53);
+    } else if (field && look.bottom !== 'shorts') {
       t.box('pantsShade', 0, -1.5, 0, width + 0.28, 1.45, width + 0.36, 0.61);
       t.box('gloveDark', 0, -1.31, half + 0.3, width - 0.9, 3.27, 1.29, 0.49);
       t.box('glove', 0, -1.26, half + 0.89, width - 1.27, 2.17, 0.6, 0.24);

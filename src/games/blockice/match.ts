@@ -1,4 +1,4 @@
-import type { Player } from '@platform';
+import type { Player, Rng } from '@platform';
 import { easier, LEVELS, type Level, type LevelId } from './levels';
 import type { SkateState } from './moves';
 import type { FlightKind } from './protocol';
@@ -14,6 +14,7 @@ import type { TeamDef } from './teams';
 export interface Skater {
   player: Player;
   team: Team;
+  jerseyNumber: string;
   /** In net (a bot, always: the game moves it). */
   goalie: boolean;
   /** Their box score: goals, assists, shots on goal, hits, steals; a goalie's saves. */
@@ -36,7 +37,7 @@ export interface Skater {
   save: number;
   saveAt: number;
   /** What their turbo meter was last sent as (undefined: not yet, on this screen of theirs). */
-  turboShown?: string;
+  turboShown?: boolean;
 }
 
 export interface Team {
@@ -88,6 +89,7 @@ export interface Puck {
 export type Phase = 'faceoff' | 'live' | 'goal' | 'break' | 'over';
 
 export interface Match {
+  readonly rng: Rng;
   teams: [Team, Team];
   puck: Puck;
   phase: Phase;

@@ -6,6 +6,18 @@ const secret = () => randomBytes(32).toString('base64url');
 const hour = 3600;
 const lifetime = 30 * 86400_000;
 
+/** The downloadable helper can request one private library write. A new
+ * pack grants no reads. Updates identify the exact snapshot being edited. */
+export function packPermission(scope: string) {
+  const match = /^studio\.pack:([a-z][a-z0-9-]{0,31}):(new|[a-f0-9]{24})$/.exec(scope);
+  if (match) return { id: match[1], revision: match[2] === 'new' ? undefined : match[2] };
+}
+
+export function editorPermission(scope: string) {
+  const scopes = scope.split(' ');
+  return scopes.includes('studio.edit') && scopes.every(s => s === 'studio.edit' || s === 'offline_access');
+}
+
 export interface EditorRequest {
   client: string;
   redirect: string;
@@ -143,7 +155,7 @@ export class EditorGrants {
         .run(client, token, Date.now());
       return null;
     }
-    if (!allowed(row.account)) return null;
+    if (!editorPermission(row.scope) || !allowed(row.account)) return null;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.prepare('INSERT INTO editor_spent VALUES (?, ?, ?)').run(token, row.id, row.refresh_until);
@@ -162,7 +174,10 @@ export class EditorGrants {
     const now = Date.now();
     this.db.prepare('DELETE FROM editor_grants WHERE refresh_until<=?').run(now);
     this.db.prepare('DELETE FROM editor_spent WHERE expires<=?').run(now);
-    const args = [hash(access), now + hour * 1000, hash(refresh), now + lifetime];
+    const pack = packPermission(grant.scope);
+    const seconds = pack ? 300 : hour;
+    const expires = now + seconds * 1000;
+    const args = [hash(access), expires, hash(refresh), pack ? expires : now + lifetime];
     if (id !== undefined) {
       this.db.prepare('UPDATE editor_grants SET access=?, access_until=?, refresh=?, refresh_until=? WHERE id=?').run(...args, id);
     } else {
@@ -170,12 +185,19 @@ export class EditorGrants {
         .prepare('INSERT INTO editor_grants (access, access_until, refresh, refresh_until, account, client, scope) VALUES (?,?,?,?,?,?,?)')
         .run(...args, grant.account, grant.client, grant.scope);
     }
-    return { access_token: access, token_type: 'Bearer', expires_in: hour, refresh_token: refresh, scope: grant.scope };
+    return { access_token: access, token_type: 'Bearer', expires_in: seconds, ...(!pack && { refresh_token: refresh }), scope: grant.scope };
   }
 
-  account(access: string) {
-    const row = this.db.prepare('SELECT account FROM editor_grants WHERE access=? AND access_until>?').get(hash(access), Date.now());
-    return row ? String(row.account) : null;
+  access(token: string) {
+    const digest = hash(token);
+    const row = this.db.prepare('SELECT account, scope FROM editor_grants WHERE access=? AND access_until>?').get(digest, Date.now());
+    if (!row) return null;
+    const account = String(row.account), scope = String(row.scope);
+    const pack = packPermission(scope);
+    if (pack) return { account, pack: { ...pack, finish: () => {
+      this.db.prepare('DELETE FROM editor_grants WHERE access=?').run(digest);
+    } } };
+    return editorPermission(scope) ? { account, pack: undefined } : null;
   }
 
   disconnect(client: string, token: string) {

@@ -1,0 +1,33 @@
+.studio .voxel-copy {
+  width:min(900px,95vw);max-width:100vw;max-height:95dvh;padding:0;margin:auto;overflow:auto;
+  color:#ebebef;background:var(--ed-panel);border:1px solid #44464d;border-radius:12px;box-shadow:0 28px 90px #0008;font:inherit;
+}
+.voxel-copy::backdrop {background:#07080bc9;}
+.vc-top,.vc-bottom {display:flex;align-items:center;gap:10px;padding:12px 17px;}
+.vc-top h2 {font:600 15px var(--sans);white-space:nowrap;margin:0;}
+.vc-top span {min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ed-muted);font:12px var(--ed-mono);}
+.vc-views {display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--ed-line);border-block:1px solid var(--ed-line);}
+.vc-views section {display:flex;flex-direction:column;gap:4px;padding:15px;min-width:0;background:radial-gradient(ellipse at center,#393f4b 0,#212329 66%,#191a1e);}
+.vc-views strong {font:550 12px var(--sans);}
+.vc-views small {color:#c0c3cf;font:11px/1.5 var(--ed-mono);}
+.vc-views canvas {width:100%;height:min(40dvh,360px);cursor:grab;touch-action:none;display:block;}
+.vc-views canvas:active {cursor:grabbing;}
+.vc-fields {padding:19px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:28px;}
+.vc-fields label {display:grid;gap:7px;font:12px var(--sans);min-width:0;}
+.vc-fields label > span {display:flex;justify-content:space-between;gap:5px;}
+.vc-fields label > span span {color:#9fc8ff;font:12px var(--ed-mono);}
+.vc-fields input {width:100%;min-width:0;margin:0;accent-color:#91beff;}
+.vc-bottom {border-top:1px solid var(--ed-line);}
+.vc-bottom button {flex:none;}
+.vc-notice {flex:1;color:var(--ed-muted);font-size:12px;line-height:1.5;}
+.vc-notice.error {color:#ffada4;}
+@media (max-width:640px) {
+  .vc-top,.vc-bottom {gap:6px;padding:10px 12px;}
+  .vc-fields {padding:14px;gap:16px;grid-template-columns:1fr 1fr;}
+  .vc-fields label:last-child {grid-column:1 / -1;}
+  .vc-views section {padding:9px;}
+  .vc-views small {min-height:3em;font-size:10px;}
+  .vc-views canvas {height:min(26dvh,48vw);}
+  .vc-bottom {flex-wrap:wrap;justify-content:flex-end;}
+  .vc-notice {flex-basis:100%;margin-bottom:5px;}
+}

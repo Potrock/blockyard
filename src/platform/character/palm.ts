@@ -46,15 +46,16 @@ export function palm(gloves: GloveStyle, pose?: PalmPose) {
     }
   }
 
-  if (pose === 'support') {
-    // Cup the pads above the heel with a low, open thumb so the base of
-    // a small object can sit flat on the palm.
+  if (pose === 'support' || pose === 'tray') {
+    // Under a wide base, spread the thumb outside the palm and flatten
+    // the contact patches at +1.46. Small props keep their cupped grip.
+    const flat = pose === 'tray';
     t.shape([tip, tip, finger, main, main, shade], [
-      [-4.65, 1.1, 1.06, .32, -3.04, 1.93],
-      [-4.37, 1.39, 1.45, .4, -3.16, 1.77],
-      [-3.31, 1.55, 1.53, .42, -3.07, 1.31],
-      [-2.29, 1.86, 1.77, .47, -2.54, .82],
-      [-1.28, 2.24, 2.14, .5, -1.88, .43],
+      [-4.65, 1.1, 1.06, .32, flat ? -3.49 : -3.04, flat ? .93 : 1.93],
+      [-4.37, 1.39, 1.45, .4, flat ? -3.52 : -3.16, flat ? .735 : 1.77],
+      [-3.31, 1.55, 1.53, .42, flat ? -3.24 : -3.07, flat ? .68 : 1.31],
+      [-2.29, 1.86, 1.77, .47, -2.54, flat ? .52 : .82],
+      [-1.28, 2.24, 2.14, .5, -1.88, flat ? .39 : .43],
       [-.28, 1.78, 1.92, .47, -1.19, .22],
     ]);
     for (let i = 0; i < 4; i++) {
@@ -62,11 +63,11 @@ export function palm(gloves: GloveStyle, pose?: PalmPose) {
       const reach = [6.92, 7.22, 6.78, 5.98][i];
       const lift = [2.32, 2.04, 1.97, 2.1][i];
       t.shape([tip, tip, finger, main, main], [
-        [-reach, w * .71, .91, .24, x * 1.17, lift],
-        [.35 - reach, w * .96, 1.31, .28, x * 1.17, lift - .23],
-        [-reach * .78, w, 1.31, .33, x * 1.1, 1.04],
-        [-3.72, w, 1.76, .4, x, .33],
-        [-2.97, w, 1.6, .39, x * .95, .08],
+        [-reach, w * .71, .91, .24, x * 1.17, flat ? 1.005 : lift],
+        [.35 - reach, w * .96, 1.31, .28, x * 1.17, flat ? .805 : lift - .23],
+        [-reach * .78, w, 1.31, .33, x * 1.1, flat ? .76 : 1.04],
+        [-3.72, w, 1.76, .4, x, flat ? .52 : .33],
+        [-2.97, w, 1.6, .39, x * .95, flat ? .55 : .08],
       ]);
     }
     return t;
@@ -152,7 +153,7 @@ export function palm(gloves: GloveStyle, pose?: PalmPose) {
       }
       if (j < 2) {
         const next = (j + 1) as 1 | 2;
-        t.moving('digit', [a + dx, b + dy, c + dz], 0, () => link(next, a + dx, b + dy, c + dz), next);
+        t.moving('digit', [a + dx, b + dy, c + dz], 0, () => link(next, a + dx, b + dy, c + dz), { bend: next });
       } else if (tips) {
         const nail = thickness * .5;
         t.box('skinLight', a + dx * .55, b + dy * .55 - Math.sin(curl) * nail,

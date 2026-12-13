@@ -72,9 +72,13 @@ open gaps. Round the ends, or let a part overlap its neighbour.
 
 ## Hands
 
+While the player operates a moving control, `figures.humanoid({ action })` can return `left` and `right` grip points in figure space (+Z forward, +X left). Set `planted: true` to keep the feet on a moving deck, with optional `stance` for the distance from each ankle to the centre line. Return `undefined` to resume the natural gait. Pair the same world contacts with [first-person hands](HANDS.md#connect-the-hand-to-the-world).
+
 Generated hands have four fingers and an opposed thumb, with a relaxed pose for empty hands. The same skin, glove, cuff and sleeve are used in first and third person. `gripR` and `gripL` are attachment points with +z forward and +y up in the rest pose. Keep them when bringing a custom character into the engine.
 
-The generated rig includes `wave`, `nod`, `tip_hat`, `standoff`, `victory`, `point`, `push` and `collect`. The nearby figure uses small leg adjustments for uneven ground and blends back to its gait when it leaves the surface. Eyelids and brows move on the detailed rig. Use `player.animate('point', { layer: 'upper', fade: 0.12 })` to keep walking while gesturing. Trigger a gesture with `player.animate('wave')`. Use `player.avatarStyle.poses` in the shared game definition to tune posture without changing the player's look.
+The generated rig includes `wave`, `nod`, `speak`, `tip_hat`, `standoff`, `victory`, `point`, `push` and `collect`. The nearby figure uses small leg adjustments for uneven ground and blends back to its gait when it leaves the surface. The close-up rig moves the eyes, eyelids, brows, mouth and finger joints. Use `entity.animate('speak', { layer: ['head'] })` for a brief speaking gesture. The clip is silent. A wave opens the raised hand and a point straightens the index finger. Occupied hands keep their grip. Preview these gestures with [Studio or MCP](ACTORS.md). Use `player.animate('point', { layer: 'upper', fade: 0.12 })` to keep walking while gesturing. Trigger a gesture with `player.animate('wave')`. Use `player.avatarStyle.poses` in the shared game definition to tune posture without changing the player's look.
+
+The pause menu and `/emote` use the same rig for social gestures. They use the left hand while the right carries an item. Switching items, starting a game animation or leaving the body stops the gesture. A running loop takes priority. The host limits requests to one every 1.7 seconds per player. To disable the menu and command, set `player: { emotes: false }` in the shared definition. Games still control `player.animate` directly.
 
 A model may turn its grips to say how its hands close on a gun. The platform's characters do
 (`GRIPS` in `src/platform/character/build.ts`): the right grip is tipped so the forearm comes up
@@ -237,6 +241,22 @@ clips in its own bones' rotations; `scripts/mannequin.mjs` turns rig-terms clips
 
 ## Posing it yourself
 
+For contact with a prop, add a kit after the normal figures kit. Set the torso first, then
+move each hand to its contact point. Import `figures` from `@platform/client/kits`. Use a `Vec3`
+for the palm centre in the world, a `Quat` for the hand's world rotation and a `Vec3` direction
+for the elbow to bend toward. Keep these objects around between frames.
+
+```ts
+figures.placeHand(rig, 'R', palmCentre, handRotation, elbowDirection);
+rig.fingers?.('R', 0.15);
+```
+
+The arm stops at full reach. For two hands on one moving object, slide the second contact
+along the object or let go when it's too far away. Check the result at `rig.joints.gripR`.
+The shared character supports a finger pose for one frame, from `0` closed to `1` open.
+Other models can omit the finger function. Block Ice uses this for the stick in
+`src/games/blockice/client/stick.ts`. Block Jam opens the palm over each bounce.
+
 The figures kit is ordinary client code, written only against the public client API
 (`@platform/client` and `@platform/client/math`), in `src/platform/client-kits/figures/`:
 `humanoid.ts` (the gait, stances, kick, sprint, reload, actions, the sword's chop, the throw, the
@@ -292,3 +312,42 @@ elbow, the two bones reaching a shoulder that stays put in the view as the hand 
 Their size is the model's (`firstPerson.scale`, and the fists `firstPerson.hands` times that), not
 the gun's. The kit's arm fitting is `client-kits/firstperson/arms.ts`: a game that copies the kit
 can place the pieces any way it likes.
+
+## Activity poses
+
+Give `figures.humanoid` an `action` callback for activities such as putting or carrying a tray. It runs on each screen for each figure. Return `undefined` for the normal walk and idle poses. Targets use metres from the figure's feet. Positive X is the figure's left, positive Y is up and positive Z points forwards.
+
+```ts
+figures.humanoid({
+  action(client, figure) {
+    if (figure.player !== client.me.id || figure.held?.item !== 'tray') return;
+    return {
+      left: { x: .21, y: 1, z: .42 },
+      right: { x: -.21, y: 1, z: .42 },
+      item: { rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      bend: .06, headPitch: .16, stance: .18,
+    };
+  },
+});
+```
+
+The item's grip follows the right target. Supply a quaternion in `item.rotation` and an optional `item.scale`. Drive the second hand from the same transform so the two hands stay in contact during motion. Use radians for `bend`, `twist`, `headPitch` and `headYaw`. `stance` sets the lateral distance of each foot from the centre in metres. See `src/games/golf/client/pose.ts` for a moving example.
+
+## Vehicle riders
+
+Pass `seat` to `player.drive` to draw the pilot. With `rider(state)` on your `VehicleDefinition`, the figure follows the vehicle’s pitch and roll. The humanoid kit plants the feet on the deck and solves both arms to reach optional `left` and `right` targets. Use metres relative to the rider’s feet, with +X to their left and +Z forward. A moving target works for a tiller or handlebars. Leave out a hand to let it rest.
+
+```ts
+rider(state) {
+  const turn = Math.max(-1, Math.min(1, state.turn));
+  return {
+    left: { x: 0.26, y: 1.18 - turn * 0.1, z: 0.4 },
+    right: { x: -0.26, y: 1.18 + turn * 0.1, z: 0.4 },
+    crouch: 0.25, lean: -0.06 * turn,
+  };
+}
+```
+
+For a seated driver, `offset` moves the feet origin in the vehicle's local axes. Use `yaw: Math.PI` for a vehicle whose front points along local −Z. Set `leftFoot` and `rightFoot` to plant the ankles on the floor or pedals. The hand and ankle targets are relative to the turned rider. The cart in `src/games/golf/cart.ts` uses this to keep the hands on the wheel as it turns.
+
+The pose is computed on each screen, including the predicted vehicle. Without `rider`, the standard crouched passenger stays upright.

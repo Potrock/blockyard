@@ -131,7 +131,7 @@ const clientParts = new Set(parts.client);
 never('the browser (src/main.ts, src/frame.ts)', ['src/main.ts', 'src/frame.ts'], (f) => {
   if (under(f, at('src/platform/host'))) return 'the server host';
   if (f === at('src/platform/sim/sim.ts')) return 'the whole simulation';
-  if (f === at('src/games/server.ts') || f === at('src/server.ts') || f === at('src/serve.ts') || f === at('src/sandbox.ts') || under(f, at('src/platform/sandbox'))) return 'the server';
+  if (f === at('src/games/server.ts') || f === at('src/games/rooms.ts') || f === at('src/server.ts') || f === at('src/serve.ts') || f === at('src/sandbox.ts') || under(f, at('src/platform/sandbox'))) return 'the server';
   if (serverParts.has(f)) return "a game's server code";
   return null;
 });

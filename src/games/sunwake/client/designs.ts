@@ -160,7 +160,7 @@ export function sceneryPlan() {
     );
   }
   for (const at of lamps) {
-    scene.push({ ...at, name: 'lantern', scale: 0.58, make: Micro.lantern, range: 66, shadow: false });
+    scene.push({ ...at, name: 'lantern', scale: 0.58, make: Micro.lantern, detail: 23, range: 66, shadow: false });
     if (at.pier) scene.push({ ...at, name: 'socket', make: socket, range: 53, shadow: false });
   }
   scene.push(

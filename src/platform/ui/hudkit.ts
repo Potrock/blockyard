@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { h } from './dom';
+import { extraFonts } from './fonts';
+import { badgeWidth, placeBadges, type NameBadge } from './name-badges';
 import { mergeData, plainRecord, scopeCss, WIDGET_ANCHORS, type PlainData, type WidgetWire } from './markup';
-import { compileWidget, WidgetView, type CompiledWidget } from './widgets';
+import { compileWidget, WidgetView, type CompiledWidget, type OutfitSource } from './widgets';
 import type { FeedPart, HudApi, HudTheme, IconRef, MarkerOptions, MenuEntry, MenuHandle, MenuOptions, ScreenOptions, Vec3, WidgetAnchor } from '../api/types';
 import type { AnchorRef, RadarWire } from '../net/protocol';
 import type { MenuView, RadarBackground } from '../api/client/hud';
@@ -12,6 +14,10 @@ interface Marker {
   at: AnchorRef;
   pos: THREE.Vector3;
   opts: MarkerOptions;
+  baseClass?: string;
+  color?: string;
+  bar?: HTMLElement;
+  badge?: NameBadge & { el: HTMLElement };
 }
 
 /**
@@ -82,6 +88,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
   private heartEls: HTMLElement[] = [];
   private bannerEl: HTMLElement;
   private bannerTimer = 0;
+  private bannerUntil = 0;
   private objectiveEl: HTMLElement;
   private statsEl: HTMLElement;
   private statEls = new Map<string, HTMLElement>();
@@ -119,6 +126,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
   private meterEls = new Map<string, HTMLElement>();
   private markersEl: HTMLElement;
   private markers = new Map<string, Marker>();
+  private badges: (NameBadge & { el: HTMLElement })[] = [];
   private radarCanvas: HTMLCanvasElement;
   radarBackground: RadarBackground | null = null;
   /** The widget place the radar sits in (null: its own corner). */
@@ -173,7 +181,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
   onWidgetAction: ((widget: string, action: string, value: string) => void) | null = null;
   onWidgetClosed: ((widget: string) => void) | null = null;
 
-  constructor(parent: HTMLElement, private iconFor: (ref: IconRef) => string, private outfitFor?: (index: number) => string) {
+  constructor(parent: HTMLElement, private iconFor: (ref: IconRef) => string, private outfitFor?: OutfitSource) {
     this.hearts = h('div.hearts');
     this.bannerEl = h('div.banner');
     this.objectiveEl = h('div.objective');
@@ -398,7 +406,9 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
     void this.bannerEl.offsetWidth;
     this.bannerEl.classList.add('show');
     window.clearTimeout(this.bannerTimer);
-    this.bannerTimer = window.setTimeout(() => this.bannerEl.classList.remove('show'), (opts.duration ?? 2.2) * 1000);
+    const duration = (opts.duration ?? 2.2) * 1000;
+    this.bannerUntil = performance.now() + duration + 350;
+    this.bannerTimer = window.setTimeout(() => this.bannerEl.classList.remove('show'), duration);
   }
 
   objective(text: string | null) {
@@ -471,17 +481,35 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
     }
     m.at = at;
     m.opts = opts;
-    const cls = `marker ${opts.shape ?? 'box'}${opts.pulse ? ' pulse' : ''}${opts.bar !== undefined ? ' has-bar' : ''}`;
-    if (m.el.className !== cls) m.el.className = cls;
-    m.el.style.setProperty('--c', opts.color ?? '#ff5a4f');
-    const text = `${opts.label ?? ''}\u0000${opts.sub ?? ''}`;
+    const hasBar = opts.bar !== undefined;
+    const badge = opts.badge === 'focus' ? ' badge focus' : opts.badge === 'player' ? ' badge' : '';
+    const cls = `marker ${opts.shape ?? 'box'}${opts.pulse ? ' pulse' : ''}${hasBar ? ' has-bar' : ''}${opts.labelAbove || badge ? ' above' : ''}${badge}`;
+    if (m.baseClass !== cls) m.el.className = m.baseClass = cls;
+    const color = opts.color ?? '#ff5a4f';
+    if (m.color !== color) {
+      m.color = color;
+      m.el.style.setProperty('--c', color);
+    }
+    const sub = badge ? '' : opts.sub;
+    const text = `${opts.label ?? ''}\u0000${sub ?? ''}`;
     if (m.label.dataset.text !== text) {
       m.label.dataset.text = text;
-      m.label.replaceChildren(opts.label ?? '', ...(opts.sub ? [h('span.marker-sub', {}, opts.sub)] : []));
+      m.label.replaceChildren(opts.label ?? '', ...(sub ? [h('span.marker-sub', {}, sub)] : []));
+    }
+    if (badge) {
+      const b = (m.badge ??= { el: m.el, x: 0, y: 0, pixelsPerUnit: 0, width: 0, height: 0, focus: false, rise: 0 });
+      const width = badgeWidth(opts.label ?? '', hasBar);
+      if (b.width !== width) m.el.style.setProperty('--badge-w', `${width}px`);
+      b.width = width;
+      b.height = hasBar ? 29 : 21;
+      b.focus = opts.badge === 'focus';
+    } else if (m.badge) {
+      m.badge = undefined;
+      m.el.style.removeProperty('--badge-w');
     }
     if (opts.bar !== undefined) {
-      let bar = m.el.querySelector('.marker-bar') as HTMLElement | null;
-      if (!bar) m.el.append((bar = h('div.marker-bar', {}, h('div.marker-bar-fill'))));
+      const bar = m.bar ??= h('div.marker-bar', {}, h('div.marker-bar-fill'));
+      if (!bar.parentNode) m.el.append(bar);
       (bar.firstElementChild as HTMLElement).style.width = `${Math.max(0, Math.min(1, opts.bar)) * 100}%`;
       bar.classList.toggle('low', opts.bar < 0.35);
     }
@@ -594,13 +622,19 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
   private placeMarkers(camera: THREE.Camera, width: number, height: number) {
     const cam = camera as THREE.PerspectiveCamera;
     const focal = height / 2 / Math.tan(((cam.fov ?? 70) * Math.PI) / 360);
+    const badges = this.badges;
+    badges.length = 0;
     for (const m of this.markers.values()) {
       if (!this.locate.at(m.at, m.opts.offset, m.pos)) {
         m.el.style.display = 'none';
         continue;
       }
       const v = this.tmp.copy(m.pos).applyMatrix4(camera.matrixWorldInverse);
-      const dist = v.length();
+      const depth = -v.z;
+      const size = m.opts.size ?? 26;
+      let px = typeof size === 'number'
+        ? size
+        : Math.max(size.min ?? 18, Math.min(size.max ?? 160, (size.world / Math.max(1, v.length())) * focal));
       const behind = v.z > -0.1;
       this.tmp.copy(m.pos).project(camera);
       let x = this.tmp.x;
@@ -613,8 +647,6 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
       const limitX = inset ? 1 - Math.min(.8, Math.max(0, inset.sides ?? 0) * 2 / Math.max(1, width)) : .92;
       const limitY = inset ? 1 - Math.min(.8, Math.max(0, (y > 0 ? inset.top : inset.bottom) ?? 0) * 2 / Math.max(1, height)) : .88;
       const off = behind || Math.abs(x) > (inset ? limitX : 1) || Math.abs(y) > (inset ? limitY : 1);
-      const size = m.opts.size ?? 26;
-      let px = typeof size === 'number' ? size : Math.max(size.min ?? 18, Math.min(size.max ?? 160, (size.world / Math.max(1, dist)) * focal));
       if (off) {
         if (!m.opts.edge) {
           m.el.style.display = 'none';
@@ -630,9 +662,23 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
       m.el.classList.toggle('offscreen', off);
       const sx = (x * 0.5 + 0.5) * width;
       const sy = (-y * 0.5 + 0.5) * height;
+      if (m.badge && !off) {
+        m.badge.x = sx;
+        m.badge.y = sy;
+        m.badge.pixelsPerUnit = focal / Math.max(.1, depth);
+        badges.push(m.badge);
+      }
       m.el.style.transform = `translate(${sx}px, ${sy}px)`;
       m.el.style.setProperty('--s', `${px}px`);
-      m.el.style.setProperty('--a', `${Math.atan2(-y, x)}rad`);
+      if (off) m.el.style.setProperty('--a', `${Math.atan2(-y, x)}rad`);
+    }
+    if (badges.length) {
+      placeBadges(badges, width);
+      for (const b of badges) {
+        b.el.classList.toggle('crowded', b.rise < 0);
+        b.el.classList.toggle('lifted', b.rise > 0);
+      }
+      badges.length = 0;
     }
   }
 
@@ -663,9 +709,17 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
     this.onAchievements?.(this.earned, kept);
   }
 
-  private nextAchievement() {
+  private nextAchievement(waitForBanner = true) {
     const a = this.popQueue[0];
     if (!a) return;
+    // A single result can also show a story banner. Keep its last line
+    // readable on small screens without delaying the actual unlock.
+    const wait = Math.min(3200, this.bannerUntil - performance.now());
+    if (waitForBanner && wait > 0) {
+      window.clearTimeout(this.achievementTimer);
+      this.achievementTimer = window.setTimeout(() => this.nextAchievement(false), wait);
+      return;
+    }
     const icon = h('div.achievement-icon');
     icon.innerHTML = TROPHY;
     this.achievementEl.replaceChildren(
@@ -998,6 +1052,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
     const view = new WidgetView(def, mergeData({}, plainRecord(data)), (action, value) => this.onWidgetAction?.(name, action, value), this.local, this.outfitFor);
     const was = this.widgetsUp.get(name);
     if (def.modal && was?.screen) {
+      was.screen.classList.toggle('widget-dialogue', def.layout === 'dialogue');
       was.view.root.replaceWith(view.root);
       was.view = view;
       return;
@@ -1060,6 +1115,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
    */
   private widgetScreen(name: string, view: WidgetView): HTMLElement {
     const el = h('div.screen.widget-screen', {}, view.root);
+    el.classList.toggle('widget-dialogue', view.def.layout === 'dialogue');
     const close = () => {
       if (this.widgetsUp.get(name)?.screen !== el) return;
       this.widgetRemove(name);
@@ -1102,17 +1158,11 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
 export function applyTheme(ui: HTMLElement, theme: HudTheme | undefined): () => void {
   if (!theme) return () => {};
   const links: HTMLLinkElement[] = [];
-  if (theme.fonts?.length) {
-    // 'Barlow:300;500' names its weights (400 and 700 if it doesn't).
-    const families = theme.fonts
-      .map((f) => {
-        const [name, weights] = f.split(':');
-        return `family=${encodeURIComponent(name.trim()).replace(/%20/g, '+')}:wght@${/^\d{3}(;\d{3})*$/.test(weights ?? '') ? weights : '400;700'}`;
-      })
-      .join('&');
+  const href = extraFonts(theme.fonts ?? []);
+  if (href) {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
-    link.href = `https://fonts.googleapis.com/css2?${families}&display=swap`;
+    link.href = href;
     document.head.append(link);
     links.push(link);
   }

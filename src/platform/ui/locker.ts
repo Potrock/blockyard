@@ -1,8 +1,10 @@
+import { Check, CircleSlash, LockKeyhole, createElement } from 'lucide';
 import { h } from './dom';
 import { characterView } from './characterview';
 import { AVATAR_COLORS, AVATAR_OPTIONS, AVATAR_PRESETS, avatarCode, avatarLook, presetAvatar, randomAvatar, type Avatar } from '../avatar';
 import { shownSlots, type Cosmetic } from '../cosmetics';
 import { outfits, type Outfit } from '../character/wardrobe';
+import type { HandPose, HandPreview } from './hand-preview';
 import type { ViewOptions } from './characterview';
 import type { CosmeticSlot, GameMeta } from '../api/types';
 
@@ -29,6 +31,7 @@ const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
  * The ready-made people's pictures, drawn once for the page (each a figure built: a few ms apiece)
  * and kept, the same canvases put back each time the tab's drawn.
  */
+const pictures = new WeakMap<NonNullable<Cosmetic['model']>, HTMLCanvasElement>();
 let presetPictures: HTMLCanvasElement[] | null = null;
 function presetPicture(i: number): HTMLCanvasElement {
   if (!presetPictures) {
@@ -63,8 +66,13 @@ export class Locker {
   private drag: { x: number; yaw: number } | null = null;
   private frame = 0;
   private painting = 0;
+  private pictures?: IntersectionObserver;
+  private sample?: Cosmetic;
   private lastFrame = 0;
-  private focus: ViewOptions['focus'] = 'body';
+  private focus: ViewOptions['focus'] | 'first' = 'body';
+  private hands?: HandPreview;
+  private motionBar = h('div.locker-motion', { role: 'group', 'aria-label': 'First-person pose' });
+  private motion: HandPose = 'idle';
   private focusBar = h('div.locker-focus');
   private trying: Outfit | null = null;
   private games: { meta: GameMeta; pieces: Outfit[] }[] = [];
@@ -77,12 +85,13 @@ export class Locker {
   onSave: ((look: Look) => void) | null = null;
   onSignIn: (() => void) | null = null;
 
-  constructor(private catalog: ReadonlyMap<string, Cosmetic>, private library: () => GameMeta[]) {
+  constructor(private catalog: ReadonlyMap<string, Cosmetic>, private library: () => GameMeta[], private gameName: (id: string) => string) {
     const turn = h('button.locker-turn', { onclick: () => (this.toYaw = Math.round(this.toYaw / Math.PI + 1) * Math.PI) }, 'Turn around');
     // Drag the figure round.
     this.preview.width = 432;
     this.preview.height = 720;
     this.preview.addEventListener('pointerdown', (e) => {
+      if (this.focus === 'first') return;
       this.drag = { x: e.clientX, yaw: this.toYaw };
       this.preview.setPointerCapture(e.pointerId);
     });
@@ -99,7 +108,7 @@ export class Locker {
       h(
         'div.locker-main',
         {},
-        h('div.locker-stage', {}, this.preview, h('div.locker-tools', {}, h('div.locker-tagline'), this.focusBar, turn)),
+        h('div.locker-stage', {}, this.preview, h('div.locker-tools', {}, h('div.locker-tagline'), this.focusBar, this.motionBar, turn)),
         h('div.locker-side', {}, this.tabBar, this.body, this.note, done),
       ),
     );
@@ -124,7 +133,9 @@ export class Locker {
     this.selected = 0;
     this.tab = 'avatar';
     this.trying = null;
+    this.sample = undefined;
     this.focus = 'body';
+    this.motion = 'idle';
     this.renderFocus();
     this.yaw = this.toYaw = 0.35;
     this.renderTabs();
@@ -138,6 +149,7 @@ export class Locker {
   updateOwned(ids: readonly string[]) {
     if (!this.open) return;
     this.owned = new Set(ids);
+    if (this.sample && this.owned.has(this.sample.id)) this.sample = undefined;
     if (this.tab !== 'avatar' && this.tab !== 'outfits') this.render();
   }
 
@@ -145,6 +157,10 @@ export class Locker {
     this.root.classList.add('hidden');
     cancelAnimationFrame(this.frame);
     cancelAnimationFrame(this.painting);
+    this.pictures?.disconnect();
+    this.pictures = undefined;
+    this.hands?.dispose();
+    this.hands = undefined;
     characterView().release();
   }
 
@@ -160,27 +176,66 @@ export class Locker {
   };
 
   private renderFocus() {
-    this.focusBar.replaceChildren(...(['body', 'face', 'hands'] as const).map((part) =>
+    const first = this.focus === 'first';
+    this.panel.classList.toggle('locker-first', first);
+    this.preview.width = first ? 840 : 432;
+    this.preview.height = first ? 630 : 720;
+    this.preview.setAttribute('aria-label', first ? 'Your hands in first person' : 'Your character. Drag to turn.');
+    this.focusBar.replaceChildren(...(['body', 'face', 'hands', 'first'] as const).map(part =>
       h('button.locker-chip', {
         'aria-pressed': String(this.focus === part),
         onclick: () => {
+          if (part === this.focus) return;
           this.focus = part;
           this.toYaw = part === 'hands' ? 1.12 : .3;
           this.renderFocus();
-          this.drawFigure();
+          this.focusBar.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
+          if (part !== 'first') {
+            this.drawFigure();
+            return;
+          }
+          void import('./hand-preview').then(({ HandPreview }) => {
+            if (!this.open || this.focus !== 'first') return;
+            this.hands ??= new HandPreview();
+            this.drawFigure();
+          }).catch(() => {
+            if (!this.open || this.focus !== 'first') return;
+            this.focus = 'hands';
+            this.renderFocus();
+            this.note.textContent = 'First-person preview could not load. Try again in a moment.';
+            this.drawFigure();
+          });
         },
-      }, part[0].toUpperCase() + part.slice(1))));
+      }, part === 'first' ? 'First person' : part[0].toUpperCase() + part.slice(1))));
+    if (first) {
+      this.motionBar.replaceChildren(...(['idle', 'run', 'jump'] as const).map(pose => {
+        const button = h('button.locker-chip', {
+          'aria-pressed': String(this.motion === pose),
+          onclick: () => {
+            this.motion = pose;
+            for (const choice of this.motionBar.children) choice.setAttribute('aria-pressed', String(choice === button));
+            this.drawFigure();
+          },
+        }, pose[0].toUpperCase() + pose.slice(1));
+        return button;
+      }));
+    }
   }
 
   private accessories() {
     const slots = this.trying ? shownSlots(this.games[this.selected].meta) : null;
-    return this.look.wear.map((id) => this.catalog.get(id)).filter((c): c is Cosmetic => !!c && (!slots || slots.has(c.slot)));
+    const wear = this.look.wear.map((id) => this.catalog.get(id)).filter((c): c is Cosmetic => !!c && (!slots || slots.has(c.slot)));
+    return this.sample ? [this.sample, ...wear.filter(c => c.slot !== this.sample!.slot)] : wear;
   }
 
   private drawFigure() {
-    characterView().draw(this.preview, avatarLook(this.look.avatar, this.trying?.uniform), this.accessories(), {
-      yaw: this.yaw, focus: this.focus, time: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : performance.now() / 1000,
-    });
+    const look = avatarLook(this.look.avatar, this.trying?.uniform);
+    const time = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : performance.now() / 1000;
+    if (this.focus === 'first') {
+      this.hands?.draw(this.preview, look, this.motion, time);
+      return;
+    }
+    characterView().draw(this.preview, look, this.accessories(), { yaw: this.yaw, focus: this.focus, time });
   }
 
   private save() {
@@ -193,6 +248,13 @@ export class Locker {
       ...TABS.filter(([t]) => t !== 'outfits' || this.games.length).map(([t, label]) => h(`button.pause-tab${t === this.tab ? '.active' : ''}`, {
         onclick: () => {
           this.tab = t;
+          this.sample = undefined;
+          if (t !== 'avatar' && t !== 'outfits' && this.focus !== 'body') {
+            this.focus = 'body';
+            this.renderFocus();
+          }
+          this.toYaw = t === 'back' ? Math.PI - .38 : .35;
+          if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.yaw = this.toYaw;
           this.trying = t === 'outfits' ? this.games[this.selected].pieces[0] : null;
           this.renderTabs();
           this.render();
@@ -221,6 +283,8 @@ export class Locker {
 
   private render() {
     cancelAnimationFrame(this.painting);
+    this.pictures?.disconnect();
+    this.pictures = undefined;
     this.draw();
     this.note.replaceChildren();
     if (this.tab === 'outfits') return this.renderOutfits();
@@ -302,46 +366,101 @@ export class Locker {
     this.note.textContent = 'Your face and build travel with you. Try on game outfits to see how your avatar looks in different worlds.';
   }
 
+  /** Paint a single visible item per frame, always on the existing preview
+   * context. Drop pending jobs when the tab changes or the Locker closes. */
+  private thumbnails(pending: Map<HTMLCanvasElement, Cosmetic>) {
+    if (!pending.size) return;
+    const visible = new Set<HTMLCanvasElement>();
+    const paint = () => {
+      const canvas = visible.values().next().value;
+      if (!canvas) return;
+      const c = pending.get(canvas);
+      if (!c?.model) return;
+      visible.delete(canvas);
+      observer.unobserve(canvas);
+      pending.delete(canvas);
+      if (characterView().drawItem(canvas, c.model)) {
+        pictures.set(c.model,canvas);
+      }
+      if (visible.size) this.painting = requestAnimationFrame(paint);
+    };
+    const observer = this.pictures = new IntersectionObserver((entries) => {
+      if (this.pictures !== observer || !this.open) return;
+      const empty = !visible.size;
+      for (const entry of entries) {
+        const item = entry.target as HTMLCanvasElement;
+        if (entry.isIntersecting && pending.has(item)) visible.add(item);
+        else visible.delete(item);
+      }
+      if (empty && visible.size) {
+        cancelAnimationFrame(this.painting);
+        this.painting = requestAnimationFrame(paint);
+      }
+    }, { root: this.body, rootMargin: '65px' });
+    for (const picture of pending.keys()) observer.observe(picture);
+  }
+
   private renderSlot(slot: CosmeticSlot) {
     const all = [...this.catalog.values()].filter((c) => c.slot === slot);
     const on = this.worn(slot)?.id;
-    const wear = (id: string | null) => {
-      this.look.wear = this.look.wear.filter((w) => this.catalog.get(w)?.slot !== slot);
-      if (id) this.look.wear.push(id);
-      this.render();
-    };
     const mine = (c: Cosmetic) => this.signedIn && (c.free || this.owned.has(c.id));
-    // Theirs first, then what's still to earn.
-    all.sort((p, q) => Number(mine(q)) - Number(mine(p)));
-    this.body.replaceChildren(
-      h(
-        'div.locker-items',
-        {},
-        h(`button.locker-item${on ? '' : '.on'}`, { onclick: () => wear(null) }, h('span.locker-item-name', {}, 'None')),
-        ...all.map((c) => {
-          const have = mine(c);
-          const swatch = c.slot === 'tag' ? h('span.locker-item-dot', { style: `background: ${c.color}` }) : c.slot === 'title' ? h('span.locker-item-title', {}, c.text ?? '') : null;
-          return h(
-            `button.locker-item${on === c.id ? '.on' : ''}${have ? '' : '.locked'}`,
-            { onclick: () => have && wear(c.id), title: c.how ?? '' },
-            swatch,
-            h('span.locker-item-name', {}, c.name),
-            h('span.locker-item-how', {}, have ? (c.game ? `From ${gameName(c.game)}` : 'Everyone’s') : (c.how ?? 'Earned in play')),
-          );
-        }),
-      ),
-    );
-    if (!this.signedIn) {
-      this.note.replaceChildren('Sign in to wear these, and to keep what you earn in every game. ', h('button.home-guest-signin', { onclick: () => this.onSignIn?.() }, 'Sign in with Discord'));
-    }
+    const visual = slot === 'back' || slot === 'hat';
+    const pending = new Map<HTMLCanvasElement,Cosmetic>();
+    const choose = (c?: Cosmetic) => {
+      if (c && !mine(c)) {
+        this.sample = this.sample?.id === c.id ? undefined : c;
+      } else {
+        this.sample = undefined;
+        this.look.wear = this.look.wear.filter((w) => this.catalog.get(w)?.slot !== slot);
+        if (c) this.look.wear.push(c.id);
+      }
+      if (visual) {
+        if (this.focus !== 'body' && !(slot === 'hat' && this.focus === 'face')) {
+          this.focus = 'body';
+          this.renderFocus();
+        }
+        this.toYaw = slot === 'back' ? Math.PI - .38 : .35;
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.yaw = this.toYaw;
+      }
+      this.render();
+      // Keep keyboard navigation in the grid when the selection updates.
+      const selected = this.body.querySelectorAll('button.locker-item')[c ? all.indexOf(c)+1 : 0];
+      (selected as HTMLButtonElement)?.focus({preventScroll:true});
+    };
+    const symbol = (shape:typeof Check) => createElement(shape, {'aria-hidden':'true', width:16, height:16});
+    const art = (c?: Cosmetic) => {
+      if (!c?.model) return h('span.locker-swatch.empty',{},symbol(CircleSlash));
+      const canvas = pictures.get(c.model) ?? h<'canvas'>('canvas', {width:172,height:116,'aria-hidden':'true'});
+      if(!pictures.has(c.model)) pending.set(canvas,c);
+      return h('span.locker-swatch',{},canvas);
+    };
+    const card = (c?: Cosmetic) => {
+      const have = !c || mine(c);
+      const selected = on === c?.id;
+      const trying = !!c && this.sample?.id === c.id;
+      const sample = visual ? art(c) : c?.slot === 'tag'
+        ? h('span.locker-item-dot', { style: {backgroundColor:c.color} })
+        : c?.slot === 'title' ? h('span.locker-item-title',{},c.text) : null;
+      const state = trying ? 'Preview' : !have ? 'Locked' : selected ? 'Equipped' : '';
+      const how = c && (have ? (c.game ? 'From '+this.gameName(c.game) : 'Everyone’s') : (c.how ?? 'Earned in play'));
+      return h('button.locker-item'+(selected?'.on':'')+(!have?'.locked':'')+(trying?'.trying':''),
+        { onclick:()=>choose(c), title:c?.how, 'aria-pressed':String(trying||selected) },
+        sample,
+        state ? h('span.locker-ownership',{title:state,'aria-label':state},trying?'Preview':symbol(have?Check:LockKeyhole)) : null,
+        h('span.locker-item-name',{},c?.name??'None'),
+        how ? h('span.locker-item-how',{},how) : null);
+    };
+    all.sort((a,b)=>Number(mine(b))-Number(mine(a)));
+    this.body.replaceChildren(h('div.locker-items'+(visual?'.illustrated':''),{},card(),...all.map(card)));
+    this.thumbnails(pending);
+    if (this.sample) {
+      const from = this.sample.game && this.gameName(this.sample.game);
+      this.note.append('Trying on '+this.sample.name+(from?' from '+from:'')+'. ',
+        h('button.home-guest-signin',{onclick:()=>choose(this.sample)},'End preview'));
+    } else if (!this.signedIn) {
+      this.note.replaceChildren('Try on any item. ',h('button.home-guest-signin', { onclick: () => this.onSignIn?.() }, 'Sign in'),' to keep what you earn across games.');
+    } else if (all.some(c=>!mine(c))) this.note.textContent='Choose a locked item to try it on.';
   }
 }
-
-/** A game's name from its id, for the locker (set by the home page from the catalog's games). */
-let names = new Map<string, string>();
-export function setGameNames(list: { id: string; title: string }[]) {
-  names = new Map(list.map((g) => [g.id, g.title]));
-}
-const gameName = (id: string) => names.get(id) ?? id;
 
 export { avatarCode };

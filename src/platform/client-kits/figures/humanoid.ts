@@ -1,14 +1,34 @@
-import type { HumanoidPoses } from '@platform';
+import type { HumanoidPoses, Vec3 as Point } from '@platform';
 import type { Client, ClientKit, Figure, FigureHeld, FigureNode, FigureRig, FigureState } from '@platform/client';
 import { Euler, Mat4, Quat, Vec3 } from '@platform/client/math';
 import { heldInfo, inFist, type HeldInfo } from './held';
+import { carryTurn, parcelWrist } from './carry';
 import { DEFAULT_POSES, resolvePoses, type Poses } from './poses';
+
+/** An optional contact pose for the current frame. Coordinates are in the
+ * figure's local space, +Z ahead and +X to its left. Turns are radians. */
+export interface HumanoidAction {
+  left?: Point;
+  right?: Point;
+  /** An orientation of the item in the right hand, and its world scale. */
+  item?: { rotation: { x: number; y: number; z: number; w: number }; scale?: number };
+  crouch?: number;
+  bend?: number;
+  twist?: number;
+  headPitch?: number;
+  headYaw?: number;
+  stance?: number;
+  /** Plant both boots on a moving platform. Ignore world velocity and free fall. */
+  planted?: boolean;
+}
 
 export interface HumanoidOptions {
   /** Poses for every humanoid (under each model's own `poses`, and each item's `hold.poses`). */
   poses?: HumanoidPoses;
   /** Sample nearby terrain beneath each foot. Disable for flying or custom gravity. */
   footPlacement?: boolean;
+  /** Return no pose for the ordinary animated gait. */
+  action?(client: Client, figure: Figure): HumanoidAction | undefined;
 }
 
 /**
@@ -42,7 +62,8 @@ export function humanoid(opts: HumanoidOptions = {}): ClientKit {
         }
         let p = posers.get(fig);
         if (!p) posers.set(fig, (p = new Poser(fig, fig.rig, resolvePoses(fig.spec.gltf?.poses, base))));
-        if(p.frame(probes>0?client:undefined))probes--;
+        const action = opts.action?.(client, fig);
+        if (p.frame(probes > 0 ? client : undefined, action)) probes--;
         fig.posed = true;
       }
     },
@@ -50,6 +71,13 @@ export function humanoid(opts: HumanoidOptions = {}): ClientKit {
 }
 
 type Side = 'L' | 'R';
+
+/** Pose an isolated figure on the Studio turntable without a world or foot probes. */
+export function previewHumanoid(figure: Figure) {
+  if (!figure.rig) throw Error('Expected a humanoid rig.');
+  const pose = new Poser(figure, figure.rig, DEFAULT_POSES);
+  return () => pose.frame();
+}
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -75,6 +103,12 @@ const h1 = new Vec3();
 const h2 = new Vec3();
 const h3 = new Vec3();
 const hq = new Quat();
+
+// Two-bone solves are sequential and the results are copied into the rig.
+// Keep the temporary joints out of the per-player allocation path.
+const jointE = new Vec3(), jointW = new Vec3(), axisUp = new Vec3(), axisDown = new Vec3(), axisAcross = new Vec3();
+const bendUpper = new Quat(), bendLower = new Quat(), bendParent = new Quat();
+const matrixPosition = new Vec3(), matrixScale = new Vec3();
 const e1 = new Euler(0, 0, 0, 'YXZ');
 
 /** A rotation from Euler angles (YXZ: turn, then tip, then roll). */
@@ -103,6 +137,7 @@ class Poser {
   /** The poses for what's held: its own (`hold.poses`) over the figure's. */
   private heldPoses: Poses;
   private last = -1;
+  private action?: HumanoidAction;
   private phase = 0;
   private airborne=0;
   private running=0;
@@ -123,6 +158,7 @@ class Poser {
   /** The body's turn in the world, and where it looks (this frame). */
   private bodyQ = new Quat();
   private aimQ = new Quat();
+  private resetJoints: { node: FigureNode; position: Vec3; quaternion: Quat }[];
 
   constructor(
     private fig: Figure,
@@ -130,6 +166,9 @@ class Poser {
     readonly poses: Poses,
   ) {
     this.j = rig.joints;
+    this.resetJoints = (Object.keys(rig.rest) as (keyof typeof rig.rest)[]).map(name => ({
+      node: rig.joints[name], position: rig.rest[name].position, quaternion: rig.rest[name].quaternion,
+    }));
     this.body = rig.body;
     this.heldPoses = poses;
     // The pivot: a centimetre above the middle of the shoulder joints.
@@ -140,7 +179,7 @@ class Poser {
   }
 
   /** This frame's pose, from what the figure is doing. */
-  frame(client?:Client) {
+  frame(client?: Client, action?: HumanoidAction) {
     const s = this.fig.state;
     const dt = this.last < 0 ? 0 : clamp(s.time - this.last, 0, 0.1);
     const first=this.last<0 || this.last>s.time || s.time-this.last>.5;
@@ -150,7 +189,10 @@ class Poser {
     this.offGround=!!s.air;
     this.probe=undefined;
     if(first)this.nextProbe=0;
-    if(client?.world?.raycast&&client.camera&&s.time>=this.nextProbe&&!s.air&&!s.rider&&s.dying===0&&s.posture<1.2){
+    if (action?.planted) {
+      this.airborne = this.landing = this.ground.L = this.ground.R = this.sole.L = this.sole.R = 0;
+      this.offGround = false;
+    } else if(client?.world?.raycast&&client.camera&&s.time>=this.nextProbe&&!s.air&&!s.rider&&s.dying===0&&s.posture<1.2){
       const p=this.fig.root.position,c=client.camera.position;
       if((p.x-c.x)**2+(p.y-c.y)**2+(p.z-c.z)**2<14*14){
         this.probe=client;
@@ -159,7 +201,8 @@ class Poser {
     }
     if(!this.probe && (s.rider || s.air || s.time>this.nextProbe+.15))this.ground.L=this.ground.R=0;
     this.last = s.time;
-    if (this.fig.held !== this.heldFrom) this.hold(this.fig.held);
+    if (this.fig.held !== this.heldFrom || this.action?.item && !action?.item) this.hold(this.fig.held);
+    this.action = action;
     this.pose(s, dt);
     return !!this.probe;
   }
@@ -199,7 +242,8 @@ class Poser {
     // In the fist, running up out of it (the forearm's raised to carry it), tipped a little away from the wrist.
     if (info.kind === 'other') {
       this.carried = true;
-      node.quaternion.setFromAxisAngle(X, 0.25);
+      // The raised forearm points forward. Counter its pitch for upright objects.
+      node.quaternion.setFromAxisAngle(X, info.upright ? 1.5 : .25);
       node.position.applyQuaternion(node.quaternion);
     }
   }
@@ -212,23 +256,24 @@ class Poser {
   /** Back to the rest pose, then posed. */
   private pose(s: Readonly<FigureState>, dt: number) {
     const rest = this.rig.rest;
-    for (const name of Object.keys(rest) as (keyof typeof rest)[]) {
-      this.j[name].position.copy(rest[name].position);
-      this.j[name].quaternion.copy(rest[name].quaternion);
+    for (const { node, position, quaternion } of this.resetJoints) {
+      node.position.copy(position);
+      node.quaternion.copy(quaternion);
     }
     const P = this.poses;
     const G = P.gait;
     const j = this.j;
     const hips = j.hips;
     const hipRest = rest.hips.position;
-    const crouch = clamp01(s.posture);
-    const slide = clamp01(s.posture - 1);
-    const speed = s.speed ?? 0;
-    const moving = s.walkAmount;
+    const action = this.action;
+    const crouch = clamp01(action?.crouch ?? s.posture);
+    const slide = action?.planted ? 0 : clamp01(s.posture - 1);
+    const speed = action?.planted ? 0 : s.speed ?? 0;
+    const moving = action?.planted ? 0 : s.walkAmount;
     this.running+=(clamp01((speed - G.run[0]) / (G.run[1] - G.run[0]))-this.running)*this.blend;
     const run=this.running;
     const air=this.airborne;
-    const look = clamp(-s.headPitch, -1.25, 1.25);
+    const look = clamp(-(action?.headPitch ?? s.headPitch), -1.25, 1.25);
     const held = this.held?.info.kind ?? null;
     const twoHanded = held === 'gun' || held === 'melee';
     const stance = this.held?.stance === 'pistol' ? this.heldPoses.pistol : this.heldPoses.rifle;
@@ -265,9 +310,9 @@ class Poser {
     rot(q1, -0.55 * slide, -turn, roll);
     hips.quaternion.multiply(q1);
     // The back: leaning into a run, a crouch; a twist to shoulder a gun; breathing.
-    const lean = moving * pace(G.lean, run) + crouch * 0.16 * (1 - slide) + 0.3 * slide;
+    const lean = (action?.bend ?? 0) + moving * pace(G.lean, run) + crouch * 0.16 * (1 - slide) + 0.3 * slide;
     const breathe = Math.sin(s.time * 1.9) * 0.012;
-    const twist = held === 'gun' ? stance.twist * (1 - this.sprint) : 0;
+    const twist = action?.twist ?? (held === 'gun' ? stance.twist * (1 - this.sprint) : 0);
     // Leaning out to peek: tipped over sideways at the spine (positive to its right), just far
     // enough that its eyes go out `lean`, as far as its head's hitbox does.
     const tip = s.lean ? Math.asin(clamp(s.lean / this.lever(), -0.95, 0.95)) : 0;
@@ -277,24 +322,43 @@ class Poser {
     const chestLook = twoHanded ? look * 0.35 * (1 - this.sprint) : look * 0.2;
     rot(q1, lean * 0.55 + breathe - chestLook, twist * 0.6 + (twoHanded ? 0 : turn * .8), -roll * .4);
     j.chest.quaternion.multiply(q1);
-    this.body.updateWorldMatrix(true, false);
-    this.rig.root.updateMatrixWorld(true);
-
-    // The body's frame in the world (it faces +z), and where it looks.
-    const bodyQ = this.body.getWorldQuaternion(this.bodyQ);
-    const scale = v5.setFromMatrixScale(this.body.matrixWorld).x || 1;
+    // Update the torso chain once. Every limb starts on the chest or hips,
+    // and solving it never changes those ancestors. Leave the final traversal
+    // of arms and legs until the renderer has their new rotations.
+    j.neck.updateWorldMatrix(true, false);
+    const bodyQ = this.bodyQ;
+    this.body.matrixWorld.decompose(matrixPosition, bodyQ, matrixScale);
+    const scale = Math.abs(matrixScale.x) || 1;
     const aimQ = rot(this.aimQ, -look, s.headYaw * 0.5, 0).premultiply(bodyQ);
 
-    if (twoHanded) this.poseHeld(s, aimQ, bodyQ, scale);
+    if (twoHanded && !action?.item) this.poseHeld(s, aimQ, bodyQ, scale);
     else {
       this.swingArms(s, ph, moving, run, air);
-      if (s.rider) {
+      const targets = action ?? s.rider;
+      if (s.carried && !targets && !held) {
+        const stride = moving * Math.cos(ph);
+        const both = s.carried.left === 'both' || s.carried.right === 'both';
+        this.offer('L', both ? 'both' : s.carried.left, bodyQ, scale, stride, s.carried.span, s.carried.leftTurn);
+        this.offer('R', both ? 'both' : s.carried.right, bodyQ, scale, stride, s.carried.span, s.carried.rightTurn);
+      }
+      if (targets) {
+        const handQ = action?.item ? this.aimQ.copy(bodyQ).multiply(q1.copy(action.item.rotation)) : bodyQ;
         for (const side of ['L', 'R'] as const) {
-          const grip = side === 'L' ? s.rider.left : s.rider.right;
+          const grip = side === 'L' ? targets.left : targets.right;
           if (!grip) continue;
           const at = this.fig.root.localToWorld(v2.copy(grip));
           const elbow = v1.set(side === 'L' ? 0.62 : -0.62, -0.8, -0.25).applyQuaternion(bodyQ);
-          this.limb(side, at, bodyQ, elbow, false);
+          this.limb(side, at, handQ, elbow, false);
+        }
+        if (action?.item && action.right && this.held) {
+          const { mount, node, info } = this.held;
+          const grip = this.fig.root.localToWorld(v2.copy(action.right));
+          mount.position.copy(j.chest.worldToLocal(grip));
+          mount.quaternion.copy(j.chest.getWorldQuaternion(q2).invert().multiply(handQ));
+          node.quaternion.identity();
+          node.scale.setScalar((action.item.scale ?? 1) / scale);
+          node.position.copy(info.grip).multiplyScalar(-node.scale.x);
+          mount.updateMatrixWorld(true);
         }
       }
     }
@@ -303,10 +367,32 @@ class Poser {
 
     // The head looks where it looks, whatever the body's doing (tilted part-way with a lean).
     const head = j.head;
-    rot(q1, -look, s.headYaw, (held === 'gun' ? stance.cheek * (s.sights ?? 0) : 0) + tip * 0.6).premultiply(bodyQ);
-    j.neck.getWorldQuaternion(q2);
+    rot(q1, -look, action?.headYaw ?? s.headYaw, (held === 'gun' ? stance.cheek * (s.sights ?? 0) : 0) + tip * 0.6).premultiply(bodyQ);
+    j.neck.matrixWorld.decompose(matrixPosition, q2, matrixScale);
     head.quaternion.copy(q2.invert().multiply(q1));
-    if (held === 'other') this.inFist();
+    if (held === 'other' && !(action?.item && action.right)) this.inFist();
+  }
+
+  private offer(side: Side, pose: NonNullable<FigureState['carried']>['left'], bodyQ: Quat, scale: number, stride: number, span?: number, turn?: Quat) {
+    if (pose !== 'handle' && pose !== 'support' && pose !== 'both') return;
+    const isLeft = side === 'L';
+    const sign = isLeft ? 1 : -1;
+    const open = pose !== 'handle';
+    const { rest } = this.rig;
+    const reach = (rest[`lowerArm${side}`].position.length() + rest[`hand${side}`].position.length()) * scale;
+    const swing = sign * stride;
+    const target = h1.copy(this.j[`upperArm${side}`].position);
+    if (pose === 'both') {
+      target.lerp(this.j[isLeft ? 'upperArmR' : 'upperArmL'].position, 0.5);
+      parcelWrist(h2, isLeft, span);
+      h2.y += 0.028 * Math.abs(stride);
+    } else h2.set(-sign * .11, (open ? -.47 : -.58) + swing * .04, (open ? .79 : .71) + swing * .06);
+    target.applyMatrix4(this.j.chest.matrixWorld).add(h2.multiplyScalar(reach).applyQuaternion(bodyQ));
+    const palm = hq.copy(bodyQ).multiply(turn ?? carryTurn(isLeft, open));
+    // A parcel target is a wrist position. Applying the ordinary grip offset
+    // again would separate the contacts on rigs with asymmetric grip markers.
+    const pole = h3.set(sign * 0.36, -0.88, -0.44).applyQuaternion(bodyQ);
+    solveLimb(this.rig, side, target, palm, pole, false, true, pose === 'support' ? 'grip' : 'wrist');
   }
 
   /** From the spine up to the eyes, in the world (the figure's size), measured at rest the first time it's asked. */
@@ -511,7 +597,7 @@ class Poser {
         up = swing * swing * lift;
         toe = up * (1.8 * Math.cos(Math.PI * u) - .6);
       }
-      const x = sign * (G.width + 0.05 * crouch) + dx * along;
+      const x = sign * (this.action?.stance ?? (G.width + 0.05 * crouch)) + dx * along;
       let z = dz * along;
       let y = ankle + up;
       // A crouch: one foot a little ahead of the other. A slide: the left leg out ahead, the right
@@ -525,8 +611,8 @@ class Poser {
         y += 0.2 * air;
         z += (side === 'L' ? 0.12 : -0.1) * air;
       }
-      const pedal = side === 'L' ? s.rider?.leftFoot : s.rider?.rightFoot;
-      const target = pedal ? this.fig.root.localToWorld(v1.copy(pedal)) : this.body.localToWorld(v1.set(x, y, z));
+      const pedal = this.action?.planted ? undefined : side === 'L' ? s.rider?.leftFoot : s.rider?.rightFoot;
+      const target = pedal ? this.fig.root.localToWorld(v1.copy(pedal)) : v1.set(x, y, z).applyMatrix4(this.body.matrixWorld);
       if(this.probe){
         const floor=this.fig.root.position.y;
         const hit=this.probe.world.raycast({x:target.x,y:floor+.52,z:target.z},{x:0,y:-1,z:0},.84);
@@ -547,52 +633,7 @@ class Poser {
    * (`across`) the hand itself is: a handle held across it.
    */
   private limb(side: Side, target: Vec3, endQ: Quat, pole: Vec3, leg: boolean, across = false) {
-    const j = this.j;
-    const rest = this.rig.rest;
-    const upperName = leg ? (`upperLeg${side}` as const) : (`upperArm${side}` as const);
-    const lowerName = leg ? (`lowerLeg${side}` as const) : (`lowerArm${side}` as const);
-    const endName = leg ? (`foot${side}` as const) : (`hand${side}` as const);
-    const upper = j[upperName];
-    const lower = j[lowerName];
-    const end = j[endName];
-    const grip = leg ? undefined : rest[`grip${side}`];
-    // The upper bone's parent: the hips (a leg) or the chest (an arm).
-    const parent = leg ? j.hips : j.chest;
-    parent.updateWorldMatrix(true, false);
-    const scale = v5.setFromMatrixScale(parent.matrixWorld).x || 1;
-    const a = rest[lowerName].position.length() * scale;
-    const b = rest[endName].position.length() * scale;
-    // Where the wrist goes for the grip to be at the target.
-    const endWorldQ = q2.copy(endQ);
-    if (grip && !across) endWorldQ.multiply(q3.copy(grip.quaternion).invert());
-    const wrist = v3.copy(target);
-    if (grip) wrist.sub(v4.copy(grip.position).multiplyScalar(scale).applyQuaternion(endWorldQ));
-    const S = upper.getWorldPosition(v4);
-    const toW = wrist.sub(S);
-    const d = clamp(toW.length(), Math.abs(a - b) + 1e-3, a + b - 1e-4);
-    const dir = toW.normalize();
-    const cosA = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
-    const sinA = Math.sqrt(1 - cosA * cosA);
-    const perp = v5.copy(pole).addScaledVector(dir, -pole.dot(dir));
-    if (perp.lengthSq() < 1e-8) perp.copy(Math.abs(dir.y) < 0.9 ? Y : Z).addScaledVector(dir, -(Math.abs(dir.y) < 0.9 ? dir.y : dir.z));
-    perp.normalize();
-    // The elbow, and the wrist it can reach.
-    const E = new Vec3().copy(S).addScaledVector(dir, a * cosA).addScaledVector(perp, a * sinA);
-    const W = new Vec3().copy(S).addScaledVector(dir, d);
-    // Each bone points down its own -y; they share a hinge axis.
-    const yU = new Vec3().subVectors(S, E).normalize();
-    const u = new Vec3().subVectors(W, E).normalize();
-    const hinge = new Vec3().crossVectors(yU.clone().negate(), u);
-    if (hinge.lengthSq() < 1e-6) hinge.crossVectors(perp, dir);
-    hinge.normalize();
-    if (!leg) hinge.negate();
-    const upperQ = basisQ(hinge, yU, new Quat());
-    const yL = new Vec3().subVectors(E, W).normalize();
-    const lowerQ = basisQ(hinge, yL, new Quat());
-    const parentQ = parent.getWorldQuaternion(new Quat());
-    upper.quaternion.copy(parentQ.invert().multiply(upperQ));
-    lower.quaternion.copy(upperQ.clone().invert().multiply(lowerQ));
-    end.quaternion.copy(lowerQ.invert().multiply(endWorldQ));
+    solveLimb(this.rig, side, target, endQ, pole, leg, across);
   }
 
   /** Dead: the knees go, it falls (back, mostly), the arms fly out. `t` 0..1. */
@@ -630,4 +671,60 @@ function basisQ(x: Vec3, y: Vec3, out: Quat): Quat {
   const zz = v2.crossVectors(xx, y);
   m1.makeBasis(xx, y, zz);
   return out.setFromRotationMatrix(m1);
+}
+
+/** Put the palm centre on a world point with the given hand orientation.
+ * The elbow bends toward the pole direction. Targets outside the arm's range
+ * stop at full reach. Call after the base pose, before sampling the grip. */
+export function placeHand(rig: FigureRig, side: Side, target: Vec3, rotation: Quat, pole: Vec3) {
+  // External callers can move the body between the base pose and this call.
+  rig.joints.chest.updateWorldMatrix(true, false);
+  solveLimb(rig, side, target, rotation, pole, false, true);
+}
+
+function solveLimb(rig: FigureRig, side: Side, target: Vec3, endQ: Quat, pole: Vec3, leg: boolean, across: boolean, point: 'wrist' | 'grip' = 'grip') {
+  const j = rig.joints;
+  const rest = rig.rest;
+  const upperName = leg ? (`upperLeg${side}` as const) : (`upperArm${side}` as const);
+  const lowerName = leg ? (`lowerLeg${side}` as const) : (`lowerArm${side}` as const);
+  const endName = leg ? (`foot${side}` as const) : (`hand${side}` as const);
+  const upper = j[upperName];
+  const lower = j[lowerName];
+  const end = j[endName];
+  const grip = leg || point === 'wrist' ? undefined : rest[`grip${side}`];
+  // The upper bone's parent: the hips (a leg) or the chest (an arm).
+  const parent = leg ? j.hips : j.chest;
+  parent.matrixWorld.decompose(matrixPosition, bendParent, matrixScale);
+  const scale = Math.abs(matrixScale.x) || 1;
+  const a = rest[lowerName].position.length() * scale;
+  const b = rest[endName].position.length() * scale;
+  // Where the wrist goes for the grip to be at the target.
+  const endWorldQ = q2.copy(endQ);
+  if (grip && !across) endWorldQ.multiply(q3.copy(grip.quaternion).invert());
+  const wrist = v3.copy(target);
+  if (grip) wrist.sub(v4.copy(grip.position).multiplyScalar(scale).applyQuaternion(endWorldQ));
+  const S = v4.copy(upper.position).applyMatrix4(parent.matrixWorld);
+  const toW = wrist.sub(S);
+  const d = clamp(toW.length(), Math.abs(a - b) + 1e-3, a + b - 1e-4);
+  const dir = toW.lengthSq() < 1e-12 ? toW.set(0, -1, 0) : toW.normalize();
+  const cosA = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+  const sinA = Math.sqrt(1 - cosA * cosA);
+  const perp = v5.copy(pole).addScaledVector(dir, -pole.dot(dir));
+  if (perp.lengthSq() < 1e-8) perp.copy(Math.abs(dir.y) < 0.9 ? Y : Z).addScaledVector(dir, -(Math.abs(dir.y) < 0.9 ? dir.y : dir.z));
+  perp.normalize();
+  // The elbow, and the wrist it can reach.
+  const E = jointE.copy(S).addScaledVector(dir, a * cosA).addScaledVector(perp, a * sinA);
+  const W = jointW.copy(S).addScaledVector(dir, d);
+  // Each bone points down its own -y; they share a hinge axis.
+  const yU = axisUp.subVectors(S, E).normalize();
+  const yL = axisDown.subVectors(E, W).normalize();
+  const hinge = axisAcross.crossVectors(yU, yL);
+  if (hinge.lengthSq() < 1e-6) hinge.crossVectors(perp, dir);
+  hinge.normalize();
+  if (!leg) hinge.negate();
+  const upperQ = basisQ(hinge, yU, bendUpper);
+  const lowerQ = basisQ(hinge, yL, bendLower);
+  upper.quaternion.copy(bendParent.invert().multiply(upperQ));
+  lower.quaternion.copy(upperQ.invert().multiply(lowerQ));
+  end.quaternion.copy(lowerQ.invert().multiply(endWorldQ));
 }

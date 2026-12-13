@@ -119,6 +119,18 @@ export const cartVehicle: VehicleDefinition<CartState> = {
     if (Math.abs(s.speed) > 2 && Math.abs(c.mouseX) < 0.5) s.look *= Math.exp(-dt * 1.2);
   },
 
+  rider(s) {
+    // Left seat, facing the cart's -Z nose. Hold the rim through the turn.
+    const a = 0.86 * s.steer;
+    const x = .176 * Math.cos(a), y = .176 * Math.sin(a);
+    return {
+      offset: { x: -0.27, y: 0, z: 0.055 }, yaw: Math.PI, crouch: 0.99, lean: -0.085 * s.steer,
+      leftFoot: { x: 0.125, y: 0.095, z: 0.43 }, rightFoot: { x: -0.13, y: 0.11, z: 0.48 },
+      left: { x, y: .775 - y * .8, z: .465 - y * .6 },
+      right: { x: -x, y: .775 + y * .8, z: .465 + y * .6 },
+    };
+  },
+
   pose(s, position, quaternion) {
     position.set(s.x, s.y + 0.02, s.z);
     quaternion.setFromEuler(_e.set(s.pitch, s.yaw, s.roll, 'YXZ'));
@@ -127,12 +139,12 @@ export const cartVehicle: VehicleDefinition<CartState> = {
   camera(s, cam, dt) {
     const a = s.yaw + s.look;
     const d = dirOf(a);
-    const dist = 6.2;
-    const want = _v.set(s.x - d.x * dist * Math.cos(s.tip), s.y + 2.1 + Math.sin(s.tip) * dist, s.z - d.z * dist * Math.cos(s.tip));
+    const dist = 5.55;
+    const want = _v.set(s.x - d.x * dist * Math.cos(s.tip), s.y + 2.17 + Math.sin(s.tip) * dist, s.z - d.z * dist * Math.cos(s.tip));
     want.y = Math.max(want.y, course.height(want.x, want.z) + 0.8);
     cam.position.lerp(want, cam.snap ? 1 : 1 - Math.exp(-dt * 10));
-    const look = _w.set(s.x + d.x * 5, s.y + 1.3, s.z + d.z * 5);
+    const look = _w.set(s.x + d.x * 2.35, s.y + .92, s.z + d.z * 2.35);
     cam.target.lerp(look, cam.snap ? 1 : 1 - Math.exp(-dt * 14));
-    cam.fov = 72 + Math.min(8, Math.abs(s.speed) * 0.5);
+    cam.fov = 63 + Math.min(8, Math.abs(s.speed) * .54);
   },
 };

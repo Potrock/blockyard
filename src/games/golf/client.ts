@@ -7,6 +7,7 @@ import { flyoverKit } from './client/flyover';
 import { defineLooks } from './client/looks';
 import { panelKit } from './client/panel';
 import { defineSounds } from './client/sounds';
+import { swingPose } from './client/pose';
 import { GolfState } from './client/state';
 import { swingKit } from './client/swing';
 import { terrainKit } from './client/terrain';
@@ -20,7 +21,7 @@ const golf = new GolfState();
  * panel, reading the greens, and the sounds of the course.
  */
 export default defineClient(shared, {
-  kits: [...sounds.standard(), ...firstPerson.standard(), figures.humanoid(), golf.kit(), terrainKit(golf), ballsKit(golf), swingKit(golf), panelKit(golf), greenKit(golf), flyoverKit(golf), ambienceKit()],
+  kits: [...sounds.standard(), ...firstPerson.standard(), golf.kit(), terrainKit(golf), ballsKit(golf), swingKit(golf), figures.humanoid({ action: swingPose(golf) }), panelKit(golf), greenKit(golf), flyoverKit(golf), ambienceKit()],
   setup(client) {
     defineLooks(client);
     defineSounds(client);

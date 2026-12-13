@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { VoxelWorld } from '@engine/voxel_engine.js';
 import type { Bot, BotControls, CameraApi, GameContext, GameEvents, ItemStack, ModelSpec, OrbitOptions, Player, PlayerAccount, PlayerOptions, Prop, StoreApi, Vec3, VehicleDefinition, VehicleWorld } from '../api/types';
 import { avatarLook } from '../avatar';
+import { canEmote, emoteClip, type Emote } from '../character/emotes';
 import { uniformOver, type Uniform } from '../character/look';
 import { IDLE_INPUT, type PlayerInput } from '../net/protocol';
 import type { ItemHost, ItemKind, Penetration } from '../api/items';
@@ -115,6 +116,8 @@ export interface PlayerFrame {
   uniform?: Uniform;
   /** The cosmetics they wear (ids across the platform); each screen shows those its game shows. */
   wear?: string[];
+  /** Public hand accessories. Only the small keys travel with the avatar. */
+  carried?: { left?: string; right?: string };
   /** A clip their figure plays (`player.animate`). */
   clip?: ClipFrame | null;
   /** The solid prop they ride (`player.riding`), and where their feet are on it (its own space). */
@@ -124,7 +127,7 @@ export interface PlayerFrame {
    * on it, and the wheel's range. `seq` counts up each time the game sets it (their screen then
    * starts from `distance`; the wheel is theirs after that).
    */
-  orbit: { seq: number; prop?: number; player?: string; offset: [number, number, number] | null; distance: number; min: number; max: number; shoulder?: [number, number]; wheel?: false } | null;
+  orbit: { seq: number; prop?: number; player?: string; offset: [number, number, number] | null; distance: number; min: number; max: number; firstStep?: number; shoulder?: [number, number]; wheel?: false } | null;
 }
 
 export interface PlayerSimParts {
@@ -222,6 +225,7 @@ export class PlayerSim {
   uniform: Uniform | null = null;
   /** The cosmetics they wear (ids across the platform). */
   wear: string[] = [];
+  private carried?: PlayerFrame['carried'];
   /** Cosmetics given to them here (`player.grant`), so each is given once. */
   owns = new Set<string>();
   model: ModelSpec | null = null;
@@ -229,6 +233,11 @@ export class PlayerSim {
   /** A clip their figure plays (`animate`), and how many they've asked for. */
   clip: ClipFrame | null = null;
   private clipSeq = 0;
+  /** A social gesture uses the same animation stream as the game. Keep the
+   * original request so cancelling it can't cancel a newer game animation. */
+  private greeting?: { clip: ClipFrame; item?: string; swings: number };
+  private nextGreeting = 0;
+  inPlay = false;
   readonly api: Player;
   /** Creative building's block hotbar and placing (games with `player.build`). */
   creative: CreativeBuild | null = null;
@@ -346,7 +355,7 @@ export class PlayerSim {
    * A new player in this place (the first player's, left by someone else): nothing of the last
    * one's carries over (where they were, flying, health, what they held, their vehicle, their skin).
    */
-  fresh(x: number, y: number, z: number, yaw: number) {
+  fresh(x: number, y: number, z: number, yaw: number, pitch = 0) {
     this.inventory.clear();
     this.reset();
     this.health.configure(this.p.options);
@@ -359,6 +368,7 @@ export class PlayerSim {
     this.uniform = null;
     this.color = null;
     this.clip = null;
+    this.inPlay = false;
     this.orbit = null;
     this.ack = -1;
     this.lead = 0;
@@ -372,7 +382,7 @@ export class PlayerSim {
     this.abilityEvents = [];
     this.tilt = null;
     this.input.set(IDLE_INPUT);
-    this.place(x, y, z, yaw);
+    this.place(x, y, z, yaw, pitch);
   }
 
   /** Read the physics body back from WebAssembly. */
@@ -502,13 +512,47 @@ export class PlayerSim {
   }
 
   reset() {
+    this.carried = undefined;
+    this.cancelGreeting();
+    this.nextGreeting = 0;
     this.items.reset(false);
     this.held = false;
     this.lockWeapons = false;
     this.spectate(false);
   }
 
+  private inHand() {
+    return this.itemMode ? this.inventory.slots[this.inventory.selected]?.item : undefined;
+  }
+
+  /** The caller supplies only a gesture from the platform list, never clip
+   * options, a player id, an animation name or a client timestamp. */
+  emote(gesture: Emote) {
+    if (!this.inPlay || this.vacant || this.health.dead || !canEmote(this.p.options, this))
+      throw Error('Gestures need a walking avatar in play.');
+    const now = this.p.now();
+    if (now < this.nextGreeting) throw Error('Give your avatar a moment.');
+    // Keep a game's loop or one-shot. All current body clips finish in 1.68s or less.
+    const c = this.clip;
+    if (c && c !== this.greeting?.clip && (c.loop || (now - c.at) * c.speed < 1.68))
+      throw Error('Your avatar is busy.');
+    const item = this.inHand();
+    const name = emoteClip(gesture, !!item);
+    const clip = clipFrame(++this.clipSeq, name, { layer: 'upper', fade: 0.15 }, now);
+    this.clip = clip;
+    this.greeting = { clip, item, swings: this.swings };
+    this.nextGreeting = now + 1.7;
+  }
+
+  private cancelGreeting() {
+    if (this.greeting?.clip === this.clip) this.clip = null;
+    this.greeting = undefined;
+  }
+
   frame(): PlayerFrame {
+    const g = this.greeting;
+    if (g && (this.clip !== g.clip || this.p.now() >= this.nextGreeting || this.health.dead ||
+        this.swings !== g.swings || this.inHand() !== g.item || !canEmote(this.p.options, this))) this.cancelGreeting();
     const s = this.state;
     const h = this.health;
     const q = this.cam.quat;
@@ -561,6 +605,7 @@ export class PlayerSim {
       ...(this.avatar ? { avatar: this.avatar } : {}),
       ...(this.uniform ? { uniform: this.uniform } : {}),
       ...(this.wear.length ? { wear: this.wear } : {}),
+      ...(this.carried ? { carried: this.carried } : {}),
       clip: this.clip,
       ride: s.ride ? { prop: s.ride, p: [s.rideX, s.rideY, s.rideZ] } : null,
       orbit: this.orbit,
@@ -584,6 +629,7 @@ export class PlayerSim {
       distance: Math.min(max, Math.max(min, o.distance ?? 0)),
       min,
       max,
+      ...(o.firstStep && min === 0 ? { firstStep: Math.min(max, Math.max(2, finiteOr(o.firstStep, 2))) } : {}),
       ...(o.shoulder && { shoulder: [finiteOr(o.shoulder.right, 0), finiteOr(o.shoulder.up, 0)] as [number, number] }),
       ...(o.wheel === false && { wheel: false as const }),
     };
@@ -671,6 +717,16 @@ export class PlayerSim {
       },
       setUniform: (uniform) => {
         me.uniform = uniform ? uniformOver(uniform) : null;
+      },
+      setHandProp: (hand, key) => {
+        if (hand !== 'left' && hand !== 'right' || key !== null && (typeof key !== 'string' || !/^[\w-]{1,40}$/.test(key)))
+          throw Error('Expected a hand and a prop ID of 1–40 letters, digits, underscores or dashes.');
+        if ((me.carried?.[hand] ?? null) === key) return;
+        // Prior simulation frames also serve as replay and delta baselines.
+        const next = { ...me.carried };
+        if (key) next[hand] = key;
+        else delete next[hand];
+        me.carried = next.left || next.right ? next : undefined;
       },
       animate: (clip, opts) => {
         me.clip = clip ? clipFrame(++me.clipSeq, clip, opts, me.p.now()) : null;

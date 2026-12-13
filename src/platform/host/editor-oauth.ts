@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Accounts, Account } from './accounts';
 import type { Auth } from './auth';
-import type { EditorRequest } from './editor-grants';
+import { editorPermission, packPermission, type EditorRequest } from './editor-grants';
 import { readBody } from './request-body';
 
 interface Options {
@@ -202,8 +202,8 @@ export class EditorOAuth {
         (q.has('resource') && q.get('resource') !== this.resource)
       )
         return invalid(res);
-      if (!scope.split(' ').includes('studio.edit') || scope.split(' ').some((s) => !scopes.includes(s)))
-        return fail(res, 'invalid_scope', 'Only studio.edit and offline_access are available.');
+      if (!editorPermission(scope) && !packPermission(scope))
+        return fail(res, 'invalid_scope', 'Use studio.edit with optional offline_access, or request one private pack upload.');
       request = { client, redirect, challenge, state, scope };
     }
     if (!request) return invalid(res);
@@ -222,15 +222,24 @@ export class EditorOAuth {
     const blocked = this.o.blocked(account);
     if (blocked) return page(res, `<h1>Studio access required</h1><p>${escape(blocked)}</p>`, 403);
     const terms = this.o.terms(account);
+    const pack = packPermission(request.scope);
+    const title = pack ? (pack.revision ? 'Update' : 'Create') + ' private pack ' + escape(pack.id) : 'Connect ' + name;
+    const action = pack ? (pack.revision ? 'Update pack' : 'Create pack') : 'Connect editor';
+    const details = pack
+      ? `<p><b>${name}</b> can ${pack.revision
+          ? 'read the editable source and replace revision <code>' + escape(pack.revision) + '</code> of this pack'
+          : 'create this pack in your private library'}. It has no access to game drafts, other packs or publishing.</p>
+         <p>Access ends after a successful upload or five minutes. Copies already installed in games stay as they are.</p>`
+      : `<p>This app can read your game source, create, edit and delete drafts you own, and edit shared projects. It can’t publish releases.</p>
+         <p>Blockyard hosts successful builds automatically. Anyone with the preview link can play.</p>`;
     page(
       res,
-      `<h1>Connect ${name}?</h1><p>Signed in as <b>${escape(account.name)}</b></p>
-      <p>This app can read your game source, create, edit and delete drafts you own, and edit shared projects. It can’t publish releases.</p>
-      <p>Blockyard hosts successful builds automatically. Anyone with the preview link can play.</p>
-      <small>Only approve if you just started this in your own editor. The app supplies its own name. It will receive a code at <code>${escape(request.redirect)}</code>. Access expires after 30 days of inactivity. Disconnect in Studio → Live.</small>
+      `<h1>${title}?</h1><p>Signed in as <b>${escape(account.name)}</b></p>
+      ${details}
+      <small>Only approve if you just started this on your own computer. The app supplies its own name. It will receive a code at <code>${escape(request.redirect)}</code>. ${pack ? '' : 'Access expires after 30 days of inactivity. '}Disconnect in Studio → Live.</small>
       <form method="post" action="/oauth/authorize"><input type="hidden" name="request" value="${id}">
       ${terms ? `<label><input type="checkbox" required name="terms" value="${terms.version}"> I agree to the <a target="_blank" rel="noopener noreferrer" href="${escape(terms.url)}">upload terms</a>.</label>` : ''}
-      <div><button name="decision" value="allow">Connect editor</button><button name="decision" value="deny" formnovalidate>Cancel</button></div></form>`,
+      <div><button name="decision" value="allow">${action}</button><button name="decision" value="deny" formnovalidate>Cancel</button></div></form>`,
     );
   }
 

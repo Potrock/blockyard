@@ -38,6 +38,8 @@
 //! [0] header length    [1..4] quad count per layer
 //! [4 + s*3 + l]        quad start of section s (0..=16) in layer l
 //! [55 + s]             section info: connectivity (15 bits) | sunlit << 16 | has blocks << 17
+//! [72 + s*3 + l]       tight local box of the emitted vertices (six 5-bit coordinates)
+//! [120 + z*4 + x]      fully solid vertical run in a 4x4 pillar (bottom, exclusive top)
 //! ```
 
 use crate::blocks::*;
@@ -59,7 +61,9 @@ const SY: usize = RW * RW;
 /// Storage layers: y = -1 (below world, solid) ..= 256 (above world, open sky).
 const LAYERS: usize = 258;
 pub const REGION_HEADER: usize = 36;
-pub const MESH_HEADER: usize = 80;
+pub const BOUNDS: usize = 72;
+pub const PILLARS: usize = BOUNDS + 16 * 3;
+pub const MESH_HEADER: usize = PILLARS + 16;
 
 #[inline(always)]
 fn ri(x: usize, y: usize, z: usize) -> usize {
@@ -119,6 +123,8 @@ pub struct Mesher {
     out: [Vec<u32>; 3],
     sec_start: [[u32; 17]; 3],
     sec_info: [u32; 16],
+    pillars: [u32; 16],
+    runs: [u32; 16],
     greedy: Vec<u32>,
     slice_used: [bool; 96],
     visited: Vec<u8>,
@@ -151,6 +157,8 @@ impl Mesher {
             out: [Vec::with_capacity(1 << 16), Vec::with_capacity(1 << 14), Vec::with_capacity(1 << 12)],
             sec_start: [[0; 17]; 3],
             sec_info: [0; 16],
+            pillars: [0; 16],
+            runs: [0; 16],
             greedy: vec![0; 6 * 16 * 256],
             slice_used: [false; 96],
             visited: vec![0; 4096],
@@ -398,6 +406,8 @@ impl Mesher {
             o.clear();
         }
         let center = self.masks[4];
+        self.pillars.fill(0);
+        self.runs.fill(0);
         for s in 0..16 {
             for l in 0..3 {
                 self.sec_start[l][s] = (self.out[l].len() / 8) as u32;
@@ -431,6 +441,7 @@ impl Mesher {
         let y0 = s * 16;
         for ly in 0..16 {
             let y = y0 + ly;
+            let mut solid = [0u8; 16];
             for lz in 0..16 {
                 for lx in 0..16 {
                     let i = ri(16 + lx, y + 1, 16 + lz);
@@ -452,6 +463,7 @@ impl Mesher {
                     }
                     if reg.opaque[b as usize] == 1 {
                         opaque_count += 1;
+                        solid[(lz / 4) * 4 + lx / 4] += 1;
                     }
                     match shape {
                         SHAPE_CUBE if def.layer == Layer::Opaque => {
@@ -563,6 +575,20 @@ impl Mesher {
                             }
                         }
                         _ => {}
+                    }
+                }
+            }
+            // A complete 4x4 layer of undamaged, opaque cubes. Keep the
+            // uppermost continuous run of at least three layers. A gap or
+            // skipped empty section starts a fresh run.
+            for (i, count) in solid.into_iter().enumerate() {
+                if count == 16 {
+                    let prev = self.runs[i];
+                    let lo = if prev >> 9 == y as u32 { prev & 511 } else { y as u32 };
+                    let hi = y as u32 + 1;
+                    self.runs[i] = lo | hi << 9;
+                    if hi - lo >= 3 {
+                        self.pillars[i] = self.runs[i];
                     }
                 }
             }
@@ -859,12 +885,41 @@ impl Mesher {
         }
         for s in 0..16 {
             v[55 + s] = self.sec_info[s];
+            for l in 0..3 {
+                let start = self.sec_start[l][s] as usize * 8;
+                let end = self.sec_start[l][s + 1] as usize * 8;
+                if end > start {
+                    v[BOUNDS + s * 3 + l] = geometry_bounds(&self.out[l][start..end], s as u32 * 16);
+                }
+            }
         }
+        v[PILLARS..PILLARS + 16].copy_from_slice(&self.pillars);
         for o in &self.out {
             v.extend_from_slice(o);
         }
         v
     }
+}
+
+/// The view culler can skip a thin water surface, plant or tunnel floor
+/// without skipping every other layer in the same 16-block section.
+fn geometry_bounds(vertices: &[u32], base: u32) -> u32 {
+    let mut lo = [16u32; 3];
+    let mut hi = [0u32; 3];
+    for vertex in vertices.chunks_exact(2) {
+        let w = vertex[0];
+        // Fine vertices encode their owning cell. Include the whole cell,
+        // including the far plane at 16/16.
+        let fine = (w >> 30) & 1;
+        let mask = if fine == 1 { 15 } else { 31 };
+        let y = (w >> 10) & if fine == 1 { 255 } else { 511 };
+        let pos = [w & mask, y - base, (w >> 5) & mask];
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(pos[axis]);
+            hi[axis] = hi[axis].max(pos[axis] + fine);
+        }
+    }
+    lo[0] | lo[1] << 5 | lo[2] << 10 | hi[0] << 15 | hi[1] << 20 | hi[2] << 25
 }
 
 fn bfs(reg: &Registry, blocks: &[u8], light: &mut [u8], queue: &mut Vec<u32>) {
@@ -1208,10 +1263,15 @@ mod tests {
         crate::blocks::set_game_blocks("[]").unwrap();
     }
 
-    /// FNV-1a over a mesh's words: a fingerprint of the exact bytes.
+    /// FNV-1a over the original mesh format. Recreate its 80-word header so
+    /// the existing geometry fixtures still check every vertex byte, section
+    /// start and connectivity flag. Test the new culling data separately.
     fn fingerprint(out: &[u32]) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for w in out {
+        let mut header = [0; 80];
+        header[0] = 80;
+        header[1..BOUNDS].copy_from_slice(&out[1..BOUNDS]);
+        for w in header.iter().chain(&out[MESH_HEADER..]) {
             for b in w.to_le_bytes() {
                 h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
             }
@@ -1351,6 +1411,66 @@ mod tests {
         };
         let span = |k: usize| c.iter().map(|p| p[k]).max().unwrap() - c.iter().map(|p| p[k]).min().unwrap();
         span(a) * span(b)
+    }
+
+    #[test]
+    fn opaque_pillars_end_at_holes_and_damage() {
+        let mut w = floor_world();
+        let mut m = Mesher::new();
+        for y in 1..=7 {
+            for x in 0..4 {
+                for z in 0..4 {
+                    w.set(x, y, z, STONE);
+                }
+            }
+        }
+        let run = |m: &mut Mesher, w: &World| m.mesh(&w.extract_region(0, 0))[PILLARS];
+        assert_eq!(run(&mut m, &w), 8 << 9);
+        w.set(3, 4, 0, AIR);
+        assert_eq!(run(&mut m, &w), 5 | (8 << 9));
+        w.set(3, 4, 0, STONE);
+        assert!(w.carve([1.5, 8.5, 1.5], [0.0, -1.0, 0.0], 0.18, 0.4).removed > 0);
+        assert_eq!(w.get(1, 7, 1), STONE);
+        assert_eq!(run(&mut m, &w), 7 << 9);
+        assert_eq!(run(&mut m, &floor_world()), 0, "a new mesh never retains the previous pillar");
+    }
+
+    #[test]
+    fn section_boxes_enclose_generated_geometry() {
+        let (w, cols) = zoo();
+        let mut m = Mesher::new();
+        for (cx, cz) in cols {
+            let out = m.mesh(&w.extract_region(cx, cz));
+            assert_eq!(out[0] as usize, MESH_HEADER);
+            let mut start = MESH_HEADER;
+            for layer in 0..3 {
+                for s in 0..16 {
+                    let i = s * 3 + layer;
+                    let range = &out[start + 8 * out[4 + i] as usize..start + 8 * out[7 + i] as usize];
+                    let bounds = out[BOUNDS + i];
+                    assert_eq!(bounds == 0, range.is_empty());
+                    for vertex in range.chunks_exact(2) {
+                        let (a, b) = (vertex[0], vertex[1]);
+                        let pos = if a & FINE_FLAG != 0 {
+                            let dx = ((b >> 24) & 15) | (a & 16);
+                            let dy = ((a >> 24) & 3) | ((a >> 25) & 12) | ((a >> 14) & 16);
+                            let dz = (b >> 28) | ((a >> 5) & 16);
+                            [(a & 15) * 16 + dx, ((a >> 10) & 255) * 16 + dy, ((a >> 5) & 15) * 16 + dz]
+                        } else {
+                            [(a & 31) * 16, ((a >> 10) & 511) * 16, ((a >> 5) & 31) * 16]
+                        };
+                        for (axis, v) in pos.iter().enumerate() {
+                            let origin = if axis == 1 { s as u32 * 256 } else { 0 };
+                            let lo = ((bounds >> (axis * 5)) & 31) * 16;
+                            let hi = ((bounds >> (axis * 5 + 15)) & 31) * 16;
+                            assert!(hi <= 256 && origin + lo <= *v && *v <= origin + hi);
+                        }
+                    }
+                }
+                start += out[1 + layer] as usize * 8;
+            }
+            assert_eq!(start, out.len());
+        }
     }
 
     #[test]

@@ -427,7 +427,7 @@ impl Generator {
         self.place_map_scatter(x0, z0, m);
 
         self.lay_bedrock(x0, z0);
-        if !self.blueprints.is_empty() {
+        if !self.blueprints.is_empty() || !self.stamps.is_empty() {
             self.stamp_blueprints(x0, z0);
         }
         self.pack(cx, cz)

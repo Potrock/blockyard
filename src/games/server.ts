@@ -1,21 +1,8 @@
 import type { GameDefinition } from '@platform';
-import callofblocky from './callofblocky/server';
-import blockfront from './blockfront/server';
-import blockjam from './blockjam/server';
-import blockice from './blockice/server';
-import arena from './arena/server';
-import starfighter from './starfighter/server';
-import skyship from './skyship/server';
-import bedwars from './bedwars/server';
-import obby from './obby/server';
-import sandbox from './sandbox/server';
-import heartHunt from './heart-hunt/server';
-import golf from './golf/server';
-import blocktaceous from './blocktaceous/server';
-import sunwake from './sunwake/server';
+import { loadCatalog } from './rooms';
 
-/** The games a server hosts, as it runs them (shared definition and rules), in the launcher's order. */
-export const games: GameDefinition[] = [skyship, blockjam, bedwars, heartHunt, golf, callofblocky, blockfront, blockice, arena, starfighter, obby, sandbox, blocktaceous, sunwake];
+/** Main thread and tests only. A room worker looks up one game directly in rooms.ts. */
+export const games = await loadCatalog();
 
 /**
  * Development-only games (a development server hosts them when named; the headless tests use

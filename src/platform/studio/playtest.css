@@ -1,0 +1,80 @@
+/* Live draft, guest viewport and disposable test results share the editor area. */
+.studio .live-editor:has(.game-lab) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+.live-editor:has(.game-lab) .live-controls { grid-column: 1 / -1; grid-row: 1; }
+.live-editor:has(.game-lab) .live-note { grid-column: 1 / -1; grid-row: 3; }
+.live-editor:has(.game-lab) .live-work { display: none; }
+.game-lab, .studio-viewport, .lab-tests { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.game-lab { grid-row: 2; container-type: inline-size; background: var(--ed-panel); }
+.game-lab .lab-bar, .preview-options, .preview-metrics, .lab-summary {
+  display: flex; align-items: center; gap: 8px; padding: 5px 11px; min-height: 38px; border-bottom: 1px solid var(--ed-line);
+}
+.game-lab > .lab-bar > :nth-child(3) { margin-left: auto; }
+.game-lab .lab-bar > button { padding: 4px 8px; }
+.preview-status { margin-right: auto; color: var(--ed-muted); font-size: 12px; }
+.preview-options { min-height: 42px; background: #1c1c1f; }
+.studio .preview-share { font-size: 11px; padding: 5px 9px; }
+.studio .preview-share.connected { background: #24423a; color: #c0f5d5; border-color: #416456; }
+.preview-surface { flex: 1; position: relative; min-height: 0; display: grid; place-items: center; overflow: hidden; background: #101012; }
+.live-game { position: absolute; width: 100%; height: 100%; border: 0; }
+.preview-surface.compact .live-game { width: min(100%, 390px); max-height: 844px; }
+.preview-surface.compact { background: radial-gradient(#36363d 1px, transparent 1px) 0 0/14px 14px; }
+.preview-loading { position: absolute; inset: 0; display: grid; place-items: center; background: var(--ed-bg); color: var(--ed-muted); padding: 16px; text-align: center; white-space: pre-wrap; overflow: auto; }
+.preview-metrics { font: 11px var(--ed-mono); color: var(--ed-muted); gap: 16px; min-height: 31px; flex-wrap: wrap; row-gap: 6px; }
+.preview-metrics span:first-child { color: #86d2ab; }
+.lab-tests select.studio-input { min-width: 0; max-width: 250px; margin-right: auto; }
+.lab-tests .lab-bar > button { flex-shrink: 0; }
+.lab-results textarea { width: 100%; margin-bottom: 12px; }
+.lab-results { padding: 15px 18px; background: var(--ed-bg); flex: 1; overflow: auto; }
+.lab-summary { padding: 0; border: none; min-height: 29px; justify-content: space-between; font-weight: 550; flex-wrap: wrap; }
+.lab-summary.passed { color: #96d6b1; }
+.lab-summary.failed { color: #ffada1; }
+.lab-summary span, .lab-overview figcaption { color: var(--ed-muted); font-size: 11px; font-weight: 400; }
+.lab-overview { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px; margin-top: 14px; }
+.lab-overview figure { margin: 0; }
+.lab-overview img { display: block; width: 100%; aspect-ratio: 1; border-radius: 8px; }
+.lab-overview figcaption { padding-top: 6px; }
+.lab-results h3 { color: #eeeef0; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.lab-results h3:not(:first-child), .lab-feed { margin-top: 18px; }
+.lab-objects { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 6px; font-size: 12px; color: #ceced5; }
+.lab-objects i { width: 8px; height: 8px; border-radius: 50%; background: #9feaff; }
+.lab-objects span { margin-left: auto; color: #b5b5be; }
+.lab-results code { color: var(--ed-muted); font: 11px var(--ed-mono); white-space: pre; user-select: text; }
+.lab-objects i.pickup { border-radius: 0; transform: rotate(45deg); background: #ffd75c; }
+.lab-objects i.entity { background: #ff796f; }
+.lab-objects i.prop { border-radius: 0; background: #ffedca; }
+.lab-feed { border-top: 1px solid var(--ed-line); padding-top: 14px; }
+.lab-feed span:nth-child(2) { color: #94bfda; font-family: var(--ed-mono); }
+.lab-feed span:last-child { min-width: 0; flex: 1; overflow-wrap: anywhere; user-select: text; }
+.lab-results pre { white-space: pre-wrap; user-select: text; overflow-wrap: anywhere; }
+@container (max-width: 510px) {
+  .studio .preview-options button[aria-label="Game cover"] { font-size: 0; gap: 0; }
+  .studio .preview-options .preview-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .preview-options > button { flex-shrink: 0; }
+  .studio .lab-tests .lab-bar button[aria-label="Copy test"] { font-size: 0; gap: 0; }
+  .game-lab .lab-bar, .preview-options { gap: 3px; padding: 5px; }
+  .preview-status { font-size: 11px; }
+  .preview-metrics { gap: 7px; padding: 6px; }
+  .lab-overview { grid-template-columns: 1fr; gap: 14px; }
+  .lab-results { padding: 10px; }
+}
+@media (min-width: 980px) {
+  .studio .live-editor:has(.game-lab.split) { grid-template-columns: minmax(0, 1fr) minmax(365px, 45%); }
+  .studio .live-editor:has(.game-lab.split) .live-work { display: flex; grid-column: 1; grid-row: 2; }
+  .studio .game-lab.split { grid-column: 2; border-left: 1px solid var(--ed-line); }
+  .studio-workspace:has(.game-lab.split) > .live-tools:not(.chat-open) { display: none; }
+}
+@media (min-width: 980px) and (max-width: 1340px) {
+  .studio-workspace:has(.game-lab.split):has(> .live-tools.chat-open) > .live-side { display: none; }
+}
+@media (max-width: 979px) {
+  .studio .game-lab .studio-tool[aria-label="Split editor"] { display: none; }
+  .studio .game-lab > .lab-bar .studio-tool:last-child { margin-left: auto; }
+}
+@media (max-width: 1150px) {
+  .studio .live-controls .studio-tool[aria-label="Playtest"] { font-size: 0; gap: 0; }
+}
+@media (max-width: 475px) {
+  .studio .live-controls .live-link { display: none; }
+  .studio .live-controls .live-badge { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+.preview-loading:has(button) { align-content: center; gap: 12px; pointer-events: auto; }

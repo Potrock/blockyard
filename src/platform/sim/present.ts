@@ -10,6 +10,7 @@ import type {
   MenuHandle,
   MenuOptions,
   Player,
+  Prop,
   RadarData,
   ScreenOptions,
   Vec3,
@@ -145,6 +146,7 @@ export class Presentation {
   private widgetHandles = new Map<string, WidgetProxy>();
   /** A player by id, for a widget's actions (the simulation sets this). */
   playerOf: (id: string) => Player | undefined = () => undefined;
+  propOf: (id: number) => Prop | null = () => null;
   /**
    * An anchor as data: a spot as it is, or what to follow by id. The simulation (which knows its
    * props, entities and players) sets this.
@@ -179,6 +181,11 @@ export class Presentation {
   /** `game.clients`: the game's messages to its client code, checked here (a mistake throws in the game's code). */
   clients(): ClientsApi {
     return {
+      setPropVisible: (player, prop, visible) => {
+        if (!player || !prop || this.playerOf(player.id) !== player || this.propOf(prop.id) !== prop || typeof visible !== 'boolean')
+          throw Error('Expected an active player, a live prop and a visibility flag.');
+        this.message(player.id, '$propVisibility', [prop.id, visible]);
+      },
       send: (to, name, data) => {
         if (typeof name !== 'string' || !MESSAGE_NAME.test(name)) throw new Error(`clients.send: "${String(name)}" can't name a message (a letter, then letters, digits, _, -, . or :)`);
         const clean = data === undefined ? null : plainData(data);
@@ -285,6 +292,7 @@ export class Presentation {
     if (def.css) wire.css = def.css;
     if (def.at) wire.at = def.at;
     if (def.modal) wire.modal = true;
+    if (def.modal && def.layout === 'dialogue') wire.layout = 'dialogue';
     const json = JSON.stringify(wire);
     const was = this.widgetKinds.get(name);
     const parsed = parseMarkup(def.html);

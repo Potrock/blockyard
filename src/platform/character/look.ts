@@ -35,6 +35,8 @@ export interface CharacterLook {
   gloveColor?: string;
   hatColor?: string;
   outerwear?: Outerwear;
+  /** One or two printed digits on a jersey. Keep a leading zero, or use '' to clear. */
+  jerseyNumber?: string;
   neckwear?: Neckwear;
   trim?: string;
   /** Worn thin: holes and frayed hems in the clothes (a zombie's). */
@@ -47,11 +49,16 @@ export interface CharacterLook {
  * What a game dresses players' avatars in (`player.setUniform`): a team's colours, its kit, over what
  * they chose; `hatHair` cuts their hair close, under a helmet or hat the game puts on them itself.
  */
-const GARMENTS = ['top', 'topColor', 'accent', 'bottom', 'bottomColor', 'shoes', 'shoeColor', 'hatHair', 'gloves', 'gloveColor', 'hat', 'hatColor', 'outerwear', 'neckwear', 'trim', 'emblem'] as const;
+const GARMENTS = ['top', 'topColor', 'accent', 'bottom', 'bottomColor', 'shoes', 'shoeColor', 'hatHair', 'gloves', 'gloveColor', 'hat', 'hatColor', 'outerwear', 'jerseyNumber', 'neckwear', 'trim', 'emblem'] as const;
 export type Uniform = Pick<CharacterLook, (typeof GARMENTS)[number]>;
+
+/** Match the player's hair under a Locker accessory in the game, previews and Studio. */
+export function underHat(look: CharacterLook, item?: { slot: string; hair?: 'keep' | 'tuck' }): CharacterLook {
+  return item?.slot === 'hat' ? { ...look, hatHair: item.hair !== 'keep', hat: 'none' } : look;
+}
 export type Emblem = 'auto' | 'none' | 'cube' | 'heart' | 'wings' | 'compass';
 export type GloveStyle = 'bare' | 'leather' | 'wraps' | 'padded' | 'fingerless';
-export type Outerwear = 'none' | 'poncho' | 'vest' | 'plated' | 'varsity';
+export type Outerwear = 'none' | 'poncho' | 'vest' | 'plated' | 'varsity' | 'jersey';
 export type Neckwear = 'none' | 'scarf' | 'bandana' | 'bowtie';
 
 export type CharacterBuild = 'slim' | 'broad' | 'heavy';
@@ -61,7 +68,7 @@ export type FaceDetail = 'plain' | 'lashes' | 'lipstick' | 'freckles' | 'shades'
 export type TopStyle = 'tee' | 'shirt' | 'hoodie' | 'sweater' | 'suit' | 'jacket' | 'track' | 'camp' | 'aloha' | 'tank' | 'tunic' | 'apron' | 'ribs';
 export type BottomStyle = 'trousers' | 'jeans' | 'shorts' | 'skirt' | 'joggers';
 export type ShoeStyle = 'sneakers' | 'shoes' | 'boots' | 'flats';
-export type HeadWear = 'none' | 'crown' | 'fedora' | 'cap' | 'brim' | 'pilot' | 'beanie';
+export type HeadWear = 'none' | 'crown' | 'fedora' | 'cap' | 'brim' | 'pilot' | 'beanie' | 'hockey';
 
 /** The styles, in the order the locker lists them. */
 export const STYLES = {
@@ -72,9 +79,9 @@ export const STYLES = {
   top: ['tee', 'shirt', 'hoodie', 'sweater', 'suit', 'jacket', 'track', 'camp', 'aloha', 'tank', 'tunic', 'apron', 'ribs'] as TopStyle[],
   bottom: ['trousers', 'jeans', 'shorts', 'skirt', 'joggers'] as BottomStyle[],
   shoes: ['sneakers', 'shoes', 'boots', 'flats'] as ShoeStyle[],
-  hat: ['none', 'crown', 'fedora', 'cap', 'brim', 'pilot', 'beanie'] as HeadWear[],
+  hat: ['none', 'crown', 'fedora', 'cap', 'brim', 'pilot', 'beanie', 'hockey'] as HeadWear[],
   gloves: ['bare', 'leather', 'wraps', 'padded', 'fingerless'] as GloveStyle[],
-  outerwear: ['none', 'poncho', 'vest', 'plated', 'varsity'] as Outerwear[],
+  outerwear: ['none', 'poncho', 'vest', 'plated', 'varsity', 'jersey'] as Outerwear[],
   neckwear: ['none', 'scarf', 'bandana', 'bowtie'] as Neckwear[],
   emblem: ['auto', 'none', 'cube', 'heart', 'wings', 'compass'] as Emblem[],
 };
@@ -101,6 +108,7 @@ export const PLAIN_LOOK: Required<CharacterLook> = {
   gloveColor: '#723d30',
   hatColor: '#482f38',
   outerwear: 'none',
+  jerseyNumber: '',
   neckwear: 'none',
   trim: '#efbc63',
   ragged: false,
@@ -116,6 +124,14 @@ const CHOICES: Partial<Record<keyof CharacterLook, readonly string[]>> = STYLES;
 
 /** The address a character's model goes by (`character:` and what differs from the plain look). */
 export const CHARACTER_SCHEME = 'character:';
+
+export function isJerseyNumber(v: unknown): v is string {
+  return typeof v === 'string' && /^\d{0,2}$/.test(v);
+}
+
+function validStyle(k: keyof CharacterLook, v: string) {
+  return k === 'jerseyNumber' ? isJerseyNumber(v) : CHOICES[k]?.includes(v);
+}
 
 function hex(c: string) {
   if (!/^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) return null;
@@ -136,7 +152,7 @@ export function uniformOver(...layers: (Uniform | null | undefined)[]): Uniform 
       if (COLOURS.has(k)) {
         const color = hex(v);
         if (color) out[k] = '#' + color;
-      } else if (CHOICES[k]?.includes(v)) out[k] = v;
+      } else if (validStyle(k, v)) out[k] = v;
     }
   }
   return out;
@@ -153,7 +169,7 @@ export function characterUrl(look: CharacterLook): string {
     } else if (COLOURS.has(k)) {
       const h = hex(String(v));
       if (h && `#${h}` !== PLAIN_LOOK[k]) out.push(`${k}=${h}`);
-    } else if (CHOICES[k]?.includes(v as string)) out.push(`${k}=${v}`);
+    } else if (typeof v === 'string' && validStyle(k, v)) out.push(`${k}=${v}`);
   }
   return CHARACTER_SCHEME + out.join('&');
 }
@@ -170,7 +186,7 @@ export function characterLook(url: string): Required<CharacterLook> | null {
     else if (COLOURS.has(k)) {
       const h = v && hex(v);
       if (h) out[k] = `#${h}`;
-    } else if (v && CHOICES[k]?.includes(v)) out[k] = v;
+    } else if (v && validStyle(k, v)) out[k] = v;
   }
   return out as Required<CharacterLook>;
 }

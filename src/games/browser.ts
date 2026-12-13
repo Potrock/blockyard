@@ -12,7 +12,6 @@ import obby from './obby/meta';
 import sandbox from './sandbox/meta';
 import heartHunt from './heart-hunt/meta';
 import golf from './golf/meta';
-import blocktaceous from './blocktaceous/meta';
 import sunwake from './sunwake/meta';
 
 /** A game in the catalog: its meta now, its client code (and shared code) when picked, a chunk of its own. */
@@ -32,7 +31,6 @@ export const games: GameEntry[] = [
   entry(starfighter, () => import('./starfighter/client')),
   entry(obby, () => import('./obby/client')),
   entry(sandbox, () => import('./sandbox/client')),
-  entry(blocktaceous, () => import('./blocktaceous/client')),
   entry(sunwake, () => import('./sunwake/client')),
 ];
 

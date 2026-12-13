@@ -4,6 +4,7 @@ import { setSurface, type HumanoidArm, type ItemMesh } from './gltf';
 
 /** The same albedo, glow and physical surface for a game prop and a Studio preview. */
 export function viewMesh(part: ItemMesh, mat: THREE.RawShaderMaterial) {
+  if (part.geometry.hasAttribute('color')) mat.defines.VERTEX_COLOR = 1;
   mat.uniforms.uAtlas.value = part.albedo;
   mat.uniforms.uEmissive.value = part.emissive;
   setSurface(mat.uniforms, part.surface);

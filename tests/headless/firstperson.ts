@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { Client, ClientEvent, HeldItem, HumanoidViewArms, Me, Node, ViewArm, ViewArms, ViewLayer } from '../../src/platform/api/client';
-import type { ItemDefinition, ViewAnimation } from '../../src/platform/api/types';
+import { handMotion } from '../../src/platform/api/client';
+import type { Client, ClientEvent, HeldItem, HumanoidViewArms, Me, Node, PalmPose, ViewArm, ViewArms, ViewLayer } from '../../src/platform/api/client';
+import type { CosmeticModel, ItemDefinition, ViewAnimation } from '../../src/platform/api/types';
 import type { GunAction } from '../../src/platform/items';
 import { firstPerson } from '../../src/platform/client-kits';
 import { elbowFor, fitArms, upperFor } from '../../src/platform/client-kits/firstperson/arms';
@@ -98,7 +99,9 @@ class FakeView implements ViewLayer {
   }
   item() { return null; }
   model() { return this.node(); }
-  project() { return null; }
+  project(at: { x: number; y: number; z: number }, depth: number, out = new THREE.Vector3()) {
+    return at.z >= 0 ? null : out.copy(at).multiplyScalar(-depth / at.z);
+  }
   line() { return { node: this.node(), between() {} }; }
   free(n: Node) {
     this.freed++;
@@ -145,7 +148,7 @@ interface Rig {
 const gunState = (o: Record<string, unknown> = {}) => ({ aim: 0, sprint: 0, slide: 0, reload: -1, shells: 0, sight: 'iron', zoom: 1.5, ...o });
 
 /** A kit on a fake layer, standing still. */
-function rig(hands: 'both' | 'single' = 'single'): Rig {
+function rig(hands: 'both' | 'single' = 'both', reward?: firstPerson.FirstPersonOptions['reward']): Rig {
   const view = new FakeView();
   const me: Me = {
     id: 'p',
@@ -171,7 +174,7 @@ function rig(hands: 'both' | 'single' = 'single'): Rig {
     items: { melee: { strength: 1 }, bow: { drawing: false, charge: 0 } },
   };
   const client = { view, me, events: [] as ClientEvent[], camera: { zoom: 1, fov: 75 }, time: 0 } as unknown as Rig['client'];
-  const [kit] = firstPerson.standard({ hands });
+  const [kit] = firstPerson.standard({ hands, reward });
   kit.setup?.(client);
   return { kit, inside: kit as unknown as Inside, view, client };
 }
@@ -312,68 +315,334 @@ export default async function firstperson() {
   lib.adopt('/m.glb', await load('src/games/gallery/models/mannequin.glb'));
   const arms = lib.humanoidArms('/m.glb')!;
   const side = (a: typeof arms.R): ViewArm => ({ upper: mk(new THREE.Group()), forearm: mk(new THREE.Group()), fist: mk(new THREE.Group()), elbow: a.elbow, wrist: a.wrist, grip: a.grip, gripQ: a.gripQ });
-  // A fishing cast needs a visible line anchor and independently moving hands.
-  const fishing = rig('both');
-  const right = side(arms.R), left = side(arms.L);
-  let handle = false;
-  right.freeHand = (active, pose) => { handle = active && pose === 'stem'; };
-  left.freeHand = () => {};
-  fishing.view.arms.humanoid = { R: right, L: left, fit: null, heldScale: .52 };
-  fishing.view.arms.version++;
-  const atWrist = (arm: ViewArm) => (arm.fist as THREE.Group).getWorldPosition(new THREE.Vector3());
-  for (const aspect of [390 / 844, 16 / 9, 21 / 9]) {
-    fishing.view.camera.aspect = aspect;
-    run(fishing, .5);
-    const camera = new THREE.PerspectiveCamera(fishing.view.camera.fov, aspect, .01, 10);
-    const a = atWrist(left).project(camera), b = atWrist(right).project(camera);
-    check(left.fist.visible && a.x > -.9 && a.x < -.3 && b.x > .3 && b.x < .9 && a.y > -1 && b.y > -1, 'both wrists in frame at ' + aspect);
-  }
-  const rod = firstPerson.attachment({ boxes: [{ color: '#158279', from: [-.5, -2, -.5], to: [.5, 3, .5] }] }, { mount: 'handle' });
-  rod.setup(fishing.client);
-  rod.frame(fishing.client);
-  const base = rod.point(0, 0, 0)!;
-  check(handle && base && near(rod.point(0, 16, 0)!.distanceTo(base), right.fist.scale.x), 'rod uses the shaped grip and a line anchor in model texels');
-  const wrist = atWrist(right);
-  run(fishing, .28, null, [{ t: 'view.play', anim: 'cast', power: 1, speed: 1 }]);
-  rod.frame(fishing.client);
-  check(fishing.inside.playing && atWrist(right).z < wrist.z - .15, 'cast reaches out over the water');
-  rod.dispose();
-  check(!rod.point(0, 16, 0), 'returning the rod clears its line anchor');
-  run(fishing, .5);
-  const otherWrist = atWrist(left);
-  run(fishing, .25, null, [{ t: 'view.play', anim: 'gather', power: 1, speed: 1 }]);
-  check(fishing.inside.playing && atWrist(left).x > otherWrist.x + .2, 'off hand leads when gathering');
-
   // Generated characters can swap the grip for a close-up hand. Keep the wrist
   // visible across resizes, and keep the authored pose when an item comes up.
-  const idle = rig();
+  const testProp: CosmeticModel = { boxes: [{ color: '#158279', from: [-.5, -2, -.5], to: [.5, 3, .5] }] };
+  const idle = rig('both', { model: testProp, pivot: [0, -2, 0] });
+  {
+    const { client, view } = rig('both');
+    let snapshot: (data: unknown) => void = () => { throw Error('Missing hand listener'); };
+    client.on = (name, fn) => {
+      check(name === 'studio.hands', 'quest slot messages');
+      snapshot = fn;
+    };
+    let made = 0;
+    view.model = () => { made++; return view.node(); };
+    const props = firstPerson.questProps([
+      { model: testProp, options: { hand: 'right', mount: 'wrist' } },
+      { model: testProp, options: { hand: 'right', mount: 'support' }, ids: ['one', 'two'] },
+      { model: testProp, options: { hand: 'left', mount: 'handle' }, ids: ['left'] },
+      { model: testProp, options: { hand: 'left', mount: 'both' }, ids: ['tray'] },
+    ]);
+    props.setup!(client);
+    const tick = () => props.frame!(client, 1 / 60);
+    const count = (created: number, freed: number) => check(made === created && view.freed === freed,
+      'only active props allocated · ' + made + ' created, ' + view.freed + ' freed');
+    tick();
+    count(1, 0);
+    snapshot({ right: 'one', left: 'one' });
+    tick();
+    count(2, 1);
+    snapshot({ right: 'two' });
+    tick();
+    count(2, 1);
+    snapshot({ right: 'two', left: 'left' });
+    tick();
+    count(3, 1);
+    snapshot({ left: 'left' });
+    tick();
+    count(4, 2);
+    snapshot({});
+    tick();
+    count(4, 3);
+    snapshot({ left: 'tray' });
+    tick();
+    count(5, 4);
+    snapshot({});
+    tick();
+    count(6, 5);
+    props.dispose!();
+    count(6, 6);
+  }
   const palm = side(arms.R);
   let free = false;
   let openness = 0;
-  palm.freeHand = (active) => { free = active; };
+  let pose: PalmPose | undefined, leftPose: PalmPose | undefined;
+  palm.freeHand = (active, which) => { free = active; pose = which; };
   palm.relax = (v) => { openness = v; };
-  idle.view.arms.humanoid = { R: palm, L: side(arms.L), fit: null, heldScale: 0.52 };
+  const other = side(arms.L);
+  let leftOpen = 0;
+  let leftFree = false;
+  other.freeHand = (v, which) => { leftFree = v; leftPose = which; };
+  other.relax = v => { leftOpen = v; };
+  idle.view.arms.humanoid = { R: palm, L: other, fit: null, heldScale: 0.52 };
+  const atWrist = (arm: ViewArm) => (arm.fist as THREE.Group).getWorldPosition(new THREE.Vector3());
   idle.view.arms.version++;
   for (const aspect of [390 / 844, 16 / 9, 21 / 9]) {
     idle.view.camera.aspect = aspect;
     run(idle, 0.5);
-    const wrist = (palm.fist as THREE.Group).getWorldPosition(new THREE.Vector3());
+    const wrist = atWrist(palm);
+    const left = atWrist(other).project(new THREE.PerspectiveCamera(idle.view.camera.fov, aspect, 0.01, 10));
+    check(leftFree && other.fist.visible && other.forearm.visible && other.upper.visible, 'the free hand has a complete arm');
+    check(left.x < -.34 && left.x > -.82 && left.y < -.49 && left.y > -.9, 'the off hand also stays in frame at ' + aspect);
     const { x, y } = wrist.project(new THREE.PerspectiveCamera(idle.view.camera.fov, aspect, 0.01, 10));
     check(free && x > 0.34 && x < 0.8 && y < -0.45 && y > -0.9, `wrist in frame at ${aspect} (${x}, ${y})`);
   }
-  check(openness > 0.78, 'relaxed fingers at rest');
-  Object.assign(idle.client.me, { sprinting: true });
+  check(openness > 0.78 && leftOpen > .8, 'relaxed fingers at rest');
+  idle.view.camera.aspect = 16 / 9;
+  run(idle, .25);
+  const restR = atWrist(palm), restL = atWrist(other);
+  // An interpolated world-space contact should survive the regular kit's
+  // breathing and wrist transforms, without dragging the opposite hand along.
+  const handleAt = { x: .33, y: -.32, z: -1 };
+  const reach = firstPerson.contact((_client, side) => side === 'right' ? { at: handleAt, depth: 1, open: .2 } : null);
+  const stepReach = () => {
+    run(idle, 1 / 60);
+    reach.late!(idle.client, 1 / 60);
+  };
+  const touch = () => (palm.fist as THREE.Group).localToWorld(new THREE.Vector3(0, -.135, .076));
+  for (let i = 0; i < 18; i++) stepReach();
+  check(touch().distanceTo(handleAt) < 1e-5 && near(openness, .2), 'the palm meets the moving handle');
+  check(atWrist(other).distanceTo(restL) < .02 && leftOpen > .8, 'one hand can stay relaxed');
+  handleAt.y += .2;
+  stepReach();
+  check(touch().distanceTo(handleAt) < 1e-5, 'follow the rim without one frame of lag');
+  const occupied = atWrist(palm);
+  palm.occupied = true;
+  handleAt.y -= .2;
+  reach.late!(idle.client, 1 / 60);
+  check(atWrist(palm).distanceTo(occupied) < 1e-5, 'the item pose takes precedence');
+  handleAt.z = 1;
+  stepReach();
+  check(atWrist(palm).distanceTo(restR) < .02 && openness > .7, 'look away and release the handle');
+  handleAt.z = -1;
+  for (let i = 0; i < 18; i++) stepReach();
+  handleAt.x = -1.1;
+  stepReach();
+  check(atWrist(palm).distanceTo(restR) < .02, 'no crossing over the other wrist at the edge of view');
+  reach.dispose?.();
+  const fp = idle.kit as firstPerson.FirstPersonKit;
+  fp.offHandVisible = false;
+  run(idle, .1);
+  check(!other.fist.parent!.visible && palm.fist.parent!.visible, 'a custom off hand can take over');
+  fp.offHandVisible = true;
+  const reward: ClientEvent = { t: 'view.play', anim: 'reward', power: 1, speed: 1 };
+  run(idle, .58, null, [reward]);
+  check(String(pose) === 'support' && atWrist(palm).y > restR.y + .055 && leftFree, 'reward lifted on an empty palm');
+  run(idle, .75);
+  check(!pose && free && leftFree, 'pocket the reward and let go');
+  run(idle, .28, null, [{ ...reward, speed: 2 }]);
+  check(String(pose) === 'support', 'reward follows the animation clock');
+  run(idle, .05, null, [{ t: 'reset' }]);
+  check(!pose && free && leftFree, 'restarting cancels the reward');
+  for (const hand of ['left', 'right'] as const) {
+    const span = hand === 'left' ? 0.16 : 0.44;
+    const load = firstPerson.attachment(testProp, { hand, mount: 'both', span });
+    load.setup(idle.client);
+    for (const aspect of [390 / 844, 16 / 9, 21 / 9]) {
+      idle.view.camera.aspect = aspect;
+      run(idle, 0.1);
+      load.frame(idle.client);
+      check(String(pose) === 'tray' && String(leftPose) === 'tray', 'two flat palms');
+      const centre = load.point(0, 0, 0)!;
+      check(!!centre && load.point(0, 16, 0)!.y > centre.y, 'one upright load');
+      for (const arm of [palm, other]) {
+        const pad = handMotion.pad.clone().multiplyScalar(arm.wrist.length() / 6.5);
+        const contact = (arm.fist as THREE.Group).localToWorld(pad);
+        const want = load.point((arm === palm ? 1 : -1) * span * 8, 0, handMotion.palmDepth * 16)!;
+        check(contact.distanceTo(want) < 1e-6, 'both hands meet one base independent of slot and aspect ratio');
+      }
+      other.occupied = true;
+      load.frame(idle.client);
+      check(!load.point(0, 0, 0), 'no floating load while either hand is occupied');
+      other.occupied = false;
+    }
+    load.dispose();
+  }
+  idle.view.camera.aspect = 16 / 9;
+  run(idle, 0.25);
+  const prop = firstPerson.attachment(testProp, { mount: 'handle', angle: [-30, 15, 7] });
+  prop.setup(idle.client);
+  prop.frame(idle.client);
+  const base = prop.point(0, 0, 0)!;
+  check(pose === 'stem' && base.distanceTo(restR) > .05 && atWrist(palm).distanceTo(restR) < .01, 'a prop fits the wrist without moving it');
+  check(near(prop.point(0, 16, 0)!.distanceTo(base), palm.fist.scale.x), 'attachment points are in model texels');
+  const restOnPalm = firstPerson.attachment(testProp, { mount: 'support', pivot: [1, 2, 3], rotation: [20, 51, 10], scale: .25 });
+  restOnPalm.setup(idle.client);
+  restOnPalm.frame(idle.client);
+  const offered = restOnPalm.point(1, 2, 3)!;
+  const again = firstPerson.attachment(testProp, { mount: 'support' });
+  again.setup(idle.client);
+  again.frame(idle.client);
+  check(String(pose) === 'support' && offered.y > restR.y && offered.z < restR.z && offered.distanceTo(again.point(0, 0, 0)!) < 1e-6,
+    'a pivot stays on the upward palm through scale and rotation');
+  check(!restOnPalm.point(0, 0, 0) && !prop.point(0, 0, 0), 'only the most recent activity occupies a hand');
+  restOnPalm.dispose();
+  again.dispose();
+  prop.frame(idle.client);
+  check(prop.point(0, 0, 0)!.distanceTo(base) < 1e-6, 'a temporary activity releases the original grip');
+  const tag = firstPerson.attachment(testProp, { mount: 'wrist', hand: 'left' });
+  tag.setup(idle.client);
+  tag.frame(idle.client);
+  check(tag.point(0, 0, 0)!.distanceTo(atWrist(other)) < 1e-6, 'the watch follows the other sleeve');
+  const handle = firstPerson.contact((_client, side) => ({ at: { x: side === 'left' ? -.3 : .3, y: -.15, z: -1 } }));
+  const beforeContact = atWrist(other);
+  for (let i = 0; i < 16; i++) {
+    run(idle, 1/60);
+    prop.frame(idle.client);
+    tag.frame(idle.client);
+    handle.late!(idle.client,1/60);
+  }
+  check(atWrist(other).distanceTo(beforeContact) > .1 && tag.point(0, 0, 0)!.distanceTo(atWrist(other)) < 1e-6, 'the watch stays on a reaching arm');
+  check(atWrist(palm).distanceTo(restR) < .02 && String(pose) === 'stem', 'a held handle takes precedence over a new contact');
+  handle.dispose?.();
+  run(idle, 1/60);
+  tag.frame(idle.client);
+  fp.offHandVisible = false;
+  check(tag.point(0, 0, 0) === null, 'a hidden hand hides its attachment');
+  fp.offHandVisible = true;
+  const replacement = { ...other, fist: mk(new THREE.Group()), upper: mk(new THREE.Group()), forearm: mk(new THREE.Group()) };
+  const original = idle.view.arms.humanoid!;
+  idle.view.arms.humanoid = { ...original, L: replacement };
+  idle.view.arms.version++;
+  run(idle, .01);
+  tag.frame(idle.client);
+  check(tag.point(0, 0, 0)!.distanceTo(atWrist(replacement)) < 1e-6, 'a prop follows a new avatar without a second copy');
+  tag.dispose();
+  idle.view.arms.humanoid = original;
+  idle.view.arms.version++;
+  prop.visible = false;
+  run(idle, .07);
+  prop.frame(idle.client);
+  check(!pose && !prop.point(0, 0, 0), 'stowing a handle releases the fingers');
+  prop.visible = true;
+  const punch = () => run(idle, .13, null, [{ t: 'swing', power: 1 }]);
+  punch();
+  check(atWrist(palm).z < restR.z - .15 && atWrist(other).distanceTo(restL) < .08 && openness < .4 && leftOpen > .75, 'reach with the right while the left stays relaxed');
+  run(idle, .3);
+  punch();
+  check(atWrist(other).z < restL.z - .15 && atWrist(palm).distanceTo(restR) < .08 && leftOpen < .4 && openness > .75, 'a second reach alternates hands');
+  run(idle, .35);
+  idle.view.animations.set('testHands', { duration: .5, keys: [
+    { t: 0 }, { t: .5, left: { move: [.22, .1, -.14], curl: .91 }, move: [-.06, .04, -.02] }, { t: 1 },
+  ] });
+  run(idle, .25, null, [{ t: 'view.play', anim: 'testHands', power: 1, speed: 1 }]);
+  check(atWrist(other).x > restL.x + .19 && leftOpen < .3 && openness > .76, 'custom keyframes address the left hand separately');
+  run(idle, .4);
+  Object.assign(idle.client.me, { sprinting: true, bob: { amount: 1, phase: Math.PI / 2 } });
   run(idle, 0.5);
   check(openness < 0.45, 'fingers curl while sprinting');
-  Object.assign(idle.client.me, { onGround: false });
+  const frontR = atWrist(palm), backL = atWrist(other);
+  idle.client.me.bob.phase += Math.PI;
+  run(idle, .3);
+  check(atWrist(palm).z > frontR.z + .1 && atWrist(other).z < backL.z - .1, 'the hands travel in opposition during a stride');
+  Object.assign(idle.client.me, { onGround: false, bob: { amount: 0, phase: 0 } });
   run(idle, 0.5);
-  check(openness > 0.9, 'fingers extend when jumping');
-  idle.view.held = new FakeHeld('fruit', { kind: 'misc', name: 'Fruit' }, 'sprite', geometry);
+  check(openness > 0.9 && leftOpen > .9, 'fingers extend when jumping');
+  Object.assign(idle.client.me, { onGround: true, sprinting: false });
+  const fruit = new FakeHeld('fruit', { kind: 'misc', name: 'Fruit' }, 'sprite', new THREE.BoxGeometry(.78, .9, .07).translate(.08, .05, 0));
+  idle.view.held = fruit;
   run(idle, 0.5);
-  check(!free, 'equipping an item restores the grip');
+  prop.frame(idle.client);
+  check(free && String(pose) === 'support' && leftFree && !prop.point(0, 0, 0), 'ordinary items sit in an open hand and hide the optional prop');
+  for (const aspect of [390 / 844, 16 / 9, 21 / 9]) {
+    idle.view.camera.aspect = aspect;
+    run(idle, .31);
+    const camera = new THREE.PerspectiveCamera(idle.view.camera.fov, aspect, .01, 10);
+    const base = fruit.toWorld(new THREE.Vector3(.08, -.4, 0));
+    const wrist = atWrist(palm);
+    check(base.y > wrist.y && base.z < wrist.z, 'fruit sits ahead of and above wrist');
+    const up = new THREE.Vector3(0, 0, 1).applyQuaternion(palm.fist.quaternion);
+    check(up.y > .95, 'palm faces up');
+    for (const x of [-.31, .47]) for (const y of [-.4, .5]) {
+      const p = fruit.toWorld(new THREE.Vector3(x, y, 0)).project(camera);
+      check(p.x > 0 && p.x < .95 && p.y > -.9 && p.y < .05, 'padded sprite in frame on ' + aspect);
+    }
+  }
+  idle.view.camera.aspect = 16 / 9;
+  run(idle, .1);
+  Object.assign(idle.client.me.items, { consumable: { eating: 'fruit', time: 1, progress: .4 } });
+  const beforeBite = atWrist(palm);
+  run(idle, .3);
+  const bite = atWrist(palm);
+  check(bite.x < beforeBite.x - .25 && bite.z > beforeBite.z + .15 && String(pose) === 'support', 'the fruit stays on the palm while rising toward the mouth');
+  Object.assign(idle.client.me.items, { consumable: null });
+  run(idle, .3);
+  check(atWrist(palm).distanceTo(beforeBite) < .035, 'letting go returns to carry');
+  for (const hold of [{ grip: [4, 13] as [number, number] }, { carry: 'grip' as const }]) {
+    idle.view.held = new FakeHeld('custom', { kind: 'misc', name: 'Custom', hold }, 'sprite', geometry);
+    run(idle, .5);
+    check(!free && leftFree, 'authored grip takes priority over default open palm');
+  }
+  idle.view.held = null;
+  run(idle, 1 / 60);
+  prop.frame(idle.client);
+  check(!prop.point(0, 0, 0), 'an attachment waits for the previous item to lower');
+  run(idle, .45);
+  prop.frame(idle.client);
+  check(prop.point(0, 0, 0) !== null, 'an attachment returns to an empty hand');
+  prop.dispose();
+  idle.view.held = new FakeHeld('staff', { kind: 'misc', name: 'Staff', hold: { style: 'polearm' } }, 'sprite', geometry);
+  run(idle, .45);
+  check(!leftFree && other.fist.visible && other.fist.parent === idle.inside.hand, 'the support hand reattaches for authored two-handed items');
+  idle.view.held = null;
+  run(idle, .45);
+  check(leftFree && other.fist.parent !== idle.inside.hand, 'an independent off hand after putting the staff away');
+  for (const form of ['block', 'cross'] as const) {
+    const shape = new THREE.BoxGeometry(form === 'block' ? 1 : 0.1, 1, form === 'block' ? 1 : 0.1);
+    const block = new FakeHeld(form, { kind: 'block', name: 'Plant' }, form, shape);
+    idle.view.held = block;
+    for (const aspect of [390 / 844, 16 / 9, 21 / 9]) {
+      idle.view.camera.aspect = aspect;
+      run(idle, 0.5);
+      const cube = form === 'block';
+      check(free && leftFree && (cube ? pose === 'block' && leftPose === pose && openness > .7 : pose === 'stem' && !leftPose && openness < .2),
+        'both hands brace a block, only the active hand closes around a stem');
+      check((other.fist.parent === palm.fist.parent) === cube, 'release the support wrist on a narrow grip');
+      const camera = new THREE.PerspectiveCamera(idle.view.camera.fov, aspect, 0.01, 10);
+      const corners = shape.getAttribute('position');
+      for (let i = 0; i < corners.count; i++) {
+        const p = block.toWorld(new THREE.Vector3().fromBufferAttribute(corners, i)).project(camera);
+        check(Math.abs(p.x) < 1 && Math.abs(p.y) < 1, form + ' fits the viewport at ' + aspect);
+      }
+      const inPalm = (a: ViewArm) => block.node.position.clone().sub(a.fist.position).applyQuaternion(a.fist.quaternion.clone().invert());
+      const rest = inPalm(palm), support = inPalm(other);
+      const checkPose = () => {
+        for (const arm of cube ? [palm, other] : [palm]) {
+          const side = arm === palm ? 1 : -1;
+          const inv = block.node.quaternion.clone().invert();
+          const fromItem = arm.fist.position.clone().sub(block.node.position).applyQuaternion(inv).divideScalar(block.node.scale.x);
+          const digit = new THREE.Vector3(0, -1, 0).applyQuaternion(arm.fist.quaternion).applyQuaternion(inv);
+          const inner = new THREE.Vector3(0, 0, 1).applyQuaternion(arm.fist.quaternion).applyQuaternion(inv);
+          check(digit.z < -.999 && side * inner.x < -.999, 'both hands face inward with fingers pointing away from the camera');
+          if (cube) {
+            check(side * fromItem.x > .5 && side * fromItem.x < .75 && fromItem.z > .5 && fromItem.y < 0, 'wrist outside the lower near corner');
+            const pad = new THREE.Vector3(-2.3 * side, -2.39, 2.12).multiplyScalar(1 / 8)
+              .applyQuaternion(arm.fist.quaternion).applyQuaternion(inv).add(fromItem);
+            check(near(pad.z, .5, .005) && Math.abs(pad.x) < .5 && Math.abs(pad.y) < .5, 'thumb pad stays on the camera-facing surface');
+          }
+        }
+      };
+      checkPose();
+      run(idle, 0.1, null, [{ t: 'use', power: 1 }]);
+      checkPose();
+      check(inPalm(palm).distanceTo(rest) < 1e-6 && (!cube || inPalm(other).distanceTo(support) < 1e-6), 'placing a ' + form + ' keeps it seated in both working hands');
+    }
+    shape.dispose();
+  }
   idle.view.held = null;
   run(idle, 0.5);
-  check(free, 'putting the item away brings back the relaxed hand');
+  check(free && leftFree && !pose && !leftPose, 'putting the item away brings back both relaxed hands');
+
+  const single = rig('single');
+  const off = { ...side(arms.L), freeHand() {} };
+  single.view.arms.humanoid = { R: { ...side(arms.R), freeHand() {} }, L: off, fit: null, heldScale: .52 };
+  single.view.arms.version++;
+  run(single, .45);
+  check(!off.fist.visible && !off.forearm.visible && !off.upper.visible, 'a creator can still ask for just the active hand');
+  single.view.held = new FakeHeld('staff', { kind: 'misc', name: 'Staff', hold: { style: 'polearm' } }, 'sprite', geometry);
+  run(single, .45);
+  check(off.fist.visible && off.forearm.visible, 'single leaves two-handed items intact');
 
   const arm = (bendBy: number, hands?: number) => {
     const g = rig();
@@ -468,6 +737,35 @@ export default async function firstperson() {
   const said: ClientEvent[] = [];
   const layer = new FirstPersonLayer(tex, tex, graphics, worldCamera, new Map(), (ev) => said.push(ev), new Map());
   const client = { view: layer, me: rig().client.me, events: [] as ClientEvent[], camera: { zoom: 1, fov: 75 } } as unknown as Rig['client'];
+  const handModel = layer.model(testProp) as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
+  const resources = [handModel.geometry, handModel.material, handModel.material.uniforms.uAtlas.value, handModel.material.uniforms.uEmissive.value];
+  let releases = 0;
+  resources.forEach(resource => resource.addEventListener('dispose', () => releases++));
+  layer.root.add(handModel);
+  layer.free(handModel);
+  layer.free(handModel);
+  check(releases === 4 && !handModel.parent, 'free a voxel prop and its two private textures exactly once');
+  let rejected = false;
+  try { layer.model({ boxes: [{ color: '#158279', from: [0, 0, 0], to: [125, 125, 125] }] }); } catch { rejected = true; }
+  check(rejected, 'an excessive voxel bake is rejected before allocation');
+  let sharedDisposals = 0;
+  for (const shared of [geometry, tex]) shared.addEventListener('dispose', () => sharedDisposals++);
+  const reusable = layer.model(model)!;
+  layer.free(reusable);
+  check(sharedDisposals === 0, 'freeing a held model leaves library resources intact');
+  layer.frame(1.83, true);
+  const target = new THREE.Vector3(11, 19, 25);
+  const projected = layer.project(target, 1.6)!;
+  check(near(projected.z, -1.6) && layer.project({ x: 12, y: 17, z: 31 }, 1) === null, 'view layer projection only in front of camera');
+  const string = layer.line('#feee99', .003);
+  string.between(new THREE.Vector3(0, 0, -1), projected, .15);
+  const ribbon = string.node as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
+  check(ribbon.visible && near(ribbon.material.uniforms.uSag.value, .15) && ribbon.material.uniforms.uEnd.value.equals(projected) &&
+    ribbon.material.forceSinglePass && ribbon.geometry.index!.count === 72, 'one sagging line in one pass');
+  layer.free(string.node);
+  const screen = target.clone().project(worldCamera);
+  projected.project(layer.view.camera);
+  check(near(projected.x, screen.x) && near(projected.y, screen.y), 'the end of a line stays on its world point across different camera lenses');
   const [kit] = firstPerson.standard();
   kit.setup?.(client);
   check(layer.holdItem('rifle', gunDef({ model })) && said.at(-1)?.t === 'equip', "an item loaded, and `equip` said");

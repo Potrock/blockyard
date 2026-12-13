@@ -1,3 +1,4 @@
+import type { TestPlan } from '../studio/playtest-model';
 // The games a server hosts that aren't compiled into it (docs/PROPOSAL-UPLOADS.md): uploaded, or
 // built from a folder (`--package`). Kept on disk, so they outlast a restart or a deploy:
 //
@@ -13,6 +14,8 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { GameDefinition, GameMeta } from '../api/types';
+import type { RemixCredit, RemixKey } from '../remix';
+import { templateCover } from '../cover';
 import type { BuiltGame } from '../package/build';
 import { BuildError, GAME_ID, PREVIEW_ID, packagePath, type PackageManifest } from '../package/link';
 import { unzipGame, writeTree, zipFolder } from '../package/zip';
@@ -56,6 +59,7 @@ export interface VersionCheck {
 
 export interface BuildGuard {
   preview?: boolean;
+  origin?: RemixCredit;
   /** Check again after waiting for the build and smoke test, right before switching versions. */
   conflict(): string | null;
 }
@@ -69,6 +73,10 @@ export interface GameRecord {
   current: string | null;
   /** In the community directory (else found by its link only). */
   listed: boolean;
+  /** Explicit consent for one current ZIP only. */
+  remix?: RemixKey & { by: string; at: string; files: number; bytes: number; template?: string };
+  /** Retain credit independently of any editable files. */
+  origin?: RemixCredit;
   /**
    * The home page: its owners asked for it, an admin approved (it's on the shelf) or declined it
    * (absent: nobody asked). Approval is for the game, its new versions too, until taken back.
@@ -103,7 +111,7 @@ export interface LibraryOptions {
   /** Build a game's folder into `out` (package/build.ts's `buildGame`, which loads esbuild: only when building). */
   build(folder: string, out: string, id: string | undefined, staged?: boolean): Promise<BuiltGame>;
   /** Smoke-test a built version (its folder), in a thread of its own. */
-  smoke(dir: string): Promise<SmokeResult>;
+  smoke(dir: string, plan?: TestPlan): Promise<SmokeResult>;
   /**
    * Which build of the platform this is (a hash of the server's code and the engine): a game's
    * current version is smoke-tested again (`recheck`) when the platform it last passed on differs.
@@ -171,7 +179,10 @@ export class GameLibrary {
     if (!v) return undefined;
     const dir = join(this.o.root, id, version);
     try {
-      return { id, version, dir, manifest: JSON.parse(readFileSync(join(dir, 'game.json'), 'utf8')) as PackageManifest, meta: v.meta };
+      const r = this.games.get(id);
+      const fallback = r?.remix?.version === version && templateCover(r.remix.template);
+      const meta = !v.meta.cover && fallback ? { ...v.meta,cover:fallback } : v.meta;
+      return { id, version, dir, manifest: JSON.parse(readFileSync(join(dir, 'game.json'), 'utf8')) as PackageManifest, meta };
     } catch {
       return undefined;
     }
@@ -272,7 +283,7 @@ export class GameLibrary {
    * game of theirs): why not, or null.
    */
   upload(zip: Uint8Array, by: string, id?: string, admit?: Admit, guard?: BuildGuard): Promise<UploadResult> {
-    return this.serially(async (work) => {
+    return this.serially<UploadResult>(async (work) => {
       let folder: string;
       try {
         folder = unzipGame(zip, join(work, 'src'));
@@ -314,8 +325,38 @@ export class GameLibrary {
     return folder;
   }
 
+  /** Run the built package through the same host isolation and queue used for uploads. */
+  playtest(id: string, version: string, plan: TestPlan, allowed: () => boolean) {
+    return this.serially<SmokeResult | null>(async () => {
+      const current = this.current(id);
+      if (!current || current.version !== version || !PREVIEW_ID.test(id) || !allowed()) return null;
+      return this.o.smoke(current.dir, plan);
+    });
+  }
+
+  /** Preflight an unaccepted change in a disposable directory. The preview
+   * cache, hosted assets, running rooms and release history stay untouched. */
+  testProposal(files: ReadonlyMap<string, Uint8Array>, id: string, plan: TestPlan, allowed: () => boolean) {
+    return this.serially<SmokeResult | null>(async work => {
+      if (!PREVIEW_ID.test(id) || !allowed()) return null;
+      const folder = join(work, 'game');
+      mkdirSync(folder, { mode: 0o700 });
+      writeFileSync(join(work, 'package.json'), '{ "type": "module" }\n');
+      writeTree(files, folder);
+      let built: BuiltGame;
+      try {
+        built = await this.o.build(folder, join(work, 'out'), id, true);
+      } catch (err) {
+        if (err instanceof BuildError) return { ok: false, errors: err.problems, summary: 'Proposal build failed.' };
+        throw err;
+      }
+      if (!allowed() || built.id !== id) return null;
+      return this.o.smoke(built.dir, plan);
+    });
+  }
+
   preview(files: ReadonlyMap<string, Uint8Array>, by: string, id: string, admit: Admit, conflict: BuildGuard['conflict']) {
-    return this.serially(async (work) => {
+    return this.serially<UploadResult>(async (work) => {
       const why = conflict();
       if (why) return { ok: false, status: 409, problems: [why] };
       const folder = this.preparePreview(id, files);
@@ -325,7 +366,7 @@ export class GameLibrary {
 
   /** Build and host the game in a folder on this machine (`--package`), by `by`. */
   install(folder: string, by: string, id?: string): Promise<UploadResult> {
-    return this.serially(async (work) => {
+    return this.serially<UploadResult>(async (work) => {
       let zip: Uint8Array;
       try {
         zip = zipFolder(folder);
@@ -340,6 +381,7 @@ export class GameLibrary {
   setCurrent(id: string, version: string | null): boolean {
     const r = this.games.get(id);
     if (!r || (version !== null && !r.versions.some((v) => v.version === version))) return false;
+    if (r.current !== version) delete r.remix;
     r.current = version;
     this.save(r);
     return true;
@@ -351,6 +393,7 @@ export class GameLibrary {
     if (!r) return false;
     if (home) r.home = home;
     else delete r.home;
+    if (!r.listed && home !== 'approved') delete r.remix;
     this.save(r);
     return true;
   }
@@ -394,6 +437,22 @@ export class GameLibrary {
     const r = this.games.get(id);
     if (!r) return false;
     r.listed = listed;
+    if (!listed) delete r.remix;
+    this.save(r);
+    return true;
+  }
+
+  setRemix(id: string, release: GameRecord['remix'], list = false) {
+    const r = this.games.get(id);
+    if (!r || PREVIEW_ID.test(id)) return false;
+    if (release) {
+      if (release.game !== id || release.version !== r.current || !r.owners.includes(release.by)) return false;
+      if (!r.listed && r.home !== 'approved') {
+        if (!list) return false;
+        r.listed = true;
+      }
+      r.remix = release;
+    } else delete r.remix;
     this.save(r);
     return true;
   }
@@ -414,6 +473,7 @@ export class GameLibrary {
     const r = this.games.get(id);
     if (!r || (!owner && r.owners.length === 1 && r.owners[0] === account)) return false;
     r.owners = owner ? [...new Set([...r.owners, account])] : r.owners.filter((o) => o !== account);
+    if (r.remix && !r.owners.includes(r.remix.by)) delete r.remix;
     this.save(r);
     return true;
   }
@@ -443,7 +503,7 @@ export class GameLibrary {
   }
   private sizes = new Map<string, number>();
 
-  private serially(run: (work: string) => Promise<UploadResult>): Promise<UploadResult> {
+  private serially<T = UploadResult>(run: (work: string) => Promise<T>): Promise<T> {
     this.queued++;
     const next = this.queue.then(async () => {
       const work = join(this.o.root, '.incoming', randomBytes(6).toString('hex'));
@@ -519,7 +579,13 @@ export class GameLibrary {
     if (zip) writeFileSync(join(home, 'source', `${version}.zip`), zip);
     const now = new Date().toISOString();
     const r: GameRecord = this.games.get(id) ?? { id, owners: [by], current: null, listed: false, versions: [], created: now };
-    r.versions = [...r.versions.filter((v) => v.version !== version), { version, built: now, by, meta: { ...smoke.meta, id }, check: { platform: this.o.platform, ok: true, at: now } }];
+    // Even an identical compiled build can contain different private source.
+    delete r.remix;
+    if (!r.origin && guard?.origin && !guard.preview) r.origin = guard.origin;
+    const cover = built.manifest.cover ?
+      this.o.publicUrl + packagePath.asset(id,'assets/' + built.manifest.cover) : smoke.meta.cover || built.manifest.starter;
+    const meta = { ...smoke.meta, id, ...(cover && {cover}) };
+    r.versions = [...r.versions.filter((v) => v.version !== version), { version, built: now, by, meta, check: { platform: this.o.platform, ok: true, at: now } }];
     r.current = version;
     // Older versions go (their code and source; files still in use stay).
     while (r.versions.length > (guard?.preview ? 2 : KEEP_VERSIONS)) {
@@ -552,9 +618,9 @@ export class GameLibrary {
  * Smoke-test built games each in a thread of its own (a room's worker in smoke mode: the server's
  * main thread never runs a built game's code), given `limit` seconds.
  */
-export function smokeInThread(start: (data: SmokeWorkerData) => Worker, wasm: Uint8Array | WebAssembly.Module, publicUrl: string, limit = 120): (dir: string) => Promise<SmokeResult> {
-  return (dir) => {
-    const thread = start({ smoke: { dir, publicUrl }, wasm });
+export function smokeInThread(start: (data: SmokeWorkerData) => Worker, wasm: Uint8Array | WebAssembly.Module, publicUrl: string, limit = 120): (dir: string, plan?: TestPlan) => Promise<SmokeResult> {
+  return (dir, plan) => {
+    const thread = start({ smoke: { dir, publicUrl, plan }, wasm });
     return new Promise<SmokeResult>((done) => {
       const fail = (why: string) => done({ ok: false, errors: [why], summary: 'the smoke test failed' });
       const timer = setTimeout(() => {

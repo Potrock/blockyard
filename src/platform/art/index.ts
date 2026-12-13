@@ -28,6 +28,8 @@
  * chevrons) rounds through `f32` explicitly.
  */
 
+import { hash3 } from './pixels';
+
 export const ATLAS = 256;
 const AW = ATLAS;
 const N = ATLAS * ATLAS;
@@ -98,21 +100,7 @@ export const part = (u: number, v: number, w: number, h: number, d: number): Par
 // Randomness and noise
 // ============================================================================
 
-export function mix32(x: number): number {
-  x ^= x >>> 16;
-  x = Math.imul(x, 0x7feb_352d);
-  x ^= x >>> 15;
-  x = Math.imul(x, 0x846c_a68b);
-  x ^= x >>> 16;
-  return x >>> 0;
-}
-
-export function hash3(x: number, y: number, z: number, seed: number): number {
-  let h = mix32(Math.imul(seed, 0x9e37_79b9) ^ 0x2545_f491);
-  h = mix32(h ^ Math.imul(x, 0x85eb_ca77));
-  h = mix32(h ^ Math.imul(y, 0xc2b2_ae3d));
-  return mix32(h ^ Math.imul(z, 0x27d4_eb2f));
-}
+export { hash3, mix32, mixHex } from './pixels';
 
 export function unit(h: number): number {
   return (h >>> 8) * (1.0 / 16_777_216.0);
@@ -541,7 +529,14 @@ export function line(s: SpriteCanvas, a: [number, number], b: [number, number], 
     }
   }
 }
+
+export { arenaPaint } from './arena';
 export { artDirection, type ArtFinish, type ArtPalette, type Surface, type Motif } from './direction';
 export * from './coast';
-export { MicroModel } from './micro/model';
+export * from './courses';
+
+export * from './park';
+export { collectible, type Collectible, type JewelColors } from './collectibles';
+export { MicroModel, type MicroSnapshot } from './micro/model';
 export * as Micro from './micro';
+export * from './landscape';

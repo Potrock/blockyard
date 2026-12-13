@@ -49,7 +49,7 @@ export function defineItems(game: GameContext, m: Match, fireballs: Fireballs) {
     use(g, player) {
       if (!player.alive) return false;
       player.heal(8, { over: 5 });
-      g.fx.burst(player.eye, { color: '#ffd84a', count: 14, speed: 2, gravity: -3, glow: 1 });
+      g.fx.burst(player.eye, { color: '#ffd84a', count: 14, size: .024, speed: 2, gravity: -3, glow: .5 });
       return true;
     },
   } satisfies ConsumableItem);

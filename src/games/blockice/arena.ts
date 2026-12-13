@@ -1,11 +1,11 @@
 import { Blueprint } from '@platform';
-import { FAN_BLOCKS } from './blocks';
+import { stands } from './blocks';
 import { boards, HALF_LENGTH, HALF_WIDTH, ICE } from './rink';
 
 /**
  * The arena, as a Blueprint in a void world: the ice sheet, the rubber walkway round the boards,
- * a low wall of glowing ad boards round that, and stands of fans rising on three sides (the
- * camera's side stays open, so it sees over). The boards and glass, the lines and the goals are
+ * a low wall of glowing ad boards round that, stepped stands on three sides and a shallow
+ * gallery behind the camera. The boards and glass, the lines and the goals are
  * models drawn over the ice on each screen (`client/scene.ts`); an invisible wall just outside the
  * boards keeps everyone in.
  */
@@ -17,19 +17,11 @@ const WZ = Math.ceil(HALF_WIDTH) + 2;
 /** How many rows the stands rise. */
 const ROWS = 14;
 
-function rnd(x: number, y: number, k = 0): number {
-  let h = Math.imul(x + 31, 374761393) + Math.imul(y + 17, 668265263) + Math.imul(k + 7, 1274126177);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-const fan = (x: number, y: number, z: number) => FAN_BLOCKS[Math.floor(rnd(x * 7 + z, y, 3) * FAN_BLOCKS.length) % FAN_BLOCKS.length];
-
 export function buildArena(): Blueprint {
   const minX = -WX - 2 - ROWS - 2;
   const maxX = WX + 1 + ROWS + 2;
   const minZ = -WZ - 2 - ROWS - 2;
-  const maxZ = WZ + 4;
+  const maxZ = 31;
   const bp = new Blueprint({ x: minX, y: F - 2, z: minZ }, { x: maxX - minX + 1, y: ROWS + 12, z: maxZ - minZ + 1 });
 
   // The floor: concrete under everything, the walkway's mats, the ice inside the boards.
@@ -38,9 +30,10 @@ export function buildArena(): Blueprint {
   for (let x = -HALF_LENGTH - 1; x <= HALF_LENGTH; x++) {
     for (let z = -Math.ceil(HALF_WIDTH) - 1; z <= Math.ceil(HALF_WIDTH); z++) {
       const b = boards(x + 0.5, z + 0.5);
-      // Ice under every cell the boards' model doesn't cover; outside it, wholly, the invisible wall.
-      if (b.d > -0.8) bp.set(x, F, z, 'ice_sheet');
-      else for (let y = ICE; y <= ICE + 4; y++) bp.set(x, y, z, 'ice_barrier');
+      // Only paint the fully interior cells white. The rink model covers the
+      // remaining ice to the rounded edge, leaving rubber under the walkway.
+      if (b.d >= 0.5) bp.set(x, F, z, 'ice_sheet');
+      if (b.d <= -0.8) for (let y = ICE; y <= ICE + 4; y++) bp.set(x, y, z, 'ice_barrier');
     }
   }
   // Round the ice's bounding box, the wall goes all the way (the corners' cells above are outside it).
@@ -66,14 +59,14 @@ export function buildArena(): Blueprint {
     }
   }
 
-  // The far stands (behind -z): rows stepping up and back, a fan in every seat but the aisles.
+  // The far stands (behind -z): rows stepping up and back, broken by aisles and the balconies.
   for (let r = 0; r < ROWS; r++) {
     const z = -WZ - 2 - r;
     const top = ICE + 2 + r;
     for (let x = minX + 2; x <= maxX - 2; x++) {
       bp.fill({ x, y: F, z }, { x, y: top - 1, z }, 'ice_concrete');
-      const aisle = (x + 200) % 12 === 0;
-      bp.set(x, top, z, aisle ? 'ice_concrete' : fan(x, r, z));
+      const aisle = (x + 6) % 12 === 0;
+      bp.set(x, top, z, stands.seat(x, r, z, aisle, true));
     }
   }
   // The end stands (behind each goal), rising outward along x.
@@ -84,9 +77,10 @@ export function buildArena(): Blueprint {
       for (let z = -WZ - 2 - ROWS; z <= WZ + 2; z++) {
         bp.fill({ x, y: F, z }, { x, y: top - 1, z }, 'ice_concrete');
         const aisle = (z + 200) % 9 === 0;
-        bp.set(x, top, z, aisle ? 'ice_concrete' : fan(z, r, x));
+        bp.set(x, top, z, stands.seat(z, r, x, aisle));
       }
     }
   }
+  stands.gallery(bp, ICE, WX + 7, WZ + 3, maxZ);
   return bp;
 }

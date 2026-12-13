@@ -55,6 +55,8 @@ export class Environment {
   sunIntensity = 22;
   moonIntensity = 0.9;
   dayFactor = 1;
+  /** Cloud veil driven by the active weather field. */
+  overcast = 0;
   nightFactor = 0;
   exposure = 1;
   hazeDensity = 0.0016;
@@ -63,10 +65,13 @@ export class Environment {
   private readonly sunTint?: THREE.Vector3;
   private readonly haze: number;
   private readonly cover?: number;
+  readonly backdrop?: WorldLighting['backdrop'];
   private readonly rotation = new THREE.Matrix4();
 
   constructor(lighting: WorldLighting = {}) {
     const { skylight, sunlight, haze, cloudCover } = lighting;
+    const b = lighting.backdrop;
+    if (b === 'alpine' || b === 'hills' || b === 'mesa') this.backdrop = b;
     this.skyTint = tint(skylight);
     this.sunTint = tint(sunlight);
     const setColor = (target: THREE.Vector4, hex?: string) => {
@@ -135,6 +140,18 @@ export class Environment {
     this.cloud.x = this.cover ?? (0.42 + 0.22 * Math.sin((t + this.cloudPhase) * 0.004) + 0.08 * Math.sin((t + this.cloudPhase) * 0.013));
     this.cloud.y += dt * 0.0000085 * (1 + this.wind.x);
     this.cloud.z += dt * 0.0000055;
+    if(this.overcast>0){
+      const k=this.overcast;
+      this.cloud.x=Math.max(this.cloud.x,k*.92);
+      this.hazeDensity*=1+1.62*k;
+      this.lightColor.multiplyScalar(1-.77*k);
+      this.sunDisk.multiplyScalar((1-k)**3);
+      this.moonDisk.multiplyScalar((1-k)**2);
+      this.rayColor.multiplyScalar((1-k)**3);
+      this.ambientSky.multiplyScalar(1-.29*k);
+      this.ambientGround.multiplyScalar(1-.22*k);
+      this.wind.z*=1+.6*k;
+    }
   }
 
   /** Human-readable clock (HH:MM) for the debug overlay. */

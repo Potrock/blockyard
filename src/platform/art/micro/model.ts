@@ -1,5 +1,11 @@
 type Box = [number, number, number, number, number, number, number];
 
+/** Transferable integer bounds and packed colour per box, in paint order. */
+export interface MicroSnapshot {
+  resolution: number;
+  boxes: Int32Array;
+}
+
 /**
  * A static microvoxel sculpture. Coordinates are metres. A box is centred on (x, z)
  * and rises from y. Later boxes paint over earlier ones. Only the exposed skin is
@@ -48,8 +54,44 @@ export class MicroModel {
     }
   }
 
+  /** A copy, safe to transfer. Use client.scene.sculpt(model) for background meshing. */
+  snapshot(): MicroSnapshot {
+    if (this.boxes.length > 65536) throw RangeError('Split this sculpture into smaller models');
+    const boxes = new Int32Array(this.boxes.length * 7);
+    const palette = [...this.palette.keys()];
+    let n = 0;
+    for (const box of this.boxes) {
+      for (let j = 0; j < 6; j++) {
+        const value = box[j];
+        if ((value | 0) !== value) throw RangeError('Sculpture coordinates exceed 32-bit precision');
+        boxes[n++] = value;
+      }
+      boxes[n++] = palette[box[6] - 1];
+    }
+    return { resolution: this.resolution, boxes };
+  }
+
+  /** Rebuild a snapshot without converting integer coordinates through metres. */
+  static restore({ resolution, boxes }: MicroSnapshot) {
+    const model = new MicroModel(resolution);
+    if (!(boxes instanceof Int32Array) || boxes.length % 7 || boxes.length > 65536 * 7) throw Error('Invalid sculpture data');
+    for (let i = 0; i < boxes.length; i += 7) {
+      const value = boxes[i + 6];
+      let id = model.palette.get(value);
+      if (!id) {
+        id = model.palette.size + 1;
+        if (id > 4096) throw RangeError('Too many microvoxel colours');
+        model.palette.set(value, id);
+      }
+      const [x,y,z,u,v,w] = boxes.subarray(i, i + 6);
+      if (x >= u || y >= v || z >= w) throw Error('Invalid sculpture bounds');
+      model.boxes.push([x,y,z,u,v,w,id]);
+    }
+    return model;
+  }
+
   /** Data for client.scene.mesh(). Compile once per design and reuse at different poses. */
-  mesh() {
+  mesh(maxTriangles = Infinity) {
     if (!this.boxes.length) throw new Error('Empty microvoxel model');
 
     // A nine-metre timber can be just one cell. Split space only where a box starts or
@@ -124,6 +166,7 @@ export class MicroModel {
             }
             for (let row = j; row < end; row++) mask.fill(0, row * w + i, row * w + right);
 
+            if (indices.length / 3 + 2 > maxTriangles) throw new RangeError('Too many triangles. Simplify the sculpture.');
             const n = positions.length / 3;
             const outside = base + (id > 0 ? step : 0);
             normal[axis] = Math.sign(id);

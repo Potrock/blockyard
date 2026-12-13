@@ -9,6 +9,12 @@ export default defineMeta({
   tags: ['Space flight', 'Co-op', 'Arcade'],
   accent: '#ff5a4a',
   cover,
+  // Pilots fly from inside their ships. The locker can show the full flight suit.
+  uniform: {
+    top: 'track', topColor: '#d64d38', accent: '#fff1cc', trim: '#79deeb', emblem: 'wings',
+    bottom: 'joggers', bottomColor: '#313755', shoes: 'boots', shoeColor: '#232639',
+    hat: 'pilot', hatColor: '#efcd8a', gloves: 'padded', gloveColor: '#302d48',
+  },
   instances: true,
   controls: [
     ['Mouse', 'steer'],

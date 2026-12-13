@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { SourceMapGenerator } from 'source-map-js';
 import { ErrorLog } from '../../src/platform/host/errors';
 import { findFrameDir } from '../../src/platform/host/frame';
@@ -23,6 +24,11 @@ export default async function frame() {
   mkdirSync(join(build, 'assets'), { recursive: true });
   writeFileSync(join(build, 'frame.html'), '<!doctype html><script type="module" crossorigin src="/assets/frame-abc.js"></script>');
   writeFileSync(join(build, 'assets', 'frame-abc.js'), 'export const x = 1;\nthrow new Error("boom");\n');
+  const sheet = 'html { background: skyblue; }\n'.repeat(150);
+  const packed = gzipSync(sheet, { level: 1 });
+  mkdirSync(join(build, 'encoded'));
+  writeFileSync(join(build, 'assets', 'frame-abc.css'), sheet);
+  writeFileSync(join(build, 'encoded', 'frame-abc.css.gzip'), packed);
   writeFileSync(join(build, 'assets', 'voxel_engine_bg-123.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
   writeFileSync(join(dir, 'secret.txt'), 'not for the frame');
   const map = new SourceMapGenerator({ file: 'frame-abc.js' });
@@ -58,6 +64,12 @@ export default async function frame() {
       const r = await at('/assets/frame-abc.js', { headers: { 'Accept-Encoding': encoding } });
       check(r.headers.get('content-encoding') === encoding && r.headers.get('vary') === 'Accept-Encoding' && (await r.text()).includes('throw new Error("boom")'), `${encoding}: ${r.headers.get('content-encoding')}`);
     }
+    const prebuilt = await at('/assets/frame-abc.css', { headers: { 'Accept-Encoding': 'br;q=0, gzip' } });
+    check(prebuilt.headers.get('content-encoding') === 'gzip' && Number(prebuilt.headers.get('content-length')) === packed.length &&
+      (await prebuilt.text()) === sheet, 'the server can serve a pre-compressed build without recompressing it');
+    const declined = await at('/assets/frame-abc.css', { headers: { 'Accept-Encoding': 'gzip;q=0, br;q=0' } });
+    check(!declined.headers.has('content-encoding') && await declined.text() === sheet, 'declined encodings fall back to plain bytes');
+    check((await at('/encoded/frame-abc.css.gzip')).status === 404, 'encoded copies have no separate route');
     const plain = await new Promise<{ encoding: string | undefined; body: string }>((done, fail) =>
       get(`http://localhost:${srv.port}/assets/frame-abc.js`, { headers: { 'Accept-Encoding': 'identity' } }, (r) => {
         let body = '';

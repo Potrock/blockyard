@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import type { RenderBackend } from '../preview';
+import type { NativeRenderer } from './gpu/renderer';
 import { cloudBank } from './cloud-bank';
+import { horizon } from './horizon';
 import { Shaders } from './shaders';
 import type { Environment } from './environment';
 import { engine } from '../engine/wasm';
@@ -20,6 +23,8 @@ export interface RenderSettings {
 export const LAYER_CHUNKS = 1;
 
 export interface FrameHooks {
+  /** Warm missing terrain buffers when changing devices in a running game. */
+  prepareGraphics(native: boolean): boolean;
   /** Set draw ranges for the shadow pass given the light's view-projection matrix. */
   shadowCull(vp: THREE.Matrix4): void;
   /** Set draw ranges for the main camera; whether any water is on screen. */
@@ -117,17 +122,20 @@ export class Renderer {
   overlay: { scene: THREE.Scene; camera: THREE.Camera } | null = null;
   /** Distance (blocks) at which terrain is fully faded into the sky; set from render distance. */
   fogEnd = 190;
+  private lastOvercast = 0;
 
   private sceneRT!: THREE.WebGLRenderTarget;
   private copyRT?: THREE.WebGLRenderTarget;
   private raysRT?: THREE.WebGLRenderTarget;
   private bloomRTs: THREE.WebGLRenderTarget[] = [];
   private shadowRT: THREE.WebGLRenderTarget | null = null;
+  private glShadowReady = false;
   private lutRT: THREE.WebGLRenderTarget;
   private fsScene = new THREE.Scene();
   private fsCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private fsMesh: THREE.Mesh;
   private skyMesh: THREE.Mesh;
+  private backdrop?: Environment['backdrop'];
   private mats: Record<string, THREE.RawShaderMaterial> = {};
   private lastLutSun = new THREE.Vector3(9, 9, 9);
   private lastLutMoon = new THREE.Vector3(9, 9, 9);
@@ -242,10 +250,16 @@ export class Renderer {
     this.fsScene.add(this.fsMesh);
     this.fsScene.matrixWorldAutoUpdate = false;
 
+    const distant = {
+      uBackdrop: { value: null },
+      uBackdropLight: { value: new THREE.Vector4(0, 0, 0, 0) },
+    };
     this.mats.skyLut = passMaterial(Shaders.skyLut, {
+      ...distant,
       uSunDir: U.uSunDir,
       uMoonDir: { value: new THREE.Vector3() },
       uSunIntensity: { value: 22 },
+      uOvercast: { value: 0 },
       uMoonIntensity: { value: 0.9 },
     });
     this.mats.sky = new THREE.RawShaderMaterial({
@@ -254,6 +268,7 @@ export class Renderer {
       uniforms: {
         ...U,
         uCloudBank: { value: null },
+        ...distant,
         uInvViewProj: { value: new THREE.Matrix4() },
         uMoonDir: { value: new THREE.Vector3() },
         uSunDisk: { value: new THREE.Vector3() },
@@ -347,23 +362,57 @@ export class Renderer {
     this.gl.compile(this.opaqueScene, camera);
   }
 
-  private present?:Awaited<ReturnType<typeof import('./gpu-present').presenter>>;
-  private sequence=0;
-  private presentation(enabled:boolean){
-    const request=++this.sequence;
-    const close=()=>{
-      if(request!==this.sequence)return;
-      this.present?.close();this.present=undefined;
+  private native?: NativeRenderer;
+  private drawing!: THREE.WebGLRenderer | NativeRenderer;
+  private sequence = 0;
+  private preparing = false;
+  private failed = false;
+
+  get backend(): RenderBackend {
+    if (this.native && this.drawing === this.native) return 'webgpu';
+    return this.failed ? 'webgl-fallback' : this.preparing || this.native ? 'webgpu-loading' : 'webgl';
+  }
+
+  /** Screenshots of the scene use whichever surface just drew it. */
+  get frameCanvas() {
+    return this.native && this.drawing === this.native ? this.native.canvas : this.gl.domElement;
+  }
+
+  clearScene() {
+    this.native?.clearScene(this.mats.sky.uniforms.uCloudBank.value);
+  }
+
+  private fallback(reason: unknown) {
+    this.selectNative(false);
+    this.failed = true;
+    if (import.meta.env.DEV) console.warn('[Blockyard] WebGPU unavailable, using WebGL2', reason);
+  }
+
+  private selectNative(enabled: boolean) {
+    const ticket = ++this.sequence;
+    this.preparing = enabled;
+    this.failed = false;
+    this.native?.close();
+    this.native = undefined;
+    this.drawing = this.gl;
+    this.lastLutSun.set(9, 9, 9);
+    if (!enabled) return;
+    if (!navigator.gpu) return this.fallback('No adapter');
+    const lost = (reason: unknown) => {
+      if (this.sequence === ticket) this.fallback(reason);
     };
-    close();
-    if(!enabled||!navigator.gpu)return;
-    void import('./gpu-present').then(m=>m.presenter(this.gl.domElement,close)).then(view=>{
-      if(request!==this.sequence)view.close();else this.present=view;
-    }).catch(close);
+    void import('./gpu/renderer')
+      .then((m) => m.createNative(this.gl, this.uniforms, lost))
+      .then(async (view) => {
+        if (ticket !== this.sequence) return view.close();
+        this.native = view;
+        await view.prepare(this.materials, this.mats, this.settings, this.fsMesh.geometry);
+        if (ticket === this.sequence) this.preparing = false;
+      }).catch(lost);
   }
 
   applySettings(s: RenderSettings) {
-    if(!this.sceneRT||s.webgpu!==this.settings.webgpu)this.presentation(!!s.webgpu);
+    if (!this.sceneRT || s.webgpu !== this.settings.webgpu) this.selectNative(!!s.webgpu);
     const prev = this.settings;
     this.settings = { ...s };
     if (!this.sceneRT || prev.performanceMode !== s.performanceMode) {
@@ -399,11 +448,7 @@ export class Renderer {
         depthTexture: depth,
         generateMipmaps: false,
       });
-      // Made on the GPU now (cleared to the far plane), not at its first shadow pass.
-      const was = this.gl.getRenderTarget();
-      this.gl.setRenderTarget(this.shadowRT);
-      this.gl.clear(false, true, false);
-      this.gl.setRenderTarget(was);
+      this.glShadowReady = false;
     }
     this.uniforms.uShadowMap.value = this.shadowRT!.depthTexture;
     const radius = s.shadowDistance;
@@ -499,7 +544,7 @@ export class Renderer {
     try {
       if (!list.length) return;
       sc.layers.enableAll();
-      this.gl.render(this.entityScene, sc);
+      this.drawing.render(this.entityScene, sc);
     } finally {
       sc.layers.mask = mask;
       for (const s of list) s.mesh.material = s.material;
@@ -510,8 +555,8 @@ export class Renderer {
 
   private pass(material: THREE.Material, target: THREE.WebGLRenderTarget | null) {
     this.fsMesh.material = material;
-    this.gl.setRenderTarget(target);
-    this.gl.render(this.fsScene, this.fsCamera);
+    this.drawing.setRenderTarget(target);
+    this.drawing.render(this.fsScene, this.fsCamera);
   }
 
   private updateUniforms(env: Environment, camera: THREE.PerspectiveCamera) {
@@ -531,6 +576,17 @@ export class Renderer {
     else this.mats.sky.uniforms.uCloudBank.value ??= cloudBank();
     U.uFog.value.set(env.hazeDensity, this.fogEnd * 0.62, this.fogEnd, 0);
     const sky = this.mats.sky.uniforms;
+    if (this.backdrop !== env.backdrop) {
+      this.lastLutSun.set(9, 9, 9);
+      sky.uBackdrop.value?.dispose();
+      this.backdrop = env.backdrop;
+      sky.uBackdrop.value = env.backdrop ? horizon(env.backdrop) : null;
+      sky.uBackdropLight.value.set(0, 0, 0, 0);
+    }
+    if (env.backdrop) {
+      const a = env.ambientSky, l = env.lightColor;
+      sky.uBackdropLight.value.set(a.x * 1.86 + l.x * 0.57, a.y * 1.66 + l.y * 0.57, a.z * 1.38 + l.z * 0.57, 1);
+    }
     (sky.uMoonDir as Uniform<THREE.Vector3>).value.copy(env.moonDir);
     (sky.uSunDisk as Uniform<THREE.Vector3>).value.copy(env.sunDisk);
     (sky.uMoonDisk as Uniform<THREE.Vector3>).value.copy(env.moonDisk);
@@ -544,22 +600,73 @@ export class Renderer {
     const lut = this.mats.skyLut.uniforms;
     (lut.uMoonDir as Uniform<THREE.Vector3>).value.copy(env.moonDir);
     (lut.uSunIntensity as Uniform<number>).value = env.sunIntensity;
+    (lut.uOvercast as Uniform<number>).value = env.overcast;
     (lut.uMoonIntensity as Uniform<number>).value = env.moonIntensity;
   }
 
+  /** A single full-size multisampled HDR target can cost more than the world.
+   * Release WebGL's attachments on the handover, before allocating WebGPU's.
+   * The same three.js objects can allocate fresh attachments on fallback. */
+  private releaseTargets() {
+    this.sceneRT.dispose();
+    this.shadowRT?.dispose();
+    this.glShadowReady = false;
+    this.copyRT?.dispose();
+    this.lutRT.dispose();
+    this.raysRT?.dispose();
+    for (const rt of this.bloomRTs) rt.dispose();
+    this.lastLutSun.set(9, 9, 9);
+  }
+
   render(camera: THREE.PerspectiveCamera, env: Environment, hooks: FrameHooks, underwater: number) {
-    const gl = this.gl;
+    const device = this.native;
+    const ready = hooks.prepareGraphics(!!device || this.preparing);
+    const active = ready && !this.preparing && device;
+    if (active && this.shadowRT) {
+      try {
+        if (this.drawing !== active) this.releaseTargets();
+        this.drawing = active;
+        active.begin(this.shadowRT, !!this.settings.msaa);
+        this.draw(camera, env, hooks, underwater);
+        active.submit();
+        return;
+      } catch (error) {
+        this.fallback(error);
+        hooks.prepareGraphics(false);
+      }
+    }
+    if (this.drawing !== this.gl) {
+      device?.suspend();
+      this.releaseTargets();
+      this.drawing = this.gl;
+    }
+    if (!this.glShadowReady && this.shadowRT) {
+      // WebGL needs an initialized comparison sampler even at night or with
+      // shadows off. Only allocate it when this backend is actually used.
+      const was = this.gl.getRenderTarget();
+      this.gl.setRenderTarget(this.shadowRT);
+      this.gl.clear(false, true, false);
+      this.gl.setRenderTarget(was);
+      this.glShadowReady = true;
+    }
+    this.draw(camera, env, hooks, underwater);
+  }
+
+  private draw(camera: THREE.PerspectiveCamera, env: Environment, hooks: FrameHooks, underwater: number) {
+    const gl = this.drawing;
     gl.info.reset();
     this.updateUniforms(env, camera);
 
     // 1. Sky LUT (only when the sun moved noticeably).
     const tolerance = this.settings.performanceMode ? 1e-5 : 1e-7;
     if (this.lastLutSun.distanceToSquared(env.sunDir) > tolerance || this.lastLutMoon.distanceToSquared(env.moonDir) > tolerance ||
-        Math.abs(this.lastLutIntensity.x - env.sunIntensity) > 0.02 || Math.abs(this.lastLutIntensity.y - env.moonIntensity) > 0.001) {
+        Math.abs(this.lastLutIntensity.x - env.sunIntensity) > 0.02 || Math.abs(this.lastLutIntensity.y - env.moonIntensity) > 0.001 ||
+        Math.abs(this.lastOvercast-env.overcast)>.005) {
       this.pass(this.mats.skyLut, this.lutRT);
       this.lastLutSun.copy(env.sunDir);
       this.lastLutMoon.copy(env.moonDir);
       this.lastLutIntensity.set(env.sunIntensity, env.moonIntensity);
+      this.lastOvercast=env.overcast;
     }
 
     // 2. Shadow map.
@@ -581,13 +688,17 @@ export class Renderer {
       sc.projectionMatrixInverse.copy(sc.projectionMatrix).invert();
       this.vp.multiplyMatrices(sc.projectionMatrix, sc.matrixWorldInverse);
       hooks.shadowCull(this.vp);
+      const beforeShadows = gl.info.render.calls;
       gl.setRenderTarget(this.shadowRT);
       gl.clear(false, true, false);
       this.opaqueScene.overrideMaterial = this.materials.shadow;
-      gl.render(this.opaqueScene, sc);
-      this.opaqueScene.overrideMaterial = null;
+      try {
+        gl.render(this.opaqueScene, sc);
+      } finally {
+        this.opaqueScene.overrideMaterial = null;
+      }
       this.renderEntityShadows(sc);
-      this.stats.shadowCalls = gl.info.render.calls;
+      this.stats.shadowCalls = gl.info.render.calls - beforeShadows;
       this.uniforms.uShadowFromView.value.multiplyMatrices(BIAS, this.vp).multiply(camera.matrixWorld);
       this.uniforms.uShadowParams.value.w = 1;
     } else {
@@ -670,7 +781,7 @@ export class Renderer {
     (c.uDepth as Uniform<THREE.Texture | null>).value = this.sceneRT.depthTexture;
     c.uBloom.value = this.bloomRTs[0]?.texture ?? null;
     (c.uBloomStrength as Uniform<number>).value = s.bloom ? 0.055 : 0;
-    c.uRays.value = this.raysRT?.texture ?? null;
+    c.uRays.value = rays > 0.001 ? this.raysRT?.texture ?? null : null;
     (c.uRayColor as Uniform<THREE.Vector3>).value.copy(env.rayColor).multiplyScalar(rays > 0.001 ? 0.9 : 0);
     (c.uExposure as Uniform<number>).value = env.exposure;
     (c.uUnderwater as Uniform<number>).value = underwater;
@@ -679,10 +790,6 @@ export class Renderer {
     (c.uFar as Uniform<number>).value = camera.far;
     (c.uResolution as Uniform<THREE.Vector2>).value.set(this.width, this.height);
     this.pass(this.mats.composite, null);
-    if(this.present){
-      try{ this.present.draw(); }catch{ this.presentation(false); }
-    }
-
     this.stats.calls = gl.info.render.calls;
     this.stats.triangles = gl.info.render.triangles;
   }

@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { engine, loadEngine } from './engine/wasm';
 import { WorkerPool } from './workers/pool';
-import { worldGenConfig } from './workers/config';
+import { prepareTerrain, worldGenConfig } from './workers/config';
 import { Refused, SocketLink } from './client/link';
 import { FrameBuffer } from './client/interp';
 import type { ReplayPlayback } from './client/replay';
 import { ReplayView } from './client/replays';
 import { avatarLook } from './avatar';
-import { characterUrl, uniformOver, type Uniform } from './character/look';
-import { characterView } from './ui/characterview';
+import { uniformOver } from './character/look';
+import { OutfitPictures } from './ui/outfit-pictures';
 import { Avatars, standIn } from './client/avatars';
+import { prepareCharacterWorker } from './client/character-queue';
+import { canWarmAssets } from './ui/game-hints';
 import { Debris } from './client/debris';
 import { DevTools } from './client/devtools';
 import { Predictor } from './client/predict';
@@ -27,9 +29,10 @@ import { Environment } from './render/environment';
 import { BiomeMap, builtinTextures, createBlockTextures, createNoiseTexture, type TextureSet } from './render/textures';
 import { paintGameTextures } from './render/blocktextures';
 import { Particles } from './render/particles';
+import { WeatherField } from './render/weather';
 import { BlockHighlight } from './render/highlight';
 import { EntityGraphics } from './render/entities';
-import { ChunkManager } from './world/chunks';
+import { ChunkManager, START_RADIUS } from './world/chunks';
 import { firstGameBlock, gameBlocks, useGameBlocks, type GameBlocks } from './world/blocks';
 import { blockIdOf, destructibleIds, loadRegistry, variant, type Registry } from './world/registry';
 import { Input } from './player/input';
@@ -58,21 +61,23 @@ import { sanitizeGameMessage } from './net/validate';
 import { clipFrame, type ClipFrame } from './sim/entities';
 import { Inventory as BlockPicker } from './ui/screens';
 import { cosmeticGame, WearCatalog } from './client/wear';
-import { entryOf, packagedEntry, packagedVersion, webOrigin } from './client/packaged';
+import { entryOf, packagedVersion, webOrigin } from './client/packaged';
 import { errorContext } from './client/errors';
 import { copyRoomLink, TitleScreen, type HomeScreen } from './ui/home';
-import { lastPlayed } from './ui/recent';
+import { cancelOpening, connectRoom, gameAddress } from './client/opening';
+import { selectGame, type Selection } from './client/selection';
 import { PauseMenu } from './ui/pause';
 import { TravelScreen } from './ui/travel';
 import { blockIcon, BlockIcons } from './ui/icons';
 import { GRAPHICS, isHandheld, loadSettings, saveSettings, terrainWorkers, toRenderSettings, type Settings } from './settings';
-import { AutoQuality, canvasRatio, savedQuality, saveQuality, type Look } from './quality';
+import { AutoQuality, canvasRatio, detailScale, savedQuality, saveQuality, type Look } from './quality';
 import type { BlockRef, IconRef, ItemDefinition, ItemStack, PadAction, PadButton, SharedDefinition, Vec3 } from './api/types';
 import type { Client, ClientDefinition, ClientEvent, ClientGame, ClientTrace, GameEntry, Me } from './api/client';
 import { ClientRuntime } from './client/api/client';
 import { FirstPersonLayer } from './client/api/view';
 import { ClientHudService } from './client/api/hud';
 import { SceneService } from './client/api/scene';
+import { MeshBatches } from './client/api/mesh-batches';
 
 type Mode = 'title' | 'playing' | 'paused' | 'picker' | 'console';
 
@@ -80,7 +85,7 @@ type Mode = 'title' | 'playing' | 'paused' | 'picker' | 'console';
  * What a game's runtime hands the next when switching games in place: the home page, and the
  * renderer with its textures (the WebGL context and compiled shaders don't need redoing).
  */
-interface Carry {
+export interface Carry {
   title: HomeScreen;
   /** The renderer and its textures (none: a game that ran in a frame left them; a new one's made). */
   renderer?: Renderer;
@@ -174,6 +179,8 @@ export class Runtime {
   private disposed = false;
   /** The game's client code (its kits and frame) on this screen. */
   private client!: ClientRuntime;
+  private sceneService!: SceneService;
+  private batches!: MeshBatches;
   private clientStarted = false;
   private switching = false;
   /** Set by the app: told of each new runtime (a switch makes one). */
@@ -184,7 +191,9 @@ export class Runtime {
   /** `hud.highlight`: the outline and break cracks on one block. */
   private highlight = new BlockHighlight();
   private blockIcons = new BlockIcons(() => undefined);
+  private missingIcons = new Set<BlockRef>();
   private particles!: Particles;
+  private weather?: WeatherField;
   private hud!: Hud;
   private gameHud!: GameHud;
   /** The F3 overlay, `__game.debugInfo()` and `__game.dev`. */
@@ -319,7 +328,11 @@ export class Runtime {
   private showTitle() {
     const { def, link, room } = this;
     const keys = this.input.keysFor;
-    const online = { server: new URL(link.url).origin, game: def.id, room, onRoom: def.instances ? (own: boolean) => this.switchGame(def.id, own ? newRoomCode() : null) : undefined };
+    const online = {
+      server: new URL(link.url).origin, game: def.id, room,
+      onRoom: def.instances ? (own: boolean) => this.switchGame(def.id, own ? newRoomCode() : null) : undefined,
+      onVisit: (to: import('./community').Destination) => this.switchGame(to.game, to.room ?? null, false, undefined, 0, to.shard),
+    };
     const uploaded = !!packagedVersion([...this.games, ...this.hidden].find((g) => g.meta.id === def.id));
     this.title.show({ current: def.id, title: def.title, onPlay: () => this.play(), onPick: (id) => this.switchGame(id), controls: def.controls, pad: padHints(def, this.walker, keys), touch: touchHints(touchButtons(def, this.walker, keys, this.walker), this.walker, this.walker), walks: this.walker, keys: { bound: this.settings.keys, game: keys }, online, uploaded, quiet: !!this.carried?.resume });
   }
@@ -334,66 +347,54 @@ export class Runtime {
    * opens; the home page shows it loading meanwhile.
    */
   static async start(canvas: HTMLCanvasElement, ui: HTMLElement, games: GameEntry[], hidden: GameEntry[] = [], carried: Carry | null = null): Promise<Runtime | null> {
-    const url = new URL(location.href);
-    const given = url.searchParams.get('server');
-    // A server (then as a build with one), or one game's address on it.
-    const base = given ? (Runtime.gameAddress(given) ? null : given.replace(/\/+$/, '')) : Runtime.defaultServer();
-    // With no game asked for, the one they played last (if it's still to be had), so the home page
-    // opens where they left off; else the first in the catalog.
-    const picked = url.searchParams.get('game') ?? (base ? lastPlayed() : null);
-    // Development games open by id but aren't listed in the launcher (a server names one too:
-    // `?server=ws://host&game=highnoon`).
-    const find = (id: string | null) => [...games, ...hidden].find((g) => g.meta.id === id);
-    // A game this page wasn't built with may be one the server hosts built (uploaded: see
-    // client/packaged.ts), open by id; it stays in the catalog, not listed, while the page is open.
-    const fetchPackaged = async (origin: string, id: string) => {
-      const entry = await packagedEntry(origin, id).catch((err: unknown) => (console.warn(err), null));
-      if (entry && !find(id)) hidden.push(entry);
-      return entry;
-    };
-    if (picked && !find(picked) && base) await fetchPackaged(webOrigin(base), picked);
-    let listed = find(picked) ?? games[0];
-    const room = url.searchParams.get('room');
-    let own = room && listed.meta.instances && ROOM_CODE.test(room) ? room : null;
-    // An invite link into a copy of the public game (started while it was full) names the copy.
-    let shard = own ? 0 : Number(url.searchParams.get('shard')) || 0;
+    const selection = await selectGame(canvas, ui, games, hidden, carried);
+    return selection ? Runtime.enter(selection) : null;
+  }
+
+  static async enter(selection: Selection): Promise<Runtime | null> {
+    const { canvas, ui, games, hidden, carried, title, frame, base, given, find, fetchPackaged } = selection;
+    let { listed, own, shard } = selection;
     const address = () => (base ? `${base}/${listed.meta.id}${own ? `/${own}` : shard > 1 ? `?shard=${shard}` : ''}` : given);
-    if (!address()) throw new Error('No game server to play on: open with ?server=ws://host:port, or build with VITE_GAME_SERVER.');
-    // The home page at once, showing the game loading (it stays up when switching games).
-    const title = carried?.title ?? new TitleScreen(ui, games.map((g) => g.meta), (id) => find(id)?.meta);
-    // Uploaded games the server lists join the catalog (after the page's own), as the home page finds them.
-    title.onListed = (entries) => {
-      for (const e of entries) {
-        if (games.some((g) => g.meta.id === e.id)) continue;
-        const at = hidden.findIndex((g) => g.meta.id === e.id);
-        if (at >= 0) hidden.splice(at, 1);
-        games.push(entryOf(e));
-      }
-    };
-    title.select(listed.meta.id, listed.meta.title, !!carried?.resume);
-    // What an error report says (client/errors.ts): where to send it, the game on screen.
-    if (base) errorContext.server = webOrigin(base);
-    errorContext.game = listed.meta.id;
-    errorContext.version = packagedVersion(listed) ?? null;
     // An uploaded game, on a page that runs those in a sandboxed frame: the frame takes it from here.
-    if (Runtime.frames && base && packagedVersion(listed)) {
+    if (Runtime.frames && frame) {
+      cancelOpening();
       if (carried?.resume) {
         Runtime.landed(carried);
         title.select(listed.meta.id, listed.meta.title);
       }
-      Runtime.frames({ id: listed.meta.id, version: packagedVersion(listed), room: own, shard, server: base, carry: carried ?? { title }, canvas, ui, games, hidden });
+      Runtime.frames(frame);
       return null;
     }
-    // Its client code loads while the connection opens (a server's own address names the game
-    // only in its welcome).
-    let early = base ? listed.load() : null;
-    early?.catch(() => {});
+    // Compile once and prepare the selected built-in's map while the room starts.
+    // Uploaded packages stay in their frame and the welcome still pins their version.
+    const engineReady = loadEngine();
+    engineReady.catch(() => {});
+    Sfx.prepare();
+    let superseded = false;
+    const preload = (entry: GameEntry) => {
+      if (!base) return null;
+      const task = entry.load().then((game) => ({
+        game,
+        terrain: superseded || packagedVersion(entry) ? undefined : prepareTerrain(game.shared),
+      }));
+      // A refused connection may never consume the result.
+      task.catch(() => {});
+      return task;
+    };
+    let early = preload(listed);
     // Turned away (the game's full, the server's busy or out of reach): the home page says so and
     // tries again, less often as it goes on, unless another game's picked meanwhile.
     let link: SocketLink | null = null;
     for (let wait = 5; !link; ) {
       try {
-        link = await SocketLink.connect(await Runtime.ticketed(address()!, listed.meta.id));
+        const hub = base && !carried?.resume && title instanceof TitleScreen ? title : null;
+        const opened = await Runtime.openRoom(hub, address()!, listed.meta.id);
+        if (typeof opened === 'string') {
+          superseded = true;
+          Runtime.switchTo(opened, null, canvas, ui, games, hidden, carried ?? { title });
+          return null;
+        }
+        link = opened;
       } catch (err) {
         // Turned away for good (no such game, or one an update broke): the home page says why, and
         // another game may be picked (a fresh start, on the first page; switching games handles its own).
@@ -432,8 +433,7 @@ export class Runtime {
           Runtime.frames({ id: entry.meta.id, version: packagedVersion(entry), room: null, shard: 0, server: base, carry: carried ?? { title }, canvas, ui, games, hidden });
           return null;
         }
-        early = base ? entry.load() : null;
-        early?.catch(() => {});
+        early = preload(entry);
       }
     }
     // The page's address names the game, and the copy of its public game it's in (none in the
@@ -446,6 +446,8 @@ export class Runtime {
       history.replaceState(null, '', at);
     }
     let game: ClientGame;
+    let module: WebAssembly.Module;
+    let terrain: ReturnType<typeof prepareTerrain> | undefined;
     try {
       const w = link.welcome;
       let entry = find(w.game) ?? (await fetchPackaged(webOrigin(link.url), w.game));
@@ -461,13 +463,34 @@ export class Runtime {
       if (!entry) throw new Error(`The server is running "${link.welcome.game}", which this client doesn't have.`);
       errorContext.game = w.game;
       errorContext.version = w.package?.version ?? null;
-      game = await (entry === listed && early ? early : entry.load());
+      // A direct ?server=ws://host/game address can reveal an uploaded
+      // game only in its welcome. Hand it off before evaluating any code.
+      if (Runtime.frames && packagedVersion(entry)) {
+        link.close();
+        Runtime.landed(carried);
+        const server = new URL(link.url).origin;
+        const at = new URL(location.href);
+        at.searchParams.set('game', w.game);
+        if (!base) at.searchParams.set('server', server);
+        history.replaceState(null, '', at);
+        title.select(w.game, entry.meta.title);
+        Runtime.frames({
+          id: w.game, version: packagedVersion(entry), server,
+          room: w.room && w.room !== 'public' ? w.room : null, shard: w.shard ?? 0,
+          canvas, ui, games, hidden, carry: carried ?? { title },
+        });
+        return null;
+      }
+      if (entry === listed && early) ({ game, terrain } = await early);
+      else game = await entry.load();
+      if (!carried && !w.package && !game.shared.player?.model && canWarmAssets()) prepareCharacterWorker();
+      module = await engineReady;
     } catch (err) {
       link.close();
       throw err;
     }
     const rt = new Runtime(canvas, ui, game.shared, game.client, games, hidden, link, title, carried);
-    await rt.init();
+    await rt.init(module, terrain);
     if (!rt.switching) Runtime.onStart?.(rt);
     return rt;
   }
@@ -478,6 +501,8 @@ export class Runtime {
    */
   static resumePreview = false;
   static previewError?: (err: unknown) => void;
+  /** One-shot Studio readback. Consume synchronously before the WebGL drawing buffer clears. */
+  afterPreviewDraw?: () => void;
   static frames: ((o: FrameOpen) => void) | null = null;
 
   /** What's on screen on the way to another room of the game being played (`rooms.go`), in place of the home page. */
@@ -499,6 +524,22 @@ export class Runtime {
    */
   static ticket: ((game: string) => Promise<string | null>) | null = null;
 
+  /** A newer selection in the hub wins while the first room is still starting. */
+  private static async openRoom(hub: TitleScreen | null, address: string, id: string): Promise<SocketLink | string> {
+    const opening = new AbortController();
+    if (hub) hub.onOpeningPick = (next) => {
+      if (next !== id) opening.abort(next);
+    };
+    try {
+      return await connectRoom(await Runtime.ticketed(address, id), opening.signal);
+    } catch (err) {
+      if (opening.signal.aborted) return opening.signal.reason;
+      throw err;
+    } finally {
+      if (hub) hub.onOpeningPick = null;
+    }
+  }
+
   /** A game's socket address with a room ticket on, if there's a way to get one. */
   private static async ticketed(address: string, game: string): Promise<string> {
     const ticket = await Runtime.ticket?.(game);
@@ -506,27 +547,6 @@ export class Runtime {
     const url = new URL(address);
     url.searchParams.set('ticket', ticket);
     return url.href;
-  }
-
-  /**
-   * The server when the page doesn't name one: the build's (`VITE_GAME_SERVER`), else in
-   * development the local one `npm run dev` runs (on this page's host; `VITE_DEV_GAME_PORT`).
-   */
-  private static defaultServer(): string | null {
-    const built = (import.meta.env.VITE_GAME_SERVER as string | undefined)?.replace(/\/+$/, '');
-    if (built) return built;
-    if (!import.meta.env.DEV) return null;
-    const port = (import.meta.env.VITE_DEV_GAME_PORT as string | undefined) ?? '8787';
-    return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:${port}`;
-  }
-
-  /** A `?server=` naming one game on a server (`ws://host/sandbox`), not the server. */
-  private static gameAddress(server: string): boolean {
-    try {
-      return new URL(server).pathname.replace(/\/+$/, '') !== '';
-    } catch {
-      return false;
-    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -537,10 +557,8 @@ export class Runtime {
     return blockIdOf(this.registry, b);
   }
 
-  private async init() {
+  private async init(module: WebAssembly.Module, terrain?: ReturnType<typeof prepareTerrain>) {
     const def = this.def;
-    this.progress(0.02, 'Compiling WebAssembly engine…');
-    const module = await loadEngine();
     // The game's own blocks (with the ids a server gave them, if it said), before anything that
     // needs to know them: the registry, the terrain workers, the world.
     this.blocks = gameBlocks(def, this.link.welcome.blocks);
@@ -549,12 +567,12 @@ export class Runtime {
     const destructible = def.world?.destructible;
     this.carving = destructible ? { ids: destructibleIds(this.registry, destructible), above: destructible.above ?? -1 } : null;
     this.progress(0.06, 'Generating textures…');
-    const worldCfg = worldGenConfig(def, (b) => this.blockId(b));
+    const worldCfg = worldGenConfig(def, (b) => this.blockId(b), terrain);
     // Each worker needs its own WebAssembly memory. Leave CPU time for rendering and input.
     const workers = terrainWorkers(navigator.hardwareConcurrency, this.handheld, this.settings.performanceMode);
     const poolPromise = WorkerPool.create(module, this.seed, workers, worldCfg, this.blocks.json);
     // The game's own block textures after the built-in ones (images fetched meanwhile).
-    const own = this.blocks.textures.length ? { ...(await paintGameTextures(this.blocks.textures, builtinTextures(), this.blocks.textureNames)), key: this.blocks.textureKey } : undefined;
+    const own = this.blocks.textures.length && this.carried?.textures?.key !== this.blocks.textureKey ? { ...(await paintGameTextures(this.blocks.textures, builtinTextures(), this.blocks.textureNames)), key: this.blocks.textureKey } : undefined;
 
     // The renderer and block textures carry over from the previous game, if there was one (the
     // textures only if its own blocks were this one's).
@@ -590,8 +608,6 @@ export class Runtime {
     this.renderer.uniforms.uVoid.value = floating ? (def.world?.lighting?.aboveClouds ? 2 : 1) : 0;
     this.graphics = new EntityGraphics(this.renderer.uniforms);
     this.graphics.gltf.renderer = this.renderer.gl;
-    // Model files the game names (glTF props and figures): fetched at once, so they're here by play.
-    this.content.onModelFile((url) => this.graphics.gltf.load(url));
     this.loadEntityAtlas();
 
     this.pool = await poolPromise;
@@ -601,6 +617,10 @@ export class Runtime {
     if (this.switching) return;
     this.chunks = new ChunkManager(this.pool, this.renderer, biome, this.viewDistance(this.settings));
     this.chunks.occlusion = this.settings.occlusion;
+    // Generate around the host's actual spawn while the catch-up message is
+    // still in flight. Apply pending edits before meshing or enabling Play.
+    const spawn = this.link.welcome.spawn;
+    this.chunks.update(spawn.x, spawn.z, -Math.sin(spawn.yaw), -Math.cos(spawn.yaw), 'prefetch');
     const world = this.chunks.world;
 
     this.particles = new Particles((x, y, z) => {
@@ -621,10 +641,10 @@ export class Runtime {
     });
     this.blockIcons = icons;
     this.hud = new Hud(this.ui, this.registry, icons);
-    this.gameHud = new GameHud(this.ui, (ref) => this.iconOf(ref, 96), (index) => {
+    this.gameHud = new GameHud(this.ui, (ref) => this.iconOf(ref, 96), (index, current) => {
       const outfit = def.wardrobe?.[index];
-      if (outfit) return this.outfitPicture(uniformOver(def.uniform, outfit.uniform));
-      return index === 0 && def.uniform ? this.outfitPicture(def.uniform) : '';
+      const uniform = outfit ? uniformOver(def.uniform, outfit.uniform) : index === 0 ? def.uniform : undefined;
+      return uniform ? this.portraits.request(avatarLook(this.title.avatar(), uniform), current, outfit?.portrait) : '';
     });
     this.gameHud.onHighlight = (at, progress) => this.setHighlight(at, progress);
     // Markers and radar blips that follow things: where this screen draws them, every frame.
@@ -658,9 +678,13 @@ export class Runtime {
       // (The game shutting down takes its screens with it: nothing to capture the mouse for. Leaving
       // by a button on one, a click the browser still counts, captured it on the way to the home page.)
       if (this.disposed) return;
-      if (open) this.input.unlock();
-      // Closed by a button click: grab the mouse again (needs a user gesture), or give the controller the game back.
-      else if (this.mode === 'playing' && !this.free && (this.input.device !== 'mouse' || navigator.userActivation?.isActive)) this.input.lock();
+      if (open) return this.input.unlock();
+      // The server can close one menu and open another in the same update.
+      // Give the replacement a chance to mount before requesting pointer lock.
+      queueMicrotask(() => {
+        if (this.disposed || this.mode !== 'playing' || this.free || this.gameHud.screenOpen) return;
+        if (this.input.device !== 'mouse' || navigator.userActivation?.isActive) this.input.lock();
+      });
     };
     this.gameHud.onCrosshair = (v) => this.hud.setCrosshair(v);
     this.gameHud.player = this.playerId;
@@ -705,12 +729,14 @@ export class Runtime {
     // Every cosmetic on the platform (the platform's own and each game's), for what players wear.
     const cosmetics = new WearCatalog([...this.games, ...this.hidden].map((g) => g.meta), (id) => cosmeticGame(webOrigin(this.link.url), id));
     this.entityView.cosmetic = (id) => cosmetics.get(id);
+    this.batches = new MeshBatches(this.renderer.entityScene);
     this.pickupView = new PickupView({
+      batches:this.batches,
       graphics: this.graphics,
       scene: this.renderer.entityScene,
       fxScene: this.renderer.fxScene,
       content: this.content,
-      blockModel: (block, size) => this.propView.localCube(block, size),
+      blockModel: (block, size) => this.propView.localCube(this.iconBlock(block) === undefined ? 'stone' : block, size),
     });
 
     this.view = new PlayerCamera(this.camera);
@@ -818,6 +844,14 @@ export class Runtime {
     };
     this.pause = new PauseMenu(this.ui, this.settings, pauseGame, this.input.keysFor, (s) => this.applySettings(s), () => this.resume());
     this.pause.onTime = (t) => this.link.send({ t: 'env', time: t });
+    this.pause.gestures.onSelect = (action) => {
+      if (this.mode !== 'paused') return;
+      this.resume();
+      void this.request<{ ok: boolean; text: string }>({ t: 'exec', line: '/emote ' + action.key }).then((r) => {
+        if (!r.ok) this.commandBar.print(r.text, 'error');
+        else if (this.hudVisible && !this.view.thirdPerson) this.pause.gestures.confirm(action);
+      });
+    };
     this.gameHud.onAchievements = (earned, kept) => this.pause.setAchieved(earned, kept);
     this.gameHud.paused = () => this.mode === 'paused';
     this.pause.onRestart = () => {
@@ -829,7 +863,8 @@ export class Runtime {
     this.pause.onExit = () => this.exit();
 
     this.hooks = {
-      shadowCull: (vp) => this.chunks.applyShadowVisibility(vp, this.camera.position, this.renderer.settings.shadowDistance),
+      prepareGraphics: (native) => this.chunks.prepareGraphics(native),
+      shadowCull: (vp) => this.chunks.applyShadowVisibility(vp, this.camera, this.renderer.settings.shadowDistance),
       mainCull: () => this.chunks.applyMainVisibility(this.camera),
     };
 
@@ -890,11 +925,14 @@ export class Runtime {
     const view = this.view;
     const input = this.input;
     const worldCamera = this.camera;
+    const sceneryDetail = () => detailScale(this.canvas.height, worldCamera.fov, this.settings.performanceMode);
     const renderer = this.renderer;
     const taken = this.taken;
     const settings = () => this.settings;
+    const environment = this.env;
     const walker = this.walker;
     this.clientHud = new ClientHudService(this.hud, this.gameHud, def.hud?.theme, { open: (pane) => this.openPause(pane), isOpen: () => this.mode === 'paused' });
+    this.sceneService = new SceneService(renderer.entityScene, this.graphics, this.content.items, this.propView, this.life.signal, this.batches);
     this.client = new ClientRuntime(this.def, this.clientDef, {
       services: {
         // First person.
@@ -903,7 +941,7 @@ export class Runtime {
         figures: this.entityView.figures,
         // HUD and effects.
         hud: this.clientHud,
-        scene: new SceneService(renderer.entityScene, this.graphics, this.content.items, this.propView, this.life.signal),
+        scene: this.sceneService,
         // Replays.
         replay: this.replays.service(),
         // The game's rooms.
@@ -922,6 +960,10 @@ export class Runtime {
           get fogEnd() {
             return renderer.fogEnd;
           },
+          get detailScale() {
+            return sceneryDetail();
+          },
+          toggleOrbit: () => view.toggleOrbit(),
           get zoom() {
             return view.aimZoom;
           },
@@ -975,6 +1017,17 @@ export class Runtime {
           },
         },
         world: {
+          get timeOfDay(){ return environment.time; },
+          weather: (effect) => {
+            if (!effect) {
+              this.weather?.dispose();
+              this.weather=undefined;
+              return;
+            }
+            if (this.life.signal.aborted) return;
+            this.weather ??= new WeatherField(renderer.fxScene,(x,z,n)=>world.surface_patch(x,z,n));
+            this.weather.configure(effect);
+          },
           blockAt: (x, y, z) => this.registry.blocks[this.chunks.world.get_block(Math.floor(x), Math.floor(y), Math.floor(z))]?.name ?? 'air',
           raycast: (from, dir, max) => {
             const h = flying.hit(from.x, from.y, from.z, dir.x, dir.y, dir.z, max);
@@ -1044,6 +1097,9 @@ export class Runtime {
     if (name === '$debris') {
       const [x, y, z, id] = data as [number, number, number, number];
       this.debris.broken(x, y, z, id);
+    } else if (name === '$propVisibility') {
+      const [id, visible] = data as [number, boolean];
+      this.propView.setVisible(id, visible);
     } else if (name === '$reset') {
       // A restart: everything the game put on screen goes (a replay too).
       this.replays.end(false);
@@ -1229,6 +1285,15 @@ export class Runtime {
     const rejoin = () => this.switchGame(this.def.id, this.room, this.mode !== 'title', 'Connection lost. Rejoining…', REJOIN_TRIES);
     const meant = code >= 4000;
     if (!meant && performance.now() - this.connected > STEADY) return rejoin();
+    if (this.mode === 'title') {
+      // The game HUD is hidden behind the hub here, including its reconnect button.
+      this.switching = true;
+      const carry = this.shutdown();
+      Runtime.landed(this.carried);
+      this.title.failed(reason || 'The room disconnected while loading.', (next) =>
+        Runtime.switchTo(next, null, this.canvas, this.ui, this.games, this.hidden, carry));
+      return;
+    }
     this.input.unlock();
     this.gameHud.screen({
       title: 'Disconnected',
@@ -1256,16 +1321,20 @@ export class Runtime {
    * Another game, in place: the home page stays (showing it picked at once), the world fades
    * out, this game shuts down and the next starts, fading in when its world is ready.
    */
-  private switchGame(id: string, room: string | null = null, resume = false, saying?: string, tries = 0) {
+  private switchGame(id: string, room: string | null = null, resume = false, saying?: string, tries = 0, shard?: number) {
     if (this.switching) return;
     this.switching = true;
     this.canvas.classList.add('fading');
-    window.setTimeout(() => {
+    const change = () => {
       const carry = this.shutdown();
       carry.resume = resume;
       carry.tries = tries;
-      Runtime.switchTo(id, room, this.canvas, this.ui, this.games, this.hidden, carry);
-    }, 260);
+      Runtime.switchTo(id, room, this.canvas, this.ui, this.games, this.hidden, carry, shard);
+    };
+    // The hub already covers the canvas. Start the next request at the end of
+    // this event, keeping the fade for travel out of a live game.
+    if (this.mode === 'title' && !resume) queueMicrotask(change);
+    else window.setTimeout(change, 260);
     const meta = [...this.games, ...this.hidden].find((g) => g.meta.id === id)?.meta;
     // A move within the game (`rooms.go`): not by way of the home page, which stays away.
     if (resume) {
@@ -1276,17 +1345,18 @@ export class Runtime {
   }
 
   /** Start another game (or room) on the page the last one left (the home page stays up throughout). */
-  private static switchTo(id: string, room: string | null, canvas: HTMLCanvasElement, ui: HTMLElement, games: GameEntry[], hidden: GameEntry[], carry: Carry) {
+  private static switchTo(id: string, room: string | null, canvas: HTMLCanvasElement, ui: HTMLElement, games: GameEntry[], hidden: GameEntry[], carry: Carry, shard?: number) {
     const url = new URL(location.href);
     // Back to the same public game: the same copy of it, if it still has a place.
-    if (url.searchParams.get('game') !== id || room) url.searchParams.delete('shard');
+    if (url.searchParams.get('game') !== id || room || shard !== undefined) url.searchParams.delete('shard');
+    if (!room && shard && shard > 1) url.searchParams.set('shard', String(shard));
     url.searchParams.set('game', id);
     if (room) url.searchParams.set('room', room);
     else url.searchParams.delete('room');
     for (const p of ['seed', 'name']) url.searchParams.delete(p);
     // A server stays (any game on it); one game's address doesn't.
     const server = url.searchParams.get('server');
-    if (server && Runtime.gameAddress(server)) url.searchParams.delete('server');
+    if (server && gameAddress(server)) url.searchParams.delete('server');
     history.replaceState(null, '', url);
     carry.title.select(id, [...games, ...hidden].find((g) => g.meta.id === id)?.meta.title, !!carry.resume);
     Runtime.start(canvas, ui, games, hidden, carry).catch((err: unknown) => {
@@ -1303,6 +1373,7 @@ export class Runtime {
    */
   private shutdown(): Carry {
     this.disposed = true;
+    this.portraits.dispose();
     this.client?.dispose();
     this.clientHud?.dispose();
     this.life.abort();
@@ -1314,6 +1385,8 @@ export class Runtime {
     this.pickupView?.clear();
     this.propView?.clear();
     this.fx?.clear();
+    this.weather?.dispose();
+    this.weather=undefined;
     const r = this.renderer;
     for (const o of [this.particles?.points, this.highlight.object]) {
       if (!o) continue;
@@ -1331,6 +1404,7 @@ export class Runtime {
       r.overlay = null;
     }
     this.graphics?.dispose();
+    r.clearScene();
     this.sfx.close();
     this.unTheme();
     this.gameHud?.closeScreens();
@@ -1349,17 +1423,48 @@ export class Runtime {
     Runtime.travel?.progress(fraction, text);
   }
 
+  /**
+   * Props and entities on screen request their own models during sync. Leave
+   * the unused roster (other levels, outfits and species) off the startup path.
+   * After a short dwell, trickle those in, yielding to anything actually in view.
+   */
+  private warmModels() {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (connection?.saveData || this.settings.performanceMode) return;
+    const queue = new Set<string>();
+    let timer: number | undefined;
+    const next = () => {
+      timer = undefined;
+      if (this.disposed || this.switching) return;
+      const library = this.graphics.gltf;
+      if (!library.pending) {
+        for (const url of queue) {
+          queue.delete(url);
+          library.load(url);
+          if (library.pending) break;
+        }
+      }
+      if (queue.size) timer = window.setTimeout(next, 80);
+    };
+    this.content.onModelFile((url) => {
+      queue.add(url);
+      timer ??= window.setTimeout(next, 500);
+    });
+    this.life.signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+  }
+
   /** The title screen's progress: the terrain around the player (the host placed them) meshed. */
   private updateReadiness() {
     const s = this.mine(this.frameData);
     if (this.worldReady || !s || !this.hostReady) return;
-    const ready = this.chunks.readiness(s.x, s.z, Math.min(this.viewDistance(this.settings), 6));
+    const ready = this.chunks.readiness(s.x, s.z, Math.min(this.viewDistance(this.settings), START_RADIUS));
     const models = this.graphics.gltf.pending;
     const fraction = 0.1 + 0.9 * ready * (models ? 0.97 : 1);
     this.progress(fraction, ready < 1 ? `Generating terrain… ${Math.round(ready * 100)}%` : models ? `Loading models… ${models} to go` : 'Ready');
     if (ready >= 0.999 && !models) {
       this.worldReady = true;
       this.title.setReady();
+      this.warmModels();
       if (Runtime.resumePreview) {
         Runtime.resumePreview = false;
         this.beginPlay();
@@ -1417,6 +1522,8 @@ export class Runtime {
 
   private onLockChange(locked: boolean) {
     if (locked) {
+      // A request can also complete after a later message opened a screen.
+      if (this.mode === 'playing' && this.gameHud.screenOpen) return this.input.unlock();
       if (this.mode === 'title') this.beginPlay();
       this.pause.hide();
       this.picker?.hide();
@@ -1427,6 +1534,8 @@ export class Runtime {
   /** The pause menu up, at how to play or the settings. */
   private showPause(pane: 'help' | 'settings') {
     this.mode = 'paused';
+    const me = this.frameData?.players.find(p => p.id === this.playerId);
+    this.pause.gestures.show(this.avatars.gestures(me));
     this.pause.setPlayers((this.frameData?.players ?? []).map((p) => ({ name: p.name, bot: p.bot, me: p.id === this.playerId })));
     this.pause.show(this.frameData?.time ?? 0, pane);
   }
@@ -1574,22 +1683,20 @@ export class Runtime {
   // The local player's HUD and hand, from the frame
   // ---------------------------------------------------------------------------------------------
 
-  private readonly portraits = new Map<string, string>();
+  private readonly portraits = new OutfitPictures();
 
-  /** Static portraits use the Locker's light and framing. Keep only this game's recent pictures. */
-  private outfitPicture(uniform: Uniform) {
-    const look = avatarLook(this.title.avatar(), uniform);
-    const key = characterUrl(look);
-    const hit = this.portraits.get(key);
-    if (hit !== undefined) return hit;
-    const canvas = document.createElement('canvas');
-    canvas.width = 172;
-    canvas.height = 240;
-    const shown = characterView().draw(canvas, look, [], { yaw: .32 });
-    const picture = shown ? canvas.toDataURL() : '';
-    if (this.portraits.size >= 32) this.portraits.delete(this.portraits.keys().next().value!);
-    this.portraits.set(key, picture);
-    return picture;
+  /** Missing block art must not interrupt a menu update. World edits still
+   * require valid blocks. Limit warnings for imported games with bad icons. */
+  private iconBlock(ref: BlockRef) {
+    if (this.missingIcons.has(ref)) return;
+    try {
+      const id = this.blockId(ref);
+      if (this.registry.blocks[id]) return id;
+    } catch { /* Keep the menu usable when a pack was removed. */ }
+    if (this.missingIcons.size < 64) {
+      this.missingIcons.add(ref);
+      console.warn('Using a placeholder for a missing block icon', ref);
+    }
   }
 
   /** The icon an item shows: its sprite, its block, or a picture of its model (as this screen has it: its look over the server's). */
@@ -1604,9 +1711,12 @@ export class Runtime {
   private iconOf(ref: IconRef, size: number): string {
     const icon = resolveIcon(ref, (id) => this.content.items.get(id));
     if (!icon) return '';
-    if (typeof icon === 'object' && 'block' in icon) return this.blockIcons.get(this.blockId(icon.block)) ?? '';
+    if (typeof icon === 'object' && 'block' in icon) {
+      const id = this.iconBlock(icon.block);
+      return id === undefined ? this.graphics.icon(PLACEHOLDER_ICON, size) : this.blockIcons.get(id) ?? '';
+    }
     if (typeof icon === 'object' && 'gltf' in icon && icon.uniform) {
-      return this.outfitPicture(icon.uniform) || this.graphics.gltf.icon(icon.gltf, size, icon.view);
+      return this.portraits.draw(avatarLook(this.title.avatar(), icon.uniform)) || this.graphics.gltf.icon(icon.gltf, size, icon.view);
     }
     return this.graphics.icon(icon, size);
   }
@@ -1692,7 +1802,10 @@ export class Runtime {
     this.shown.held = heldKey;
     if (!def) return this.held.holdNothing();
     // Looks like a block: held as a little cube of it.
-    if (typeof def.icon === 'object' && 'block' in def.icon) return this.holdBlock(this.blockId(def.icon.block), stack!.item, def);
+    if (typeof def.icon === 'object' && 'block' in def.icon) {
+      const id = this.iconBlock(def.icon.block);
+      return id === undefined ? this.held.holdNothing() : this.holdBlock(id, stack!.item, def);
+    }
     if (!this.held.holdItem(stack!.item, def)) {
       // Its model's file is still coming: nothing in hand yet, and look again next frame.
       this.shown.held = '';
@@ -1860,7 +1973,7 @@ export class Runtime {
     // goes with the next controls sent. (A weapons-locked freeze: they don't answer here either, so
     // nothing is sent to be refused.)
     const latest = this.walker && this.itemMode ? this.mine(this.frameData) : undefined;
-    if (latest) this.kitControls(dt, active && !latest.locked && !latest.dead && !latest.vehicle, latest.dead);
+    if (latest) this.kitControls(dt, active && !latest.locked && !latest.dead && !latest.vehicle, latest.dead, inGame && spectating);
     // The server keeps its own clock: it gets the controls every frame, numbered, with how long
     // they lasted: walking and vehicles move at once here (prediction), and the server moves them
     // input by input, the same way.
@@ -1874,7 +1987,6 @@ export class Runtime {
     this.link.send({ t: 'input', input, seq, dt });
     const f = this.playback.sample() ?? this.frameData;
     if (f) this.shownT = f.t;
-    this.updateReadiness();
     const played = this.mine(f);
     // A clip our own abilities started plays on our figure at once, numbered as the host will
     // number it (so its arrival doesn't start it again); gone once the host's word is in.
@@ -1895,6 +2007,7 @@ export class Runtime {
     }
 
     this.env.time = f.time;
+    this.env.overcast = this.weather?.overcast ?? 0;
     this.env.paused = true;
     this.env.update(dt);
     // A replay playing (`game.replay.show`): its frame is drawn in place of the live one, through
@@ -1956,7 +2069,9 @@ export class Runtime {
     // (A replay's player is drawn while client code has the camera away from their eyes. While its
     // first frame stands still, so do the figures, exactly as it has them.)
     const avatars = () => (rp ? this.avatars.frames(shown, eyes ?? me, rp.follow, false, this.taken.hidesHands) : this.avatars.frames(f, me, this.playerId));
-    this.entityView.sync(shown.players.length > 1 || (!rp && (this.view.thirdPerson || typeof me.vehicle?.seat === 'number')) || (rp && this.taken.hidesHands) ? [...shown.entities, ...avatars()] : shown.entities, shown.projectiles, dt, started, shown.t, !!rp?.holding);
+    const showAvatars = shown.players.length > 1 || (!rp && (this.view.thirdPerson || typeof me.vehicle?.seat === 'number')) || (rp && this.taken.hidesHands);
+    this.entityView.sync(showAvatars ? [...shown.entities, ...avatars()] : shown.entities,
+      shown.projectiles, dt, started, shown.t, !!rp?.holding, this.settings.performanceMode);
     // A controller rumbles when we're hurt.
     if (me.health < this.lastHealth && this.lastHealth > 0 && this.input.device === 'pad' && this.settings.vibration) rumble(0.55, 0.3, 170);
     // (A phone buzzes, where it can: Android.)
@@ -1966,13 +2081,18 @@ export class Runtime {
     // Our own vehicle's model where prediction has it, not where the (older) frame does.
     const own = !rp && this.vehicles.active && this.vehicles.prop !== null ? new Map([[this.vehicles.prop, this.vehicles.pose()]]) : undefined;
     this.propView.sync(shown.props, dt, { clock: shown.clock, me: rp ? null : this.playerId, inputTime: (seq) => this.inputTimes.get(seq) ?? null, now: now / 1000, camera: this.camera.position }, own);
+    if (this.clientDef.showcase) this.propView.showcase(this.mode === 'title' && this.worldReady ? this.clientDef.showcase : undefined, dt);
     // (In a replay, its player's hands and what they hold; our own HUD stays ours.)
     this.showPlayer(eyes ?? me, !rp);
 
-    if (this.walker && !ride && !rp && !this.taken.active) {
+    // A client-controlled camera is placed *after* the game's frame hook.
+    // While it is active, defer streaming until its actual pose is known.
+    // Keep the initial spawn loaded until Play is ready.
+    const cinematic = this.taken.active && this.worldReady;
+    if (this.walker && !ride && !rp && !cinematic) {
       this.view.viewDirection(this.dir);
       this.chunks.update(me.x, me.z, this.dir.x, this.dir.z, !this.worldReady);
-    } else {
+    } else if (!cinematic) {
       this.camera.getWorldDirection(this.dir);
       this.chunks.update(this.camera.position.x, this.camera.position.z, this.dir.x, this.dir.z, !this.worldReady);
     }
@@ -1996,31 +2116,39 @@ export class Runtime {
     // of the game watching sees only the game, or in third person).
     const alive = rp ? !!eyes && !eyes.dead : this.walker && this.mode !== 'title' && !me.dead && !me.spectating;
     const firstPerson = rp ? !eyes?.vehicle : !me.vehicle && !this.view.thirdPerson;
-    const shownBefore = alive && this.taken.showHands(firstPerson);
+    const shownBefore = this.hudVisible && alive && this.taken.showHands(firstPerson);
     this.held.frame(this.camera.aspect, shownBefore);
     // The game's client code: its kits (the first-person view places the hand, the figures are
     // posed, ...), then its own frame. In a replay, `client.me` is the player it follows.
     if (!this.clientStarted) this.startClient(me);
     const mine = rp && eyes ? this.replays.me(eyes) : this.meOf(me, dt);
+    this.sceneService.beginFrame();
     this.client.frame(dt, mine);
     // A kit can take or release the camera this frame. Refresh visibility on
     // the transition, then light the arms from the final camera direction.
     this.taken.apply(this.camera, dt);
-    const shownAfter = alive && this.taken.showHands(firstPerson);
+    if (cinematic) {
+      this.camera.getWorldDirection(this.dir);
+      this.chunks.update(this.camera.position.x, this.camera.position.z, this.dir.x, this.dir.z, false, this.walker ? me : undefined);
+    }
+    const shownAfter = this.hudVisible && alive && this.taken.showHands(firstPerson);
     if (shownBefore !== shownAfter) this.held.visible = shownAfter;
     this.held.illuminate(this.env.sunDir);
     // (A wrapped world's copies round it now, where the world loads round the camera.)
     if (!(this.walker && !ride && !rp && !this.taken.active)) this.chunks.follow(this.camera.position.x, this.camera.position.z);
     // The figures as client code posed them (the figures kit), animated.
-    this.entityView.finish(this.settings.performanceMode);
+    this.entityView.finish();
     // The world's effects move on by the frame's time (what the client code made just now, too).
     this.particles.setLight(this.light);
     this.particles.update(dt);
+    this.weather?.update(this.camera.position,this.light,dt,this.settings.performanceMode || this.handheld);
     this.debris.update(dt, this.light);
     this.fx.update(dt);
     // The client code's late work, from where the eye is now (what's made here is drawn where it
     // starts: a shot's tracers leave the muzzle as it's drawn).
     this.client.late(dt);
+    // This frame has applied finished terrain and requested the visible models.
+    if (!this.worldReady) this.updateReadiness();
     if (this.gameHud.wantsLocal) this.gameHud.setLocal(this.localState(me));
     this.gameHud.holdScoreboard(this.mode === 'playing' && this.input.isDown('Tab'));
     // Camera effects: shake and the death tilt (which rights itself after a moment, for someone
@@ -2192,7 +2320,7 @@ export class Runtime {
    * reads them (what one `consume`s reads idle to the next), turns the view, and sends actions of
    * its kind with them.
    */
-  private kitControls(dt: number, active: boolean, dead: boolean) {
+  private kitControls(dt: number, active: boolean, dead: boolean, watching: boolean) {
     const input = this.input;
     const view = this.view;
     const keys = new Set<string>();
@@ -2210,7 +2338,7 @@ export class Runtime {
           return view.aim().pitch;
         },
         isDown: (code) => active && input.isDown(code) && !keys.has(code),
-        pressed: (code) => active && input.keyThisFrame(code) && !keys.has(code),
+        pressed: (code, includeSpectators) => (active || (watching && !!includeSpectators)) && input.keyThisFrame(code) && !keys.has(code),
         button: (b) => active && input.button(b) && !(buttons & (1 << b)),
         clicked: (b) => active && input.clickedThisFrame(b) && !(buttons & (1 << b)),
         consume: (what) => {
@@ -2296,7 +2424,19 @@ export class Runtime {
     const elapsed = t0 - this.lastDraw;
     if (elapsed >= interval) {
       this.lastDraw = t0;
-      this.renderer.render(this.camera, this.env, this.hooks, medium === 'water' ? 1 : medium === 'lava' ? 2 : 0);
+      const batches = this.batches;
+      try {
+        batches.begin(this.camera);
+        this.renderer.render(this.camera, this.env, this.hooks, medium === 'water' ? 1 : medium === 'lava' ? 2 : 0);
+      } finally {
+        batches.end();
+      }
+      if (this.mode === 'paused') this.pause.setRenderer(this.renderer.backend);
+      if (this.afterPreviewDraw) {
+        const sample = this.afterPreviewDraw;
+        this.afterPreviewDraw = undefined;
+        sample();
+      }
     }
     this.gameHud.update(dt, this.camera, window.innerWidth, window.innerHeight);
     const cpu = performance.now() - t0;
@@ -2345,6 +2485,22 @@ export class Runtime {
   /** What's on screen: the game, the mode, whether the world's ready, this player's state, chunk and render stats. */
   debugInfo() {
     return this.devTools.info();
+  }
+
+  get frameCanvas() {
+    return this.renderer.frameCanvas;
+  }
+
+  previewMetrics(): import('./preview').PreviewMetrics {
+    const { mode, fps, cpu, render, entities, health, state } = this.debugInfo();
+    const round = (n: number) => Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+    const point = (v: { x: number; y: number; z: number }) => ({ x: round(v.x), y: round(v.y), z: round(v.z) });
+    return {
+      mode, backend: render.backend, fps: round(fps), cpuMs: round(cpu), drawCalls: render.calls, triangles: render.triangles,
+      players: this.frameData?.players.length ?? 0, entities, health: round(health),
+      camera: point(this.camera.position), position: state ? point(state) : null,
+      width: this.canvas.width, height: this.canvas.height,
+    };
   }
 
   debugView(yaw: number, pitch: number) {

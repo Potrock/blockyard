@@ -1,6 +1,6 @@
 import { defineServer } from '@platform';
 import { melee } from '@platform/kits';
-import { shared } from './shared';
+import { art, shared } from './shared';
 
 /**
  * Tutorial game from docs/PLATFORM.md: find ten glowing hearts scattered around a pedestal.
@@ -20,7 +20,9 @@ export default defineServer(shared, {
       onPickup(g, _count, player) {
         found++;
         player.achieve('first_heart'); // awarded once: after that it does nothing
+        player.viewModel.play('reward');
         g.audio.play('pickup');
+        g.fx.burst(player.position, art.bursts.collect);
         return true; // consumed instead of added to the inventory
       },
     });
@@ -28,9 +30,9 @@ export default defineServer(shared, {
     game.hud.define('tally', {
       at: 'top',
       html: `<div class="pill"><span data-each="hearts" class="{{.}}">♥</span> <b>{{found}} / 10</b></div>`,
-      css: `.pill { display: flex; align-items: center; gap: 3px; padding: 5px 14px; border-radius: 999px;
-                    background: #3d1a34df; border: 2px solid #ffd2ba; color: #fff4ed; font: 600 20px var(--sans) }
-            .found { color: #ff5682; text-shadow: 0 0 8px #ff5273 }
+      css: `.pill { display: flex; align-items: center; gap: 3px; padding: 5px 14px; border-radius: 999px; white-space: nowrap;
+                    background: var(--hud-paper); border: 2px solid var(--hud-fg); color: var(--hud-fg); font: 600 clamp(13px, 4.4vw, 20px) var(--sans) }
+            .found { color: var(--hud-accent); text-shadow: 0 0 8px var(--hud-accent) }
             .missing { color: #aa7b8c }
             b { margin-left: 8px; font-size: 14px; font-variant-numeric: tabular-nums }`,
     });
@@ -52,7 +54,7 @@ export default defineServer(shared, {
         z = Math.sin(a) * r;
         ground = game.world.surfaceY(x, z);
       }
-      game.items.spawnPickup('heart', { x, y: ground + 1.5, z }, { beam: '#ff5a7a', despawn: 1e9 });
+      game.items.spawnPickup('heart', { x, y: ground + 1.5, z }, { beam: art.colors.accent, despawn: 1e9 });
     }
     game.hud.banner('Heart Hunt', 'Follow the beams');
   },

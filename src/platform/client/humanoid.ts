@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { HumanoidJoint } from '../api/types';
-import { ClipLayer, type ClipPlay } from './clips';
+import { ClipLayer, type ClipPlay } from '../character/clips';
 
 /** The joints a figure needs for the platform to animate it as a humanoid (docs/HUMANOID.md), each after the one it hangs from. */
 const REQUIRED = ['hips', 'spine', 'chest', 'neck', 'head', 'upperArmL', 'lowerArmL', 'handL', 'upperArmR', 'lowerArmR', 'handR', 'upperLegL', 'lowerLegL', 'footL', 'upperLegR', 'lowerLegR', 'footR'] as const;
@@ -30,7 +30,7 @@ const PARENT: Record<Bone, Bone | null> = {
 const PARENT_INDEX = REQUIRED.map((b) => (PARENT[b] ? REQUIRED.indexOf(PARENT[b]!) : -1));
 
 /** The size first person draws held models at (world units per model unit), which a humanoid model's arms are fitted to (`GltfLibrary.humanoidArms`). */
-export const HELD_SCALE = 0.52;
+export { HELD_SCALE } from '../character/hand-motion';
 
 /**
  * A model's skeleton as the rig sees it: its node for each joint (bones or not), and where the
@@ -249,6 +249,23 @@ export class HumanoidRig {
   /** The model's own node for a joint. */
   joint(name: Bone): THREE.Object3D {
     return this.frames.nodes[name];
+  }
+
+  /** An attachment on the actual wrist, aligned to the neutral rig's axes.
+   * Retargeting and any model-specific clips then move the accessory along
+   * with the hand. Account for imported bones measured in other units. */
+  wrist(side: 'L' | 'R') {
+    const hand = `hand${side}` as const;
+    const joint = this.joint(hand);
+    joint.updateWorldMatrix(true, false);
+    const local = new THREE.Matrix4().copy(this.body.matrixWorld).invert().multiply(joint.matrixWorld);
+    const unit = new THREE.Vector3().setFromMatrixScale(local).x || 1;
+    const reach = this.rest[`lowerArm${side}`].position.length() + this.rest[hand].position.length();
+    const anchor = new THREE.Group();
+    anchor.scale.setScalar(reach / (0.49 * unit));
+    anchor.quaternion.copy(this.frames.offset[hand]).invert();
+    joint.add(anchor);
+    return anchor;
   }
 
   /**

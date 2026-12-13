@@ -35,6 +35,7 @@ export class AccountCorner {
   onGames: (() => void) | null = null;
   /** May upload games to this server (asked once signed in). */
   uploader = false;
+  onUploader?: (server: string) => void;
   private http: string | null = null;
   private menuOpen = false;
 
@@ -96,6 +97,7 @@ export class AccountCorner {
     if (this.http !== http || !(mine?.uploader || mine?.open)) return;
     this.uploader = true;
     this.render();
+    this.onUploader?.(http);
   }
 
   /** The achievements they've earned in every game (signed in; null for a guest, or if it can't be had). */

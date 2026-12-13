@@ -1,16 +1,16 @@
 .club,
 .party-mic {
-  background: #161922;
+  background: #16181d;
   color: #edf0fa;
   border: 1px solid #383e50;
   border-radius: 16px;
-  font: 14px/1.45 var(--sans);
+  font: 14px/1.4 'DM Sans', system-ui, sans-serif;
   box-shadow: 0 24px 72px #05091388;
 }
 .club {
   margin: auto;
   padding: 0;
-  width: min(580px, 94vw);
+  width: min(610px, 94vw);
   max-height: 85dvh;
   overflow: auto;
 }
@@ -36,7 +36,7 @@
   margin: 0;
 }
 .club h3 {
-  font-size: 16px;
+  font-size: 15px;
   margin-top: 8px;
 }
 .club strong {
@@ -88,8 +88,8 @@
 }
 .club button.primary,
 .club a {
-  background: #9bdfbb;
-  color: #0b2b20;
+  background: #cbfb5a;
+  color: #172018;
   font-weight: 700;
 }
 .club .club-note:not(:empty) {
@@ -105,4 +105,54 @@
 }
 .party-mic span {
   color: #a2efcc;
+}
+.club button { font-weight: 600; }
+.club button.primary:hover { background: #d8ff86; }
+.club-friend, .club-setting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.club-friend {
+  padding: 10px 12px;
+  background: #21242b;
+  border-radius: 14px;
+  flex-wrap: wrap;
+}
+.club-portrait { position: relative; }
+.club-portrait canvas { display: block; height: 44px; width: 44px; background: #59657b; border-radius: 12px; }
+.club-portrait.online::after {
+  content: '';
+  position: absolute; right: -3px; bottom: -3px;
+  border: 3px solid #21242b;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: #a7f64f;
+}
+.club-who { display: grid; min-width: 78px; flex: 1; line-height: 1.3; }
+.club-who small { font-size: 13px; margin-top: 3px; }
+.club-portrait.online + .club-who small { color: #bce781; }
+.club-manage summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 10px 5px;
+  color: #ccd2e0;
+  line-height: 18px;
+}
+.club-manage summary::-webkit-details-marker { display: none; }
+.club-manage[open] { flex-basis: 100%; display: flex; }
+.club-manage[open] summary { float: right; }
+.club-setting { padding: 10px 0 0; border-top: 1px solid #343842; }
+.club-setting p { font-size: 13px; flex: 1; }
+.club-setting button { min-width: 136px; }
+@media (max-width: 520px) {
+  .club .club-body { padding: 8px 14px 18px; gap: 10px; }
+  .club :is(header, .club-tabs) { padding-inline: 14px; }
+  .club .club-tabs { gap: 5px; padding-bottom: 12px; }
+  .club :is(button, input, select, a) { font-size: 13px; padding: 10px 9px; }
+  .club input { min-width: 100%; font-size: 16px; }
+  .club-friend { padding: 8px; gap: 9px; }
+  .club-setting { gap: 8px; }
+  .club-setting button { min-width: 115px; }
+  .club :is(h2, h3) { line-height: 1.2; }
 }

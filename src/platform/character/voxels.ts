@@ -159,62 +159,97 @@ export interface Face {
   dv: number;
 }
 
-/**
- * The visible faces of every part (merged where nothing shades them). A face toward another part's
- * voxel is kept, fully occluded; a face two parts both show (their voxels in one cell) is kept once.
- */
-export function faces(vox: Voxels, palette: Palette | null = null, distant = false): Face[] {
+const axes = DIRS.map(({ n }) => n[0] ? 0 : n[1] ? 1 : 2);
+
+/** The same cell can be occupied by adjacent moving limbs. Keep each part's
+ * occupancy in the low 26 bits and a mask of emitted faces in the high six.
+ * The extra border on each side covers diagonal occlusion samples. */
+function surfaces(vox: Voxels, palette: Palette | null, shadeEdges: boolean): Face[] {
   const out: Face[] = [];
-  const all = new Set<number>();
-  for (const cells of vox.parts.values()) for (const key of cells.keys()) all.add(key);
-  const seen = new Set<string>();
-  const filled = (i: number, j: number, k: number) => all.has(cellKey(i, j, k));
+  const byPart = vox.parts.size <= 26;
+  let x0 = 512, y0 = 512, z0 = 512, x1 = -512, y1 = -512, z1 = -512;
+  for (const cells of vox.parts.values()) for (const key of cells.keys()) {
+    const x = (key & 1023) - B, y = ((key >>> 10) & 1023) - B, z = (key >>> 20) - B;
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z);
+    x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z);
+  }
+  if (x1 < x0) return out;
+  const row = x1 - x0 + 3;
+  const slab = row * (y1 - y0 + 3);
+  const volume = slab * (z1 - z0 + 3);
+  const origin = (B + x0 - 1) + row * (B + y0 - 1) + slab * (B + z0 - 1);
+  const index = (key: number) => (key & 1023) + row * ((key >>> 10) & 1023) + slab * (key >>> 20) - origin;
+  // Very large, sparse non-character models need only their occupied cells.
+  const grid: Record<number, number> = volume <= 1024 * 1024 ? new Uint32Array(volume) : Object.create(null);
+  const stride = (v: readonly number[]) => v[0] + v[1] * row + v[2] * slab;
+  const offsets = DIRS.map(({ n, u, v }) => ({ normal: stride(n), u: stride(u), v: stride(v), delta: n[0] + n[1] * 1024 + n[2] * 1048576 }));
+  let bit = 1;
+  for (const cells of vox.parts.values()) {
+    for (const key of cells.keys()) grid[index(key)] |= bit;
+    if (byPart) bit <<= 1;
+  }
+  bit = 1;
   for (const [part, cells] of vox.parts) {
     for (const [key, colour] of cells) {
-      const [i, j, k] = cellOf(key);
-      const shade = palette && palette.get(colour).vary ? shadeOf(i, j, k) : 1;
+      const here = index(key);
+      const cell = cellOf(key);
+      const shade = palette?.get(colour).vary ? shadeOf(...cell) : 1;
+      const seen = grid[here] >>> 26;
       for (let d = 0; d < 6; d++) {
-        const { n, u, v } = DIRS[d];
-        const a = [i + n[0], j + n[1], k + n[2]];
-        if (cells.has(cellKey(a[0], a[1], a[2]))) continue;
-        const fk = `${key},${d}`;
-        if (seen.has(fk)) continue;
-        seen.add(fk);
-        // At a distance, drop tiny creases and merge coplanar patches even across AO seams.
-        if (distant) {
-          out.push({ part, cell: [i, j, k], dir: d, colour, shade: 1, ao: 0, du: 1, dv: 1 });
-          continue;
-        }
+        const { normal, u, v } = offsets[d];
+        const a = here + normal;
+        if (seen & (1 << d) || (byPart ? grid[a] & bit : cells.has(key + offsets[d].delta))) continue;
+        grid[here] |= 1 << (26 + d);
         let ao = 0;
-        if (filled(a[0], a[1], a[2])) ao = 15;
-        else {
-          const at = (du: number, dv: number) => filled(a[0] + u[0] * du + v[0] * dv, a[1] + u[1] * du + v[1] * dv, a[2] + u[2] * du + v[2] * dv);
-          const e = [at(-1, 0), at(1, 0), at(0, -1), at(0, 1)];
-          for (let b = 0; b < 4; b++) if (e[b]) ao |= 1 << b;
-          const corners = [[-1, -1, 0, 2], [1, -1, 1, 2], [1, 1, 1, 3], [-1, 1, 0, 3]];
-          corners.forEach(([du, dv, e1, e2], b) => {
-            if (!e[e1] && !e[e2] && at(du, dv)) ao |= 1 << (4 + b);
-          });
+        if (shadeEdges) {
+          if (grid[a]) ao = 15;
+          else {
+            if (grid[a - u]) ao |= 1;
+            if (grid[a + u]) ao |= 2;
+            if (grid[a - v]) ao |= 4;
+            if (grid[a + v]) ao |= 8;
+            if (!(ao & 5) && grid[a - u - v]) ao |= 16;
+            if (!(ao & 6) && grid[a + u - v]) ao |= 32;
+            if (!(ao & 10) && grid[a + u + v]) ao |= 64;
+            if (!(ao & 9) && grid[a - u + v]) ao |= 128;
+          }
         }
-        out.push({ part, cell: [i, j, k], dir: d, colour, shade, ao, du: 1, dv: 1 });
+        out.push({ part, cell, dir: d, colour, shade, ao, du: 1, dv: 1 });
       }
     }
+    if (byPart) bit <<= 1;
   }
-  return merge(out);
+  return out;
 }
 
-/** Faces of one part, direction, plane and colour with no occlusion, merged into rectangles (greedy: along u, then v). */
-function merge(list: Face[]): Face[] {
+export function faces(vox: Voxels, palette: Palette | null = null, distant = false): Face[] {
+  return merge(surfaces(vox, palette, !distant), distant);
+}
+
+/** Reuse the exposed sides of each part for both detail levels. */
+export function characterFaces(vox: Voxels, includeDistance: boolean) {
+  const list = surfaces(vox, null, true);
+  return { near: merge(list, false), far: includeDistance ? merge(list, true) : undefined };
+}
+
+/** Merge unshaded faces along u, then v. At a distance ignore ambient
+ * occlusion seams so the same surfaces can collapse into larger patches. */
+function merge(list: Face[], distant: boolean): Face[] {
   const out: Face[] = [];
-  const groups = new Map<string, Face[]>();
+  const groups = new Map<number, Face[]>();
+  const colours = new Map<string, number>();
+  let part = '', group = 0;
   for (const f of list) {
-    if (f.ao) {
+    if (f.ao && !distant) {
       out.push(f);
       continue;
     }
-    const { n } = DIRS[f.dir];
-    const a = n[0] ? 0 : n[1] ? 1 : 2;
-    const key = `${f.part}|${f.dir}|${f.cell[a]}|${f.colour}|${f.shade}`;
+    // The input is ordered by part. Each (part, colour) gets its own range,
+    // then one slot per shade, direction and plane (-512 .. 511).
+    if (f.part !== part) { colours.clear(); part = f.part; }
+    let colour = colours.get(f.colour);
+    if (colour === undefined) colours.set(f.colour, colour = group++);
+    const key = ((colour * 3 + (distant ? 1 : f.shade)) * 6 + f.dir) * 1024 + f.cell[axes[f.dir]];
     let g = groups.get(key);
     if (!g) groups.set(key, (g = []));
     g.push(f);
@@ -223,23 +258,22 @@ function merge(list: Face[]): Face[] {
     const { u, v } = DIRS[fs[0].dir];
     const ua = u.indexOf(1);
     const va = v.indexOf(1);
-    const at = new Set(fs.map((f) => `${f.cell[ua]},${f.cell[va]}`));
-    const used = new Set<string>();
-    const free = (x: number, y: number) => at.has(`${x},${y}`) && !used.has(`${x},${y}`);
+    // Leave a gap between rows, so one past the end can't be a neighbour.
+    const at = new Set<number>();
+    for (const f of fs) at.add(f.cell[ua] + f.cell[va] * 2048);
     fs.sort((p, q) => p.cell[va] - q.cell[va] || p.cell[ua] - q.cell[ua]);
     for (const f of fs) {
-      const u0 = f.cell[ua];
-      const v0 = f.cell[va];
-      if (used.has(`${u0},${v0}`)) continue;
+      const pos = f.cell[ua] + f.cell[va] * 2048;
+      if (!at.has(pos)) continue;
       let w = 1;
-      while (free(u0 + w, v0)) w++;
+      while (at.has(pos + w)) w++;
       let h = 1;
       grow: for (;;) {
-        for (let x = 0; x < w; x++) if (!free(u0 + x, v0 + h)) break grow;
+        for (let x = 0; x < w; x++) if (!at.has(pos + x + h * 2048)) break grow;
         h++;
       }
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) used.add(`${u0 + x},${v0 + y}`);
-      out.push({ ...f, du: w, dv: h });
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) at.delete(pos + x + y * 2048);
+      out.push({ ...f, du: w, dv: h, ao: 0, shade: distant ? 1 : f.shade });
     }
   }
   return out;
@@ -274,6 +308,31 @@ function tileFactors(ao: number): Float32Array {
   return f;
 }
 
+// A canonical occlusion mask is shared by faces across the whole cast.
+// Cache a limited palette of shaded channels per mask. The input remains
+// linear so this is byte-for-byte the same as painting each texel separately.
+const masks = new Map<number, { factors: Float32Array; channels: Map<number, Uint8Array> }>();
+function tileChannel(ao: number, light: number): Uint8Array {
+  let mask = masks.get(ao);
+  if (!mask) masks.set(ao, mask = { factors: tileFactors(ao), channels: new Map() });
+  const hit = mask.channels.get(light);
+  if (hit) return hit;
+  const bytes = new Uint8Array(TILE * TILE);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = toSrgb8(light * mask.factors[i]);
+  if (mask.channels.size >= 256) mask.channels.clear();
+  mask.channels.set(light, bytes);
+  return bytes;
+}
+
+interface Tile {
+  colour: string;
+  shade: number;
+  ao: number;
+  x: number;
+  y: number;
+  corners: [number, number][][];
+}
+
 /** An atlas: its images (RGBA, rows from the top) and each face's four corners' UVs. */
 export interface Atlas {
   width: number;
@@ -294,52 +353,65 @@ export interface Atlas {
  */
 export function atlas(list: Face[], palette: Palette, width = 256): Atlas {
   const order = [...palette.colours.keys()];
-  const tiles = new Map<string, { colour: string; shade: number; ao: number; x: number; y: number }>();
-  for (const f of list) {
-    const key = `${f.colour}|${f.shade}|${CANON[f.ao].canon}`;
-    if (!tiles.has(key)) tiles.set(key, { colour: f.colour, shade: f.shade, ao: CANON[f.ao].canon, x: 0, y: 0 });
+  // Sort by the palette index, then the three shades and the 8-bit
+  // canonical mask. Remember each face's tile so the UV pass needs no lookup.
+  const index = new Map(order.map((name, i) => [name, i]));
+  const tiles = new Map<number, Tile>();
+  function tileFor(colour: string, shade: number, ao: number): Tile {
+    const key = (index.get(colour)! * 3 + shade) * 256 + ao;
+    let tile = tiles.get(key);
+    if (!tile) tiles.set(key, tile = { colour, shade, ao, x: 0, y: 0, corners: [] });
+    return tile;
   }
+  const used = list.map(f => tileFor(f.colour, f.shade, CANON[f.ao].canon));
   // Tailored and distant surfaces read a solid swatch from the same material.
-  for (const colour of order) tiles.set(colour + '|1|0', { colour, shade: 1, ao: 0, x: 0, y: 0 });
-  const sorted = [...tiles.values()].sort((a, b) => order.indexOf(a.colour) - order.indexOf(b.colour) || a.shade - b.shade || a.ao - b.ao);
+  for (const colour of order) tileFor(colour, 1, 0);
+  const sorted = [...tiles.keys()].sort((a, b) => a - b);
   const perRow = width / TILE;
   const height = 2 ** Math.ceil(Math.log2(Math.max(TILE, Math.ceil(sorted.length / perRow) * TILE)));
   const albedo = new Uint8Array(width * height * 4);
   const mr = new Uint8Array(width * height * 4);
   const glow = new Uint8Array(width * height * 4);
-  const cache = new Map<number, Float32Array>();
-  sorted.forEach((tile, n) => {
+  sorted.forEach((key, n) => {
+    const tile = tiles.get(key)!;
     tile.x = (n % perRow) * TILE;
     tile.y = Math.floor(n / perRow) * TILE;
     const c = palette.get(tile.colour);
-    const lin = [(c.rgb >> 16) & 255, (c.rgb >> 8) & 255, c.rgb & 255].map(toLinear);
-    let f = cache.get(tile.ao);
-    if (!f) cache.set(tile.ao, (f = tileFactors(tile.ao)));
     const shade = 1 + (tile.shade - 1) * c.vary * 2.2;
+    const red = tileChannel(tile.ao, toLinear((c.rgb >> 16) & 255) * shade);
+    const green = tileChannel(tile.ao, toLinear((c.rgb >> 8) & 255) * shade);
+    const blue = tileChannel(tile.ao, toLinear(c.rgb & 255) * shade);
+    const rough = Math.round(c.rough * 255);
+    const metal = Math.round(c.metal * 255);
     for (let t = 0; t < TILE; t++)
       for (let s = 0; s < TILE; s++) {
+        const i = t * TILE + s;
         const o = ((tile.y + t) * width + tile.x + s) * 4;
-        for (let ch = 0; ch < 3; ch++) {
-          albedo[o + ch] = toSrgb8(lin[ch] * shade * f[t * TILE + s]);
-          glow[o + ch] = Math.round(albedo[o + ch] * c.glow);
+        albedo[o] = red[i];
+        albedo[o + 1] = green[i];
+        albedo[o + 2] = blue[i];
+        if (c.glow) {
+          glow[o] = Math.round(red[i] * c.glow);
+          glow[o + 1] = Math.round(green[i] * c.glow);
+          glow[o + 2] = Math.round(blue[i] * c.glow);
         }
-        mr[o + 1] = Math.round(c.rough * 255);
-        mr[o + 2] = Math.round(c.metal * 255);
+        mr[o + 1] = rough;
+        mr[o + 2] = metal;
         albedo[o + 3] = mr[o + 3] = glow[o + 3] = 255;
       }
   });
   // Each face's corners: its tile's, turned by the symmetry that takes the canonical state to its own.
-  const uvs = list.map((f) => {
-    const tile = tiles.get(`${f.colour}|${f.shade}|${CANON[f.ao].canon}`)!;
-    const inv = SYM[SYM_INV[CANON[f.ao].g]];
-    return [[0, 0], [1, 0], [1, 1], [0, 1]].map(([s, t]) => {
+  const uvs = used.map((tile, i) => {
+    const { g } = CANON[list[i].ao];
+    const inv = SYM[SYM_INV[g]];
+    return tile.corners[g] ??= [[0, 0], [1, 0], [1, 1], [0, 1]].map(([s, t]) => {
       const [a, b] = inv(s, t);
       return [(tile.x + 0.5 + a * (TILE - 1)) / width, (tile.y + 0.5 + b * (TILE - 1)) / height] as [number, number];
     });
   });
   const swatch = new Map<string, [number, number]>();
   for (const c of order) {
-    const tile = tiles.get(c + '|1|0')!;
+    const tile = tileFor(c, 1, 0);
     swatch.set(c, [(tile.x + TILE / 2) / width, (tile.y + TILE / 2) / height]);
   }
   return { width, height, albedo, mr, glow, uvs, swatch };
@@ -370,9 +442,7 @@ export interface Baked {
   width: number;
   height: number;
   albedo: Uint8Array;
-  /** G roughness, B metalness. */
-  mr: Uint8Array;
-  /** Each texel's colour times its glow. */
+  /** Red-channel glow mask, or one black texel if the model emits no light. */
   glow: Uint8Array;
 }
 
@@ -410,17 +480,23 @@ const uvKey = (u: number, v: number) => u + B + (v + B) * 1024;
  * unshaded; a face two parts both show, their voxels in one cell, is kept once), merged plane by
  * plane into quads, each quad's faces drawn into the atlas.
  */
-export function bake(vox: Voxels, palette: Palette): Baked {
+export function bake(vox: Voxels, palette: Palette, distant = false): Baked {
   const paints = [...palette.colours.values()];
   const paintOf = new Map(paints.map((c, n) => [c.name, n]));
   // Every part's cells, and the cells two parts share (a face both show there is kept once).
-  const all = new Set<number>();
+  // A single rigid accessory already has a complete index. Avoid duplicating
+  // every cell into a second hash table when there is no other part to overlap.
+  const single = vox.parts.size === 1 ? vox.parts.values().next().value : undefined;
   const shared = new Set<number>();
-  for (const cells of vox.parts.values())
-    for (const key of cells.keys()) {
-      if (all.has(key)) shared.add(key);
-      else all.add(key);
-    }
+  const union = new Set<number>();
+  if (!single) {
+    for (const cells of vox.parts.values())
+      for (const key of cells.keys()) {
+        if (union.has(key)) shared.add(key);
+        else union.add(key);
+      }
+  }
+  const all = single ?? union;
   const seen = new Set<number>();
   const planes = new Map<number, Plane>();
   // A step along each axis, as a cell's key; each direction's normal, u and v as steps and axes.
@@ -439,7 +515,7 @@ export function bake(vox: Voxels, palette: Palette): Baked {
         const D = dirs[d];
         const a = key + D.n;
         if (cells.has(a)) continue;
-        if (shared.has(key)) {
+        if (shared.size && shared.has(key)) {
           const fk = key * 8 + d;
           if (seen.has(fk)) continue;
           seen.add(fk);
@@ -492,10 +568,10 @@ export function bake(vox: Voxels, palette: Palette): Baked {
       rects.push({ plane, u: u0, v: v0, w, h, paint: plane.at.get(key)! & 255, x: 0, y: 0 });
     }
   }
-  // Packed in shelves, colour by colour, the tall ones first.
-  const T = TEXELS;
+  // Pack tall quads first so a single long edge cannot waste an entire shelf.
+  const T = distant ? 1 : TEXELS;
   const G = GUTTER;
-  const order = [...rects].sort((p, q) => p.paint - q.paint || q.h - p.h || q.w - p.w);
+  const order = [...rects].sort((p, q) => q.h - p.h || p.paint - q.paint || q.w - p.w);
   let area = 0;
   let widest = 0;
   for (const r of rects) {
@@ -518,10 +594,10 @@ export function bake(vox: Voxels, palette: Palette): Baked {
     x += pw;
     shelf = Math.max(shelf, r.h * T + 2 * G);
   }
-  const height = 2 ** Math.ceil(Math.log2(Math.max(16, y + shelf)));
+  const height = Math.max(1, Math.ceil((y + shelf) / 16)) * 16;
   const albedo = new Uint8Array(width * height * 4);
-  const mr = new Uint8Array(width * height * 4);
-  const glow = new Uint8Array(width * height * 4);
+  const lit = paints.some((p) => p.glow > 0);
+  const glow = new Uint8Array(lit ? albedo.length : 4);
   const linear = paints.map((c) => [(c.rgb >> 16) & 255, (c.rgb >> 8) & 255, c.rgb & 255].map(toLinear));
   const quads: Quad[] = [];
   // (Most texels are a colour's three plain shades: worked out once each.)
@@ -532,20 +608,16 @@ export function bake(vox: Voxels, palette: Palette): Baked {
       rgb = lin.map((l) => toSrgb8(l * k));
       if (key >= 0) plain.set(key, rgb);
     }
-    for (let ch = 0; ch < 3; ch++) {
-      albedo[o + ch] = rgb[ch];
-      glow[o + ch] = Math.round(rgb[ch] * c.glow);
-    }
-    mr[o + 1] = Math.round(c.rough * 255);
-    mr[o + 2] = Math.round(c.metal * 255);
-    albedo[o + 3] = mr[o + 3] = glow[o + 3] = 255;
+    albedo[o] = rgb[0];
+    albedo[o + 1] = rgb[1];
+    albedo[o + 2] = rgb[2];
+    albedo[o + 3] = 255;
+    if (c.glow && (rgb[0] || rgb[1] || rgb[2])) glow[o] = 255;
   };
+  const pixels = new Uint32Array(albedo.buffer);
   const copy = (to: number, from: number) => {
-    for (let ch = 0; ch < 4; ch++) {
-      albedo[to + ch] = albedo[from + ch];
-      mr[to + ch] = mr[from + ch];
-      glow[to + ch] = glow[from + ch];
-    }
+    pixels[to >> 2] = pixels[from >> 2];
+    if (lit) glow[to] = glow[from];
   };
   for (const r of rects) {
     const tw = r.w * T;
@@ -580,7 +652,7 @@ export function bake(vox: Voxels, palette: Palette): Baked {
     cell[v.indexOf(1)] = r.v;
     quads.push({ part: r.plane.part, dir: r.plane.dir, cell, du: r.w, dv: r.h, uv: [(r.x + G) / width, (r.y + G) / height, (r.x + G + tw) / width, (r.y + G + th) / height] });
   }
-  return { quads, width, height, albedo, mr, glow };
+  return { quads, width, height, albedo, glow };
 }
 
 /** A baked model's mesh: four corners a quad (positions in voxels times `scale`, normals, UVs), two triangles each. */

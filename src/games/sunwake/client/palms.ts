@@ -1,16 +1,14 @@
 import { Micro, MicroModel } from '@platform/art';
 
 const wood = [0x59352a, 0x73402b, 0x915133, 0xac673c, 0xc68346, 0xe6a65b];
-const leaf = [
-  0x10453f, 0x0b5744, 0x116947, 0x157d48, 0x2a9044, 0x45a63e, 0x67b538, 0x8aca3b, 0xacd84a, 0xc9e664, 0xe2ee86, 0xf0f398,
-];
+const leaf = [0x10453f, 0x0b5744, 0x116947, 0x157d48, 0x2a9044, 0x45a63e, 0x67b538, 0x8aca3b, 0xacd84a, 0xc9e664, 0xe2ee86, 0xf0f398];
 
 // The centreline runs through the two elbows of the original solid palm. Each
 // section has a slightly raised collar where last year's frond fell away.
 export function bole(height: number, fine = true) {
   const m = new MicroModel(fine ? 16 : 8);
   const { pick, integer: ri } = Micro.colors.gardenNoise(3317 + height);
-  const n = fine ? Math.round(height * 2.75) : height;
+  const n = Math.round(height * (fine ? 2.75 : 1.5));
   const rise = height / n;
   for (let i = 0; i < n; ++i) {
     const y = i * rise,
@@ -20,8 +18,8 @@ export function bole(height: number, fine = true) {
     const c = wood[i % 3 ? 3 : 2];
     m.box(x, y - 0.125, 0, r, rise + 0.19, r * 0.78, c);
     m.box(x, y - 0.125, 0, r * 0.75, rise + 0.19, r, wood[3]);
-    m.box(x, y + rise * 0.51, 0, r + 0.12, fine ? 0.146 : 0.25, r * 0.9, wood[2]);
-    m.box(x, y + rise * 0.51, 0, r * 0.8, fine ? 0.146 : 0.25, r + 0.12, wood[1]);
+    m.box(x, y + rise * 0.51, 0, r + 0.12, fine ? 0.146 : 0.188, r * 0.9, wood[2]);
+    m.box(x, y + rise * 0.51, 0, r * 0.8, fine ? 0.146 : 0.188, r + 0.12, wood[1]);
     if (!fine) continue;
     m.box(x, y + rise * 0.79, 0, r + 0.06, 0.074, r, wood[4]);
     for (const s of [-1, 1]) {
@@ -47,7 +45,7 @@ export function bole(height: number, fine = true) {
 /** Long mature leaves bow over the outside. Two shorter sets grow up through
  * their gaps. Each pinna folds down from a pale rib and splits at the tip. */
 export function palm(seed: number, fine = true) {
-  const m = new MicroModel(fine ? 12 : 5);
+  const m = new MicroModel(fine ? 12 : 8);
   const { sample, integer: ri } = Micro.colors.gardenNoise(seed * 133 + 300);
   const { integer: extra } = Micro.colors.gardenNoise(seed + 642);
   for (let k = 0; k < 16; ++k) {
@@ -61,7 +59,7 @@ export function palm(seed: number, fine = true) {
     const sweep = (sample() - 0.5) * 1.66;
     const light = [1, 3, 5][tier] + ri(0, 1);
     const width = [0.83, 0.74, 0.5][tier] + 0.1 * sample();
-    const n = Math.round(reach * (fine ? 2.88 : 1.61));
+    const n = Math.round(reach * (fine ? 2.88 : 1.97));
     const up = (t: number) => rise * t - fall * t * t + 0.18 * tier;
     for (let j = 0; j <= n; j++) {
       const t = j / n;
@@ -71,11 +69,33 @@ export function palm(seed: number, fine = true) {
       const spread = width * Math.pow(Math.sin(0.04 + t * 3.05), 0.66);
       const h = 0.15 + Math.abs(up(t) - up(t - 1 / n));
       const tone = light + Math.round(2.45 * t);
-      const w = reach / n + (fine ? 0.07 : 0.16);
+      const w = reach / n + (fine ? 0.07 : 0.095);
       const tip = j === n;
       const tail = t > 0.72;
       const span = tail ? 0.3 : 0.42;
-      if (fine && tail) {
+      if (!fine) {
+        // Follow the same drooping spine. Taper the last segments so the
+        // skyline reads as individual fronds even on the smaller canvas.
+        const rib = tip ? 0.25 : tail ? 0.39 : w;
+        const length = tip ? h * 0.56 : h;
+        m.box(x, y - length * 0.52, z, rib, length + 0.1, rib, leaf[tone + 1]);
+        if (j > 0 && !tip)
+          for (const s of [-1, 1]) {
+            const side = tail ? 0.36 : 0.49;
+            const offset = spread * 0.58;
+            m.box(
+              x - s * dz * offset + 0.1 * dx,
+              y - 0.24 - h * 0.48,
+              z + s * dx * offset + 0.1 * dz,
+              side,
+              0.23 + h * 0.57,
+              side,
+              leaf[tone + ((j + k + s + 1) % 3)],
+            );
+          }
+        continue;
+      }
+      if (tail) {
         const v = up(t - 1 / n),
           len = (v - y) * 0.5;
         const u = (dx * reach) / n - (dz * (2 * t - 1 / n) * sweep) / n;
@@ -87,19 +107,6 @@ export function palm(seed: number, fine = true) {
           m.box(x + 0.14 * dx, y - 0.4, z + 0.14 * dz, 0.17, 0.25, 0.17, leaf[tone + 3]);
         }
       } else m.box(x, y - h * 0.5, z, w, h + 0.1, w, leaf[tone]);
-      if (!fine) {
-        for (const s of [-1, 1])
-          m.box(
-            x - s * dz * spread * 0.54,
-            y - h * 0.56 - 0.15,
-            z + s * dx * spread * 0.54,
-            0.61,
-            h + 0.16,
-            0.61,
-            leaf[tone + 1],
-          );
-        continue;
-      }
       // Tilt feather pairs forward along the spine, then down under their own weight.
       if (j && j < n)
         for (const s of [-1, 1]) {
@@ -115,15 +122,7 @@ export function palm(seed: number, fine = true) {
           m.box(a, y - 0.36, b, 0.34, 0.25, 0.34, leaf[side + 2]);
           if (j % 4 !== 2 && d > 0.29) {
             const tip = extra(2, 4) / 12;
-            m.box(
-              a - s * 0.16 * dz + 0.13 * dx,
-              y - 0.29 - tip,
-              b + s * 0.16 * dx + 0.13 * dz,
-              0.22,
-              tip + 0.058,
-              0.22,
-              leaf[side + 1],
-            );
+            m.box(a - s * 0.16 * dz + 0.13 * dx, y - 0.29 - tip, b + s * 0.16 * dx + 0.13 * dz, 0.22, tip + 0.058, 0.22, leaf[side + 1]);
           }
         }
       m.box(x, y + 0.037, z, 0.2, 0.14 + h * 0.26, 0.2, leaf[tone + 2]);

@@ -6,15 +6,27 @@ import type { FigureSignals } from '../api/client';
 import { Models, Skins } from '../api/models';
 import type { ItemDefinition, ModelSpec, SharedDefinition } from '../api/types';
 import { avatarLook } from '../avatar';
-import { uniformOver } from '../character/look';
+import { characterLook, underHat, uniformOver } from '../character/look';
+import { canEmote } from '../character/emotes';
 import type { Content } from '../content';
 import type { ClipFrame } from '../sim/entities';
 import { freshMemory } from '../sim/movement';
 import type { PlayerFrame } from '../sim/player';
+import { badgeName } from '../ui/name-badges';
 import type { SimFrame } from '../sim/sim';
 import type { GameHud } from '../ui/hudkit';
 import type { PlayerCamera } from './camera';
 import type { FigureFrame } from './entities';
+
+interface Outfit {
+  resolved: (Cosmetic | undefined)[];
+  pieces: Cosmetic[];
+  models: string[];
+  hat?: Cosmetic;
+  title?: string;
+  color?: string;
+}
+const bare: Outfit = { resolved: [], pieces: [], models: [] };
 
 /** What other players' figures and name tags need of the runtime. */
 export interface AvatarsParts {
@@ -64,19 +76,18 @@ export class Avatars {
    * humanoid in it), the game's for everyone (`player.model`, or its `player.skin`: null), or else
    * their avatar, in the game's uniform for them, their hair cut close under a hat they wear here.
    */
-  modelOf(p: PlayerFrame): ModelSpec | null {
+  modelOf(p: PlayerFrame, outfit = this.outfit(p)): ModelSpec | null {
     const d = this.p.def.player;
     if (p.model) return p.model;
     if (p.skin) return null;
     if (d?.model) return d.model;
     if (d?.skin) return null;
-    const hat = this.slots.has('hat') && (p.wear ?? []).some((w) => this.p.cosmetic(w)?.slot === 'hat');
-    const key = `${p.avatar ?? ''}|${p.uniform ? JSON.stringify(p.uniform) : ''}|${hat ? 1 : 0}`;
+    const hat = outfit.hat;
+    const key = `${p.avatar ?? ''}|${p.uniform ? JSON.stringify(p.uniform) : ''}|${hat ? hat.hair === 'keep' ? 2 : 1 : 0}`;
     let model = this.bodies.get(key);
     if (!model) {
       const look = avatarLook(p.avatar, uniformOver(this.p.def.uniform, p.uniform));
-      if (hat) Object.assign(look, { hatHair: true, hat: 'none' });
-      model = Models.character(look);
+      model = Models.character(underHat(look, hat));
       if (model.gltf && d?.avatarStyle) {
         const { firstPerson, poses } = d.avatarStyle;
         if (firstPerson) model.gltf.firstPerson = firstPerson;
@@ -90,19 +101,63 @@ export class Avatars {
   /** Avatars' models, by what makes them (they're asked for every frame). */
   private bodies = new Map<string, ModelSpec>();
 
+  private outfits = new Map<string, Outfit>();
+  private bodyTypes = new WeakMap<ModelSpec, string>();
+
+  /** Most frames reuse the same pieces. Check the resolved objects, so an
+   * accessory that arrived over the network still appears immediately. */
+  private outfit(p: PlayerFrame): Outfit {
+    const ids = p.wear;
+    if (!ids?.length) return bare;
+    const prev = this.outfits.get(p.id);
+    if (prev && prev.resolved.length === ids.length) {
+      let i = 0;
+      while (i < ids.length && prev.resolved[i] === this.p.cosmetic(ids[i])) i++;
+      if (i === ids.length) return prev;
+    }
+    const next: Outfit = { resolved: [], pieces: [], models: [] };
+    for (const id of ids) {
+      const piece = this.p.cosmetic(id);
+      next.resolved.push(piece);
+      if (!piece || !this.slots.has(piece.slot)) continue;
+      next.pieces.push(piece);
+      if (piece.slot === 'hat') next.hat = piece;
+      if (piece.slot === 'title') next.title = piece.text;
+      else if (piece.slot === 'tag') next.color = piece.color;
+      else next.models.push(piece.id);
+    }
+    if (this.outfits.size >= 256) this.outfits.clear();
+    this.outfits.set(p.id, next);
+    return next;
+  }
+
+  /** Match the on-foot figure, including a custom uniform, hat and backpack. */
+  gestures(p: PlayerFrame | undefined) {
+    if (!p || p.dead || !canEmote(this.p.def.player, p)) return null;
+    const outfit = this.outfit(p);
+    const look = characterLook(this.modelOf(p, outfit)?.gltf?.url ?? '');
+    return look ? {look, wear:outfit.pieces, carrying: !!p.hotbar?.slots[p.hotbar.selected]?.item} : null;
+  }
+
   /**
    * The figure type for a player: their model (`modelOf`), else a box humanoid in their skin
    * (`player.setSkin`), else the game's player skin. Defined the first time it's needed.
    */
-  type(p: PlayerFrame): string {
+  type(p: PlayerFrame, outfit = this.outfit(p)): string {
     const d = this.p.def.player;
     const content = this.p.content;
     // A model (theirs, the game's for everyone, their avatar): one figure type per model.
     // (A box humanoid on the rig: players' bodies are jointed, and wear what they wear.)
-    const given = this.modelOf(p);
+    const given = this.modelOf(p, outfit);
     const model = given && given.rig === 'humanoid' && !given.gltf ? { ...given, skeleton: true } : given;
     if (model) {
-      const type = `$player:model:${JSON.stringify(model)}`;
+      // Only the platform's own generated models are immutable here.
+      const generated = !p.model && !d?.model;
+      let type = generated ? this.bodyTypes.get(model) : undefined;
+      if (!type) {
+        type = `$player:model:${JSON.stringify(model)}`;
+        if (generated) this.bodyTypes.set(model, type);
+      }
       if (!content.entities.has(type)) content.defineEntity(type, { name: 'Player', model, hitbox: { width: 0.6, height: 1.8 }, health: 20, speed: 4.3 });
       return type;
     }
@@ -169,7 +224,8 @@ export class Avatars {
       const q = mine && live && !remote ? { ...me, view: { ...me.view, yaw: view.yaw, pitch: view.pitch } } : other;
       // In a seat: up on the vehicle, still (the vehicle does the moving) and crouched to it.
       const p: PlayerFrame & { mount?: FigureFrame['mount'] } = seat !== null ? this.seated(q, seat) : q;
-      const type = this.type(p);
+      const worn = this.outfit(p);
+      const type = this.type(p, worn);
       let id = this.ids.get(p.id);
       if (id === undefined) this.ids.set(p.id, (id = -1 - this.ids.size));
       const cp = Math.cos(p.view.pitch);
@@ -187,8 +243,6 @@ export class Avatars {
       // state as the host shows it: a gun's aim and reload): the dead aim nothing.
       const heldDef = held ? this.p.content.items.get(held) : undefined;
       const mech = p.dead || !heldDef ? null : this.p.figure(heldDef, p.hand.state);
-      // What they wear that this game shows: hats and back items on the figure, a title and tag colour on the name.
-      const worn = (p.wear ?? []).map((w) => this.p.cosmetic(w)).filter((c): c is Cosmetic => !!c && this.slots.has(c.slot));
       out.push({
         id,
         player: p.id,
@@ -207,6 +261,7 @@ export class Avatars {
         hurt: h.flash,
         dying: p.dead ? p.deathTime : -1,
         held,
+        carried: !held && !p.dead && !p.mount ? p.carried : undefined,
         aim: mech?.aim ?? 0,
         mount: p.mount,
         posture: p.mount ? Math.min(1, Math.max(0, p.mount.rider.crouch ?? 0)) : p.sliding ? 2 : p.sneaking ? 1 : 0,
@@ -216,7 +271,7 @@ export class Avatars {
         reloading: mech?.reloading ?? false,
         sights: mech?.sights ?? 0,
         clip: (mine && this.p.ownClip()) || p.clip || undefined,
-        wear: worn.filter((c) => c.slot === 'hat' || c.slot === 'back').map((c) => c.id),
+        wear: worn.models,
       });
       if (mine) continue;
       const tags = def.hud?.nameTags ?? 'always';
@@ -232,8 +287,11 @@ export class Avatars {
       this.tags.add(tag);
       const bar = def.hud?.healthBars && p.maxHealth > 0 ? p.health / p.maxHealth : undefined;
       // (A game's colour for them, a team's, wins over their tag's.)
-      const title = worn.find((c) => c.slot === 'title')?.text;
-      hud.marker(tag, top, { label: p.name, sub: title, shape: 'dot', size: 3, color: p.color ?? worn.find((c) => c.slot === 'tag')?.color ?? '#ffffff', bar });
+      const color = p.color ?? worn.color ?? '#ffffff';
+      if (tags === 'compact') {
+        top.y += 0.12;
+        hud.marker(tag, top, { label: badgeName(p.name, p.bot), badge: 'player', shape: 'dot', color, bar });
+      } else hud.marker(tag, top, { label: p.name, labelAbove: true, sub: worn.title, shape: 'dot', size: 3, color, bar });
     }
     for (const tag of this.tags) {
       if (seen.has(tag)) continue;
@@ -248,7 +306,7 @@ export class Avatars {
  * This client's player before it's in the game (watching it before joining): a stand-in at the
  * spawn, for the camera (circling above it on the title screen) and the terrain around it.
  */
-export function standIn(spawn: { x: number; y: number; z: number; yaw: number }, fov: number): PlayerFrame {
+export function standIn(spawn: { x: number; y: number; z: number; yaw: number; pitch?: number }, fov: number): PlayerFrame {
   const sp = spawn;
   return {
     id: '',
@@ -270,7 +328,7 @@ export function standIn(spawn: { x: number; y: number; z: number; yaw: number },
     sliding: false,
     speed: 1,
     bot: false,
-    view: { seq: 0, yaw: sp.yaw, pitch: 0 },
+    view: { seq: 0, yaw: sp.yaw, pitch: sp.pitch ?? 0 },
     health: 20,
     maxHealth: 20,
     mortal: false,

@@ -31,6 +31,7 @@ uniform mat3 normalMatrix;
 uniform vec3 uKey;
 out vec2 vUv;
 out float vShade;
+out vec3 vView;
 flat out int vFace;
 flat out float vLayer;
 void main() {
@@ -39,7 +40,9 @@ void main() {
   vLayer = layer;
   vec3 n = normalize(normalMatrix * normal);
   vShade = 0.55 + 0.45 * clamp(dot(n, uKey), 0.0, 1.0);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 pos = modelViewMatrix * vec4(position, 1.);
+  vView = pos.xyz;
+  gl_Position = projectionMatrix * pos;
   ${DEPTH}
 }`;
 
@@ -55,6 +58,9 @@ uniform float uCutout;
 uniform vec3 uLight;
 in vec2 vUv;
 in float vShade;
+in vec3 vView;
+uniform vec3 uRight;
+uniform vec3 uLeft;
 flat in int vFace;
 flat in float vLayer;
 layout(location = 0) out vec4 fragColor;
@@ -69,7 +75,9 @@ void main() {
   if (uTintMode > 1.5) base *= uTint;
   else if (uTintMode > 0.5) base = mix(base, base * uTint, 1.0 - a.a);
   float emissive = texture(uMaterial, vec3(uv, layer)).a;
-  vec3 c = base * uLight * vShade + base * emissive * 3.0;
+  float nearest = min(distance(vView, uRight), distance(vView, uLeft));
+  float contact = mix(.46, 1., smoothstep(.02, .137, nearest));
+  vec3 c = base * uLight * vShade * contact + base * emissive * 3.0;
   fragColor = vec4(c, 1.0);
 }`;
 
@@ -78,6 +86,10 @@ precision highp float;
 in vec3 position;
 in vec3 normal;
 in vec2 uv;
+#ifdef VERTEX_COLOR
+in vec3 color;
+out vec3 vColor;
+#endif
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform mat3 normalMatrix;
@@ -101,6 +113,9 @@ mat2 hinge(float a) {
 #endif
 void main() {
   vUv = uv;
+  #ifdef VERTEX_COLOR
+  vColor = color;
+  #endif
   vec3 p = position;
   vec3 local = normal;
   #ifdef CONTACT
@@ -137,11 +152,18 @@ void main() {
   vView = viewPos.xyz;
   vN = n;
   gl_Position = projectionMatrix * viewPos;
+  // A standalone preview shares the depth buffer with a real avatar.
+  // Reserve the front depth slice only for the in-game view layer.
+  #ifndef DIRECT_DISPLAY
   ${DEPTH}
+  #endif
 }`;
 
 const spriteFrag = /* glsl */ `
 precision highp float;
+#ifdef VERTEX_COLOR
+in vec3 vColor;
+#endif
 uniform vec3 uKey;
 #ifdef CONTACT
 uniform vec3 uRight;
@@ -163,6 +185,9 @@ layout(location = 0) out vec4 fragColor;
 const float PI = 3.14159265;
 void main() {
   vec4 a = texture(uAtlas, vUv);
+  #ifdef VERTEX_COLOR
+  a.rgb *= vColor;
+  #endif
   if (a.a < 0.5) discard;
   vec4 mr = texture(uMaterialMap, vUv);
   float metal = clamp(uMaterial.x * mr.b, 0.0, 1.0);
@@ -229,7 +254,33 @@ void main() {
   c *= mix(.62, 1.0, smoothstep(.027,.119,nearest));
   #endif
   fragColor = vec4(c + a.rgb * texture(uEmissive, vUv).r * 3.0, 1.0);
+  #ifdef DIRECT_DISPLAY
+  // Isolated try-on views render directly to a canvas, outside the world post-process.
+  fragColor.rgb = pow(max(fragColor.rgb, vec3(0.)), vec3(1. / 2.2));
+  #endif
 }`;
+
+type ViewLights = Pick<ViewScene, 'light' | 'key'> & Partial<Pick<ViewScene, 'contact'>>;
+
+/** Use the same lighting and finger animation when trying clothes on and in play. */
+export function viewMaterial(lights: ViewLights, side: THREE.Side, fingers = false, contact = false, direct = false) {
+  const material = new THREE.RawShaderMaterial({
+    defines: { ...(direct ? { DIRECT_DISPLAY: 1 } : {}), ...(fingers ? { FINGERS: 1 } : {}), ...(contact ? { CONTACT: 1 } : {}) },
+    name: 'heldItem',
+    vertexShader: spriteVert,
+    fragmentShader: spriteFrag,
+    glslVersion: THREE.GLSL3,
+    side,
+    uniforms: { uAtlas: { value: null }, uEmissive: { value: null }, ...surfaceUniforms(),
+      uLight: { value: lights.light }, uKey: { value: lights.key },
+      ...(fingers ? { uRelax: { value: 0 } } : {}),
+      ...(contact ? { uFinish: { value: new THREE.Vector4(0,0,0,0) }, uRight: { value: lights.contact!.R }, uLeft: { value: lights.contact!.L } } : {})
+    },
+  });
+  if (fingers) Object.assign(material.defaultAttributeValues, { hinges: [0, 0, 0, 0] });
+  if (contact) Object.assign(material.defaultAttributeValues, { crease: [1, 1, 1] });
+  return material;
+}
 
 const srgb = (c: number) => Math.pow(c, 2.2);
 
@@ -249,6 +300,7 @@ export class ViewScene {
   readonly blockMaterial: THREE.RawShaderMaterial;
   readonly crossMaterial: THREE.RawShaderMaterial;
   readonly itemMaterial: THREE.RawShaderMaterial;
+  private paintedMaterial?: THREE.RawShaderMaterial;
   readonly armMaterial: THREE.RawShaderMaterial;
   /** A held block's cube (its faces' texture layers by face) and a plant's square. */
   readonly cubeGeometry: THREE.BufferGeometry;
@@ -264,11 +316,13 @@ export class ViewScene {
       uTint: { value: new THREE.Vector3(...DEFAULT_TINT.map(srgb)) },
       uTintMode: { value: 0 },
       uCutout: { value: 0 },
+      uRight: { value: this.contact.R },
+      uLeft: { value: this.contact.L },
       uLight: { value: this.light },
       uKey: { value: this.key },
     };
     const blockMaterial = (side: THREE.Side) =>
-      new THREE.RawShaderMaterial({ vertexShader: blockVert, fragmentShader: blockFrag, glslVersion: THREE.GLSL3, side, uniforms: blockUniforms });
+      new THREE.RawShaderMaterial({ name: 'heldBlock', vertexShader: blockVert, fragmentShader: blockFrag, glslVersion: THREE.GLSL3, side, uniforms: blockUniforms });
     this.blockMaterial = blockMaterial(THREE.FrontSide);
     const box = (this.cubeGeometry = new THREE.BoxGeometry(1, 1, 1));
     box.setAttribute('face', new THREE.BufferAttribute(new Float32Array(Array.from({ length: 24 }, (_, i) => Math.floor(i / 4))), 1));
@@ -283,21 +337,19 @@ export class ViewScene {
 
   /** A textured material lit by the probe (items both sides, arms front only). */
   litMaterial(side: THREE.Side, fingers = false, contact = false): THREE.RawShaderMaterial {
-    const material = new THREE.RawShaderMaterial({
-      defines: { ...(fingers ? { FINGERS: 1 } : {}), ...(contact ? { CONTACT: 1 } : {}) },
-      vertexShader: spriteVert,
-      fragmentShader: spriteFrag,
-      glslVersion: THREE.GLSL3,
-      side,
-      uniforms: { uAtlas: { value: null }, uEmissive: { value: null }, ...surfaceUniforms(),
-        uLight: { value: this.light }, uKey: { value: this.key },
-        ...(fingers ? { uRelax: { value: 0 } } : {}),
-        ...(contact ? { uFinish: { value: new THREE.Vector4(0,0,0,0) }, uRight: { value: this.contact.R }, uLeft: { value: this.contact.L } } : {})
-      },
-    });
-    if (fingers) Object.assign(material.defaultAttributeValues, { hinges: [0, 0, 0, 0] });
-    if (contact) Object.assign(material.defaultAttributeValues, { crease: [1, 1, 1] });
-    return material;
+    return viewMaterial(this, side, fingers, contact);
+  }
+
+  /** Share bindings between variants, including when a held model switches to a sprite. */
+  materialForItem(geometry: THREE.BufferGeometry) {
+    if (!geometry.hasAttribute('color')) return this.itemMaterial;
+    if (!this.paintedMaterial) {
+      const material = this.litMaterial(THREE.DoubleSide, false, true);
+      material.defines.VERTEX_COLOR = 1;
+      material.uniforms = this.itemMaterial.uniforms;
+      this.paintedMaterial = material;
+    }
+    return this.paintedMaterial;
   }
 
   /** The block material's uniforms for a block (its faces' layers, how it's tinted, cut out). */
@@ -387,6 +439,7 @@ export function viewLine(color: string, thickness: number) {
       uStart: { value: a }, uEnd: { value: b }, uSag: { value: 0 },
       uColor: { value: new THREE.Color(color) }, uWidth: { value: thickness },
     },
+    name: 'heldEffect',
     vertexShader: /* glsl */ `
       precision highp float;
       in vec3 position;

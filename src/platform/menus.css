@@ -77,3 +77,129 @@
 .pause-player {
   border-radius: 4px;
 }
+
+/* A short strip of the player's own avatar. No extra input overlay in play. */
+.pause-card.gesture-card { padding: 15px 18px 17px }
+.gesture-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 11px;
+  color: var(--muted);
+  font: 500 12px var(--sans);
+}
+.gesture-heading h3 { margin: 0 }
+.gesture-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(4px, 1vw, 10px);
+}
+.gesture-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 5px 0 9px;
+  gap: 4px;
+  color: #eef5ff;
+  border: 1px solid #ffffff16;
+  border-radius: 7px;
+  background: radial-gradient(ellipse at 50% 33%, #475168, #232834 87%);
+  font: 600 13px var(--sans);
+  cursor: pointer;
+}
+.gesture-choice:is(:hover,:focus-visible,.pad-focus) {
+  background: radial-gradient(ellipse at 50% 36%, color-mix(in srgb, var(--game) 46%, #384455), #232834 87%);
+  border-color: var(--game);
+  box-shadow: inset 0 0 0 1px var(--game);
+}
+.gesture-choice canvas { display: block; width: min(92%, 12vh, 104px); aspect-ratio: 1 }
+.gesture-sent {
+  position: absolute;
+  left: 50%;
+  bottom: max(22vh, 96px);
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 14px 3px 4px;
+  border-radius: 9px;
+  background: #0b121ddb;
+  border: 1px solid #ffffff20;
+  color: white;
+  font: 600 13px var(--sans);
+  pointer-events: none;
+}
+.gesture-sent canvas { width: 50px; height: 50px }
+.gesture-card.hidden, .gesture-sent.hidden { display: none }
+@media (max-width: 840px), (max-height: 540px) {
+  .pause-card.gesture-card { padding: 10px }
+  .gesture-heading { margin-bottom: 7px }
+  .gesture-choice { font-size: 11px; padding: 2px 0 6px }
+  .gesture-choice canvas { width: min(100%, 15vh, 74px) }
+}
+
+/* A portrait phone needs the whole row for controls and the avatar strip. */
+@media (max-width: 620px) {
+  .pause-screen { flex-direction: column }
+  .pause-screen .pause-rail {
+    width: 100%;
+    max-height: 43%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 12px;
+    border: none;
+    border-bottom: 1px solid #ffffff19;
+  }
+  .pause-head {
+    grid-column: 1 / -1;
+    padding: 2px 1px 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .pause-screen :is(.pause-kicker, .pause-foot) { display: none !important }
+  .pause-screen .pause-title {
+    font-size: 23px;
+    margin: 0;
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .pause-screen .pause-room { flex-shrink: 0; margin: 0; font-size: 11px; max-width: 50% }
+  .pause-rail :is(.pause-nav, .pause-bottom) { display: contents }
+  .pause-rail .pause-item {
+    min-height: 44px;
+    padding: 5px 4px;
+    font-size: clamp(11px, 3.3vw, 14px);
+    text-align: center;
+  }
+  .pause-rail .pause-item.primary { font-size: 15px; letter-spacing: .16em }
+  .pause-rail .pause-item.primary:nth-last-child(4) { grid-column: span 2 }
+  .pause-rail .pause-item.active::before { left: 5px }
+  .pause-main {
+    min-height: 0;
+    padding: 12px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+  .pause-card { padding: 14px }
+  .pause-pane { gap: 10px }
+  .pause-screen .hint-table { font-size: 13px; gap: 10px }
+  .pause-screen .gesture-row { gap: 5px }
+  .pause-screen .gesture-choice { min-height: 70px; font-size: 11px }
+  .gesture-heading span { display:none !important }
+}
+@media (max-width: 960px) {
+  .pause-screen .pause-tabs { flex-wrap: wrap; padding: 4px; justify-content: space-evenly }
+  .pause-screen .pause-tab { font-size: 13px; padding: 10px 8px; letter-spacing: .12em }
+  .pause-screen .tab-body { padding: 4px 14px 14px }
+  .pause-screen .row { grid-template-columns: minmax(78px, 1fr) minmax(64px, 1.2fr) minmax(56px, auto); gap: 6px; min-height: 40px }
+  .pause-screen .row input { min-width: 0 }
+  .pause-screen .row:has(.segmented) { display: flex; flex-wrap: wrap }
+  .pause-screen .segmented { flex-wrap: wrap; max-width: 100% }
+  .pause-screen .toggle { min-height: 42px }
+}

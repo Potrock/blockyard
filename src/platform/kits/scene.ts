@@ -1,10 +1,18 @@
+import {actorController,runActors,type ActorController} from './actors';
 import { motorRover } from './rover';
+import { wireLogic } from './logic';
 import {
   type Player,
+  type PhysicsGround,
   type Prop,
   type Entity,
   assetModel,
+  type AssetPack,
+  type ModelLinks,
+  readAssetPacks,
   castLook,
+  actorBody,
+  actorIdle,
   Models,
   Blueprint,
   readScene,
@@ -12,29 +20,43 @@ import {
   type Piece,
   type PropModel,
   type SceneObject,
+  type LogicGraph,
   type ComponentName,
 } from '@platform';
 
 const models = new WeakMap<GameContext, Map<string, PropModel>>();
 
 /** Call once in start(). Timers and bodies belong to the round, cached geometry to the room. */
-export function mountScene(game: GameContext, objects: readonly SceneObject[], terrain: readonly Piece[] = []) {
-  const scene = readScene(objects);
+export function mountScene(game: GameContext, objects: readonly SceneObject[], terrain: readonly Piece[] | (PhysicsGround & {obstacles?:readonly Piece[]}) = [], source: readonly AssetPack[] = [], links: ModelLinks = {}, logic?:LogicGraph) {
+  const packs = readAssetPacks(source);
+  const scene = readScene(objects, packs, links);
   const rovers: Prop[] = [];
   const props = new Map<string, Prop>(),
     actors = new Map<string, Entity>();
-  const pilots = new Set<Player>();
+  const directors=new Map<string,ActorController>();
+  const pilots = new Map<Player, Prop>();
+  let showRemoteHints = true;
+  const shapes = new Map<string, ReturnType<typeof assetModel>>();
   let cache = models.get(game);
   if (!cache) models.set(game, (cache = new Map()));
   const pushes = new WeakMap<object, number>();
   const weights: Array<() => { x: number; y: number; z: number }> = [];
   const plates: Array<(now: number) => void> = [];
   const channels = new Map<number, number>();
+  const activateChannel = (channel:number,seconds:number) => { channels.set(channel,Math.max(channels.get(channel)??0,game.clock.now+seconds)); };
+  let collect:ReturnType<typeof wireLogic>|undefined;
   const active: Array<(now: number) => void> = [];
   const physics = scene.some((o) => o.components.some((c) => c.type === 'Pushable' || c.type === 'Pendulum' || c.type === 'Remote'));
   // Templates paint paths and signs by filling blocks twice. Avoid duplicate
   // contact surfaces and reserve the body budget for moving objects.
-  if (physics) {
+  if ('heights' in terrain) {
+    if (physics){
+      game.physics.ground(terrain);
+      for(const [x,y,z,w,h,d] of terrain.obstacles??[]){
+        game.physics.body({position:{x:x+w/2,y:y+h/2,z:z+d/2},size:{x:w,y:h,z:d}});
+      }
+    }
+  } else if (physics) {
     const covers = ([x, y, z, w, h, d]: Piece, [a, b, c, i, j, k]: Piece) =>
       a >= x && b >= y && c >= z && a + i <= x + w && b + j <= y + h && c + k <= z + d;
     for (let n = 0; n < terrain.length; n++) {
@@ -45,15 +67,23 @@ export function mountScene(game: GameContext, objects: readonly SceneObject[], t
     }
   }
   for (const o of scene) {
-    const look = castLook(o.asset);
-    if (look) {
+    const look = castLook(o.asset,o.actor);
+    if (look || o.actor) {
       const type = 'scene-' + o.id;
+      const file = links[o.asset];
+      if(!look && !file) throw Error('Missing model link for ' + o.asset);
+      const {walk,run} = o.actor?.model?.clips ?? {};
+      const idle = actorIdle(o.actor,file?.animation);
+      const model = look ? Models.character(look) : Models.gltf(file.url,{
+        ...(idle||walk||run?{clips:{idle,walk,run}}:{}),
+        stride:o.actor?.model?.stride,
+      });
       game.entities.define(type, {
-        name: o.asset.split(' ')[0],
-        model: Models.character(look),
-        hitbox: { width: 0.6, height: 1.8 },
+        name: o.actor?.name??(look?o.asset.split(' ')[0]:o.asset.split('/')[1]),
+        model,
+        hitbox: actorBody(o.actor),
         health: 10,
-        speed: 1.75,
+        speed: o.actor?.speed??1.75,
         invulnerable: true,
         knockbackResistance: 1,
       });
@@ -61,32 +91,29 @@ export function mountScene(game: GameContext, objects: readonly SceneObject[], t
       const npc = game.entities.spawn(type, { x: o.x, y: o.y, z: o.z }, { yaw });
       actors.set(o.id, npc);
       npc.size = o.scale;
-      const greet = o.components.find((c) => c.type === 'Greet')?.value;
-      const patrol = o.components.find((c) => c.type === 'Patrol')?.value;
-      const start = { x: o.x, y: o.y, z: o.z };
-      const end = { x: o.x + Math.cos(yaw) * (patrol ?? 0), y: o.y, z: o.z - Math.sin(yaw) * (patrol ?? 0) };
-      let goal = end,
-        last = -10;
-      game.clock.every(0.15, () => {
-        if (!npc.alive) return;
-        if (npc.position.y < o.y - 4) npc.teleport(start);
-        const p = greet && npc.nearestPlayer();
-        if (p && greet && npc.distanceTo(p) < greet && npc.canSee(p)) {
-          npc.stop();
-          npc.lookAt(p);
-          if (game.clock.now - last > 5) {
-            npc.animate('wave', { layer: 'upper' });
-            last = game.clock.now;
-          }
-        } else if (patrol) {
-          npc.lookAt(null);
-          if (npc.distanceTo(goal) < 0.45) goal = goal === start ? end : start;
-          npc.moveTo(goal);
-        } else npc.lookAt(null);
-      });
+      directors.set(o.id,actorController(game,npc,o,!look));
       continue;
     }
-    const { pieces, w, h, d, unit: cell } = assetModel(o.asset);
+    if (Object.hasOwn(links, o.asset)) {
+      const { url, animation } = links[o.asset];
+      let model = cache.get(o.asset);
+      if (!model) cache.set(o.asset, (model = game.props.gltf(url, { animation })));
+      const prop = game.props.spawn(model, { position: { x: o.x, y: o.y, z: o.z }, scale: o.scale });
+      props.set(o.id, prop);
+      const spin = o.components.find((c) => c.type === 'Spin')?.value;
+      const lift = o.components.find((c) => c.type === 'Lift')?.value;
+      const pose = (time: number) => {
+        const a = (o.yaw + (spin ?? 0) * time) * Math.PI / 360;
+        prop.quaternion.set(0, Math.sin(a), 0, Math.cos(a));
+        if (lift) prop.position.y = o.y + lift * (1 - Math.cos(time * Math.PI / 2)) / 2;
+      };
+      pose(0);
+      if (lift || spin) active.push(pose);
+      continue;
+    }
+    let shape = shapes.get(o.asset);
+    if (!shape) shapes.set(o.asset, (shape = assetModel(o.asset, packs)));
+    const { pieces, w, h, d, unit: cell } = shape;
     let model = cache.get(o.asset);
     if (!model) {
       const bp = new Blueprint({ x: 0, y: 0, z: 0 }, { x: w, y: h, z: d });
@@ -121,15 +148,18 @@ export function mountScene(game: GameContext, objects: readonly SceneObject[], t
           p.y <= o.y + size.y + 0.18
         );
       };
-      plates.push((now) => {
+      plates.push(() => {
         const pressed = weights.some((get) => touches(get())) || game.players.some((p) => touches(p.position));
-        if (pressed) channels.set(plate, now + 1.25);
+        if (pressed) activateChannel(plate,1.25);
         prop.position.y = position.y - (pressed ? Math.min(0.12, size.y * 0.6) : 0);
       });
       continue;
     }
     const speed = values('Remote');
     if (speed) {
+      // Open worlds reserve E for the block picker, including after a live edit.
+      const driveKey='heights' in terrain?'KeyF':'KeyE';
+      const letter=driveKey.slice(-1);
       rovers.push(prop);
       const rover = motorRover(game.physics, prop, position, size, yaw);
       weights.push(() => ({ x: prop.position.x, y: prop.position.y - size.y / 2, z: prop.position.z }));
@@ -139,9 +169,9 @@ export function mountScene(game: GameContext, objects: readonly SceneObject[], t
         if (prop.position.y < o.y - 12) rover.reset();
         if (pilot) {
           const here = game.players.includes(pilot);
-          const exit = pilot.input.pressed('KeyE');
+          const exit = pilot.input.pressed(driveKey);
           if (!here || !pilot.alive || exit || !pilot.frozen) {
-            if (exit) pilot.input.consume('KeyE');
+            if (exit) pilot.input.consume(driveKey);
             if (here && pilot.alive) pilot.freeze(false);
             pilots.delete(pilot);
             pilot = undefined;
@@ -151,16 +181,16 @@ export function mountScene(game: GameContext, objects: readonly SceneObject[], t
             if (!p.alive || pilots.has(p) || p.bot) continue;
             const { x, y, z } = p.position;
             if (Math.hypot(x - prop.position.x, y + 0.6 - prop.position.y, z - prop.position.z) > 3 || p.frozen) continue;
-            if (!hints.has(p)) {
-              p.hud.toast('E · Control rover');
+            if (showRemoteHints && !hints.has(p)) {
+              p.hud.toast(letter+' · Control rover');
               hints.add(p);
             }
-            if (!p.input.pressed('KeyE')) continue;
-            p.input.consume('KeyE');
+            if (!p.input.pressed(driveKey)) continue;
+            p.input.consume(driveKey);
             pilot = p;
-            pilots.add(p);
+            pilots.set(p, prop);
             p.freeze(true);
-            p.hud.toast('WASD · Drive   E · Release');
+            if (showRemoteHints) p.hud.toast('WASD · Drive   '+letter+' · Release');
             break;
           }
         }
@@ -171,7 +201,9 @@ export function mountScene(game: GameContext, objects: readonly SceneObject[], t
           rover.reset();
         }
         const down = (k: string, arrow: string) => Number(controls.isDown(k) || controls.isDown(arrow));
-        rover.drive(down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown'), down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft'), speed);
+        const stick = controls.move;
+        const turn = stick ? Math.sign(stick[0]) * stick[0] ** 2 : down('KeyD','ArrowRight')-down('KeyA','ArrowLeft');
+        rover.drive(stick?.[1] ?? (down('KeyW','ArrowUp')-down('KeyS','ArrowDown')), turn, speed);
       });
       continue;
     }
@@ -254,6 +286,7 @@ export function mountScene(game: GameContext, objects: readonly SceneObject[], t
             player.hud.toast('Collected ' + o.asset.split(' ')[0]);
             prop.visible = false;
             respawn = now + pickup;
+            collect?.(player,o.id);
           }
         }
       if (door || latch) {
@@ -268,10 +301,17 @@ export function mountScene(game: GameContext, objects: readonly SceneObject[], t
       for (const plate of plates) plate(game.clock.now);
       for (const update of active) update(game.clock.now);
     });
-  return {
+  runActors(game,[...directors.values()]);
+  const api = {
+    controller:(id:string)=>directors.get(id),
     rovers,
+    open:activateChannel,
+    remote: (player: Player) => pilots.get(player),
+    remoteHints(on:boolean) { showRemoteHints = on; },
     prop: (id: string) => props.get(id),
     actor: (id: string) => actors.get(id),
     active: (channel: number) => (channels.get(channel) ?? -1) >= game.clock.now,
   };
+  if(logic)collect=wireLogic(game,api,scene,logic);
+  return api;
 }

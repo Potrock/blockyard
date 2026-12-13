@@ -1,9 +1,16 @@
-import { defineMeta, type CosmeticModel } from '@platform';
+import { defineMeta, PixelModel, type CosmeticModel, type Uniform } from '@platform';
 import cover from './cover.webp?url';
 
 const GOLD = '#e8b923';
 const BRONZE = '#b0772c';
 const BRONZE_DARK = '#7d5220';
+
+/** The same layers appear over the pit tunic in the locker and on the arena floor. */
+export const ARMOUR_LOOKS = {
+  leather_armor: { outerwear: 'vest', topColor: '#854331', gloves: 'leather', gloveColor: '#472739' },
+  mail_armor: { outerwear: 'vest', topColor: '#4b6382', gloves: 'padded', gloveColor: '#28354c' },
+  plate_armor: { outerwear: 'plated', topColor: BRONZE, gloves: 'padded', gloveColor: '#502f38', trim: '#ffe39c' },
+} satisfies Record<string, Uniform>;
 
 /** A bronze helm (galea): a shell over the crown, a brow band, cheek and neck guards. */
 const helm = (): CosmeticModel['boxes'] => [
@@ -27,6 +34,179 @@ const laurel = (leaf: string, band: string, glow = false): CosmeticModel['boxes'
   { from: [0.4, -1.4, 4.3], to: [1.6, -0.2, 5], color: leaf, glow },
 ];
 
+function phoenix() {
+  const m = new PixelModel(),
+    ember = { color: '#ffb338', glow: true },
+    fire = { color: '#ffef8b', glow: true };
+  // Five flights of overlapping feathers. Each pair of numbers gives the lower
+  // and upper contour of a feather as it sweeps outwards from the shoulder.
+  const plume = (start: number, z: number, edges: number[][], lower: string, body: string, edge: string) => {
+    edges.forEach(([low, high], i) => {
+      const x = start + i * 5,
+        d = z + Math.floor(i * 0.55);
+      const h = high - low;
+      const tip = i === edges.length - 1;
+      m.pair(x, low, d, 5, h, 4, tip ? ember : lower, 1);
+      if (h > 4) m.pair(x, low + 3, d + 3, 5, h - 3, 2, i >= edges.length - 2 ? ember : body, 1);
+      if (i > 0) m.pair(x, high - 2, d + 4, 5, 3, 2, tip ? fire : edge, 1);
+    });
+  };
+  plume(
+    3,
+    1,
+    [
+      [-18, 0],
+      [-24, 0],
+      [-28, -4],
+      [-30, -6],
+      [-31, -15],
+      [-32, -24],
+    ],
+    '#8d2149',
+    '#c52e40',
+    '#ff7840',
+  );
+  plume(
+    5,
+    3,
+    [
+      [-14, 2],
+      [-17, 4],
+      [-20, 4],
+      [-22, 1],
+      [-23, -1],
+      [-23, -6],
+      [-23, -11],
+      [-22, -17],
+    ],
+    '#a42745',
+    '#e9432d',
+    '#ff8f38',
+  );
+  plume(
+    6,
+    6,
+    [
+      [-11, 5],
+      [-12, 8],
+      [-13, 9],
+      [-14, 9],
+      [-15, 7],
+      [-15, 6],
+      [-14, 5],
+      [-13, 2],
+      [-11, 0],
+      [-8, -5],
+    ],
+    '#b6293a',
+    '#f75725',
+    '#ffc747',
+  );
+  plume(
+    5,
+    9,
+    [
+      [-10, 4],
+      [-9, 9],
+      [-8, 12],
+      [-6, 14],
+      [-4, 15],
+      [-3, 16],
+      [-1, 17],
+      [1, 18],
+      [3, 20],
+      [7, 22],
+      [12, 25],
+      [20, 28],
+    ],
+    '#dc3a26',
+    '#ff8027',
+    '#ffda58',
+  );
+  plume(
+    3,
+    14,
+    [
+      [-12, 0],
+      [-11, 3],
+      [-8, 5],
+      [-5, 5],
+      [-2, 5],
+      [2, 7],
+    ],
+    '#d2372e',
+    '#ff972b',
+    '#ffe675',
+  );
+  return m
+    .box(-6, -16, -1, 12, 13, 15, '#753146', 3)
+    .box(-5, -14, 11, 10, 9, 8, '#ff8c24', 3)
+    .box(-4, -13, 15, 8, 7, 5, ember, 2)
+    .box(-2, -11, 18, 4, 4, 3, fire, 1)
+    .pair(12, -3, 19, 2, 2, 2, fire)
+    .pair(19, 1, 20, 2, 2, 2, fire)
+    .build();
+}
+
+function cape() {
+  const m = new PixelModel(),
+    trim = '#ffae43',
+    shadow = '#5a1935';
+  // The cloth widens slightly below the belt and sweeps back from the knees.
+  for (let j = 0; j < 5; j++) {
+    const x = j * 4,
+      hem = -72 + [12, 5, 0, 2, 6][j],
+      z = 2 * (j % 2);
+    const shade = ['#a91839', '#d82a42', '#a01836', '#ce183a', '#8e1835'][j];
+    m.pair(x, -24, z, 4, 23, 5, shade, 1)
+      .pair(x, -47, z + 2, 4, 24, 5, shade)
+      .pair(x, hem, z + 5, 4, -hem - 46, 5, shade)
+      .pair(x, hem + 3, z + 9, 4, 2, 2, trim)
+      .pair(x, hem, z + 8, 4, 2, 2, shadow);
+    if (j % 2) m.pair(x, -20, z + 4, 1, 16, 2, '#fd4952').pair(x, hem + 7, z + 9, 1, 6, 2, '#ff4349');
+  }
+  m.pair(19, -34, 2, 2, 27, 4, shadow)
+    .pair(18, -34, 5, 2, 27, 2, trim)
+    .pair(20, -52, 4, 2, 19, 4, shadow)
+    .pair(19, -52, 7, 2, 19, 2, trim)
+    .pair(20, -66, 6, 2, 14, 4, shadow)
+    .pair(20, -64, 9, 2, 13, 2, trim)
+    .pair(0, -60, 6, 1, 12, 5, shadow)
+    .pair(4, -67, 7, 1, 8, 5, shadow)
+    .box(-19, -7, -1, 38, 7, 8, '#682037', 2)
+    .box(-18, -4, -1, 36, 5, 8, trim, 2)
+    .pair(12, -7, 6, 5, 6, 2, '#ffe389', 1)
+    .box(-4, -9, 5, 8, 9, 4, '#882644', 2)
+    .box(-3, -8, 8, 6, 7, 2, '#f69039', 2)
+    .box(-2, -7, 9, 4, 5, 2, '#ffef9d', 1);
+  // A phoenix in three colours of gold thread.
+  return m
+    .stamp(
+      -16,
+      -39,
+      5,
+      [
+        's..............s',
+        'sg............gs',
+        '.gg....ggg...gg.',
+        '.agg..agg...gga.',
+        '..agggaggagggg..',
+        '.saagggwwgggaas.',
+        '...saagwwgaas...',
+        '......aggg......',
+        '.....ggggag.....',
+        '....ga.gg.ag....',
+        '....s..ga..s....',
+        '.......aa.......',
+        '.......s........',
+      ],
+      { g: '#ffcd5a', s: '#fb8527', a: '#ffab38', w: '#fff1a3' },
+      5,
+      2,
+    )
+    .build();
+}
+
 /**
  * Arena: twenty waves of monsters and four bosses in an arena, then the endless waves; gold, a
  * shop, a mystery chest, classes, blessings, a crowd to win over.
@@ -34,7 +214,17 @@ const laurel = (leaf: string, band: string, glow = false): CosmeticModel['boxes'
 export default defineMeta({
   id: 'arena',
   title: 'Arena',
-  uniform: { gloves: 'fingerless', gloveColor: '#533537', trim: GOLD, neckwear: 'bandana' },
+  uniform: {
+    top: 'tunic', topColor: '#472d54', accent: '#d84435', trim: GOLD, neckwear: 'bandana',
+    bottom: 'trousers', bottomColor: '#312639', shoes: 'boots', shoeColor: '#4e2a2a',
+    gloves: 'fingerless', gloveColor: '#533537',
+  },
+  wardrobe: [
+    { name: 'Pit tunic', uniform: {} },
+    { name: 'Leather', uniform: ARMOUR_LOOKS.leather_armor },
+    { name: 'Mail', uniform: ARMOUR_LOOKS.mail_armor },
+    { name: 'Bronze plate', uniform: ARMOUR_LOOKS.plate_armor },
+  ],
   tagline: 'Twenty waves, four bosses and a crowd to win over',
   tags: ['Survival', 'Co-op', 'Waves'],
   accent: '#ff8a4c',
@@ -117,14 +307,7 @@ export default defineMeta({
       name: 'Crimson Cape',
       slot: 'back',
       how: 'Reach level 6 in the arena',
-      model: {
-        boxes: [
-          { from: [-4.4, -0.2, 0], to: [4.4, 0.9, 1.3], color: GOLD },
-          { from: [-4.2, -9, 0.3], to: [4.2, -0.2, 1.1], color: '#9e1c22' },
-          { from: [-4.6, -14, 0.6], to: [4.6, -9, 1.4], color: '#8a161c' },
-          { from: [-4.8, -15, 0.9], to: [4.8, -14, 1.6], color: '#6e1015' },
-        ],
-      },
+      model: cape(),
     },
     pit_fighter: { name: 'Pit Fighter', slot: 'title', text: 'Pit Fighter', how: 'Reach level 10 in the arena' },
     plumed_helm: {
@@ -144,16 +327,7 @@ export default defineMeta({
       name: 'Phoenix Wings',
       slot: 'back',
       how: 'Reach level 20 in the arena',
-      model: {
-        boxes: [-1, 1].flatMap((s): CosmeticModel['boxes'] => {
-          const x = (a: number, b: number): [number, number] => (s < 0 ? [-b, -a] : [a, b]);
-          const box = (a: number, b: number, y0: number, y1: number, z0: number, z1: number, color: string, glow = false) => {
-            const [x0, x1] = x(a, b);
-            return { from: [x0, y0, z0] as [number, number, number], to: [x1, y1, z1] as [number, number, number], color, glow };
-          };
-          return [box(1, 3, -2, 4, 0.5, 1.5, '#9e0f1c'), box(3, 7, -4, 5, 0.7, 1.5, '#d8261a'), box(7, 11, -6, 6, 0.9, 1.5, '#ff6a1a', true), box(11, 13, -3, 7, 1.1, 1.5, '#ffb52e', true)];
-        }),
-      },
+      model: phoenix(),
     },
     blood_gold: { name: 'Arena Gold', slot: 'tag', color: '#f2b134', how: 'Reach level 25 in the arena' },
     emperors_laurels: { name: 'The Emperor’s Laurels', slot: 'hat', how: 'Reach level 30 in the arena', model: { boxes: laurel('#ffd23a', GOLD, true) } },

@@ -1,13 +1,126 @@
-.objective, .stat {
-  background: #13253ee6;
-  color: #fff2d1;
-  border: 1px solid #ffd695aa;
-  border-radius: 6px;
+.sk-chart,
+.sk-commands {
+  position: absolute;
+  color: #fff5dc;
+  font: 600 14px/1.25 var(--sans);
+  border: 1px solid #efbf78;
+  background: linear-gradient(126deg, #102d46fa, #0c2134ee);
+  box-shadow:
+    inset 0 0 0 2px #112638,
+    0 3px 0 #10233780,
+    0 6px 18px #10233730;
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
 }
-.stat-value { font-size: 19px; }
-.stat-label { color: #ffc076; }
+.sk-chart:not([hidden]) {
+  display: grid;
+  grid-template-columns: 52px minmax(186px, 1fr);
+  gap: 11px;
+  align-items: center;
+  padding: 11px 15px 11px 10px;
+  top: 16px;
+  left: 16px;
+}
+.sk-chart svg {
+  display: block;
+  width: 52px;
+}
+.sk-bearing {
+  transform-origin: 28px 28px;
+}
+.sk-row {
+  display: flex;
+  align-items: center;
+  font: 700 12px/1 var(--pixel);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #ffc966;
+  gap: 5px;
+}
+.sk-row b {
+  color: #fff5dc;
+  letter-spacing: 0.035em;
+}
+.sk-row time {
+  margin-left: auto;
+  color: #ccdde6;
+  letter-spacing: 0.05em;
+}
+.sk-pins {
+  display: flex;
+  gap: 5px;
+  margin: 0 8px 0 4px;
+}
+.sk-pins i {
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  border: 1px solid #c99447;
+  border-radius: 1px;
+}
+.sk-pins .lit {
+  background: #75f4c9;
+  border-color: #affbdb;
+  box-shadow: 0 0 5px #68efdc66;
+}
+.sk-chart strong {
+  display: block;
+  margin: 4px 0 3px;
+  font: 700 23px/1.06 var(--pixel);
+  letter-spacing: 0.012em;
+}
+.sk-detail {
+  color: #c5dce4;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: pre;
+}
+.sk-commands:not([hidden]) {
+  display: flex;
+  gap: 17px;
+  padding: 10px 15px;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.sk-commands span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sk-commands kbd {
+  display: inline-grid;
+  place-content: center;
+  color: #102338;
+  background: #ffda88;
+  border-radius: 4px;
+  box-shadow: 0 2px 0 #b28449;
+  height: 21px;
+  min-width: 21px;
+  padding: 0 4px;
+  font: 700 12px/1 var(--sans);
+}
+.sk-commands kbd:last-of-type {
+  margin-right: 3px;
+}
+.feed {
+  top: 112px;
+}
+.game-toast {
+  bottom: 84px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  text-shadow:
+    0 1px 3px #061c2a,
+    0 0 5px #061c2a;
+}
 .banner-title {
-  text-shadow: 0 3px 0 #843420, 0 5px 16px #071d37;
+  font-size: clamp(26px, 4.5vw, 48px);
+  text-shadow:
+    0 3px 0 #843420,
+    0 5px 16px #071d37;
   color: #ffdf9a;
 }
 .banner-sub {
@@ -16,8 +129,83 @@
   color: white;
   padding: 7px 13px;
   font-size: 15px;
-  letter-spacing: .025em;
+  letter-spacing: 0.025em;
   max-width: 86vw;
   white-space: normal;
   text-transform: none;
+}
+.achievement {
+  top: 40px;
+  left: auto;
+  right: 16px;
+  transform: translateY(-8px);
+  background: #13283af2;
+  border-color: #dea74c;
+  border-radius: 9px;
+}
+.achievement.show {
+  transform: none;
+}
+@media (max-width: 890px), (max-height: 520px) {
+  .sk-chart:not([hidden]) {
+    top: 10px;
+    left: 10px;
+  }
+  .sk-commands:not([hidden]) {
+    font-size: 12px;
+    gap: 10px;
+    bottom: 10px;
+  }
+  .achievement {
+    max-width: 245px;
+    padding: 8px;
+    gap: 8px;
+  }
+  .achievement-icon {
+    width: 30px;
+    height: 30px;
+  }
+  .achievement-note {
+    font-size: 10px;
+  }
+}
+@media (max-width: 720px) {
+  .sk-commands span:nth-child(2),
+  .sk-commands span:nth-child(3) {
+    display: none;
+  }
+  .achievement {
+    top: 114px;
+  }
+}
+@media (any-pointer: coarse) {
+  .sk-chart:not([hidden]) {
+    left: calc((env(safe-area-inset-left, 0px) + 60px * var(--touch-zoom, 1)) / var(--hud-zoom, 1));
+    top: calc((env(safe-area-inset-top, 0px) + 8px) / var(--hud-zoom, 1));
+    zoom: var(--hud-zoom, 1);
+  }
+  .feed {
+    display: none;
+  }
+  .achievement {
+    top: 8px;
+    right: calc((env(safe-area-inset-right, 0px) + 64px * var(--touch-zoom, 1)) / var(--hud-zoom, 1));
+  }
+  .game-toast {
+    bottom: 22px;
+  }
+}
+@media (max-width: 580px) {
+  .achievement {
+    left: 16px;
+    top: 109px;
+    right: auto;
+  }
+  .sk-chart:not([hidden]) {
+    grid-template-columns: minmax(182px, 1fr);
+    padding: 9px;
+  }
+  .sk-chart svg {
+    display: none;
+  }
 }

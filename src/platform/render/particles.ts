@@ -17,8 +17,11 @@ void main() {
   vGlow = glow;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = size * uScale / max(-mv.z, 0.05);
+  // A fleck that flies into the camera should recede before it covers the scene.
+  float nearFade = smoothstep(0.07, 0.55, -mv.z);
+  gl_PointSize = max(1.0, size * uScale * nearFade / max(-mv.z, 0.32));
   vColor = color;
+  vColor.a *= nearFade;
 }`;
 
 const frag = /* glsl */ `
@@ -29,7 +32,10 @@ uniform vec3 uLight;
 layout(location = 0) out vec4 fragColor;
 void main() {
   if (vColor.a <= 0.0) discard;
-  fragColor = vec4(vColor.rgb * (uLight + vGlow * 5.0), 1.0);
+  vec2 rim = abs(gl_PointCoord - 0.5);
+  if (rim.x + rim.y > 0.88) discard;
+  float bevel = 1.0 + 0.15 * step(gl_PointCoord.y, 0.18) - 0.19 * step(0.78, gl_PointCoord.y);
+  fragColor = vec4(vColor.rgb * (uLight * bevel + vGlow * 5.0), 1.0);
 }`;
 
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
@@ -59,6 +65,7 @@ export class Particles {
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('glow', new THREE.BufferAttribute(this.glow, 1).setUsage(THREE.DynamicDrawUsage));
     this.material = new THREE.RawShaderMaterial({
+      name: 'particles',
       vertexShader: vert,
       fragmentShader: frag,
       glslVersion: THREE.GLSL3,
@@ -178,6 +185,7 @@ export class Particles {
   update(dt: number) {
     if (!this.count && !this.points.visible) return;
     const o = this.origin;
+    const shrink = Math.pow(.9, dt * 60);
     for (let i = 0; i < this.count; i++) {
       this.life[i] -= dt;
       if (this.life[i] <= 0) {
@@ -210,7 +218,7 @@ export class Particles {
           this.pos[i * 3 + a] = np;
         }
       }
-      if (this.life[i] < 0.2) this.size[i] *= 0.9;
+      if (this.life[i] < 0.2) this.size[i] *= shrink;
     }
     this.points.geometry.setDrawRange(0, this.count);
     this.points.visible = this.count > 0;

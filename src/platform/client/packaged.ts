@@ -3,7 +3,7 @@
 // platform modules it imports (each loaded only when a game needs it), then imports its client
 // code from the game server.
 import type { ClientGame, GameEntry } from '../api/client';
-import { GLOBAL, packagePath, type PackageEntry, type PlatformLink, type PlatformModule } from '../package/link';
+import { GAME_ID, GLOBAL, packagePath, type PackageEntry, type PlatformLink, type PlatformModule } from '../package/link';
 import workerLink from './worker-link?worker&url';
 
 /** The public API a screen can hand a game, each loaded when first asked for. */
@@ -28,17 +28,24 @@ export function webOrigin(socket: string): string {
  * current version); null if it hosts no such built game.
  */
 export async function packagedEntry(origin: string, id: string): Promise<GameEntry | null> {
+  if (!GAME_ID.test(id)) return null;
   const res = await fetch(origin + packagePath.entry(id));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`The game server couldn't say what "${id}" is (${res.status})`);
-  return entryOf((await res.json()) as PackageEntry);
+  const entry = (await res.json()) as PackageEntry;
+  return entry.id === id ? entryOf(entry) : null;
 }
 
 /** The version of a built game a catalog entry loads (undefined: a game compiled into the page). */
 export function packagedVersion(entry: GameEntry | null | undefined): string | undefined {
-  return entry ? versions.get(entry) : undefined;
+  return packageInfo(entry)?.version;
 }
-const versions = new WeakMap<GameEntry, string>();
+
+/** The serializable manifest the hub already received. Never send a loader. */
+export function packageInfo(entry: GameEntry | null | undefined): PackageEntry | undefined {
+  return entry ? manifests.get(entry) : undefined;
+}
+const manifests = new WeakMap<GameEntry, PackageEntry>();
 
 /** A catalog entry that loads one version of a built game. */
 export function entryOf(entry: PackageEntry): GameEntry {
@@ -46,6 +53,9 @@ export function entryOf(entry: PackageEntry): GameEntry {
   const out: GameEntry = {
     meta,
     async load(): Promise<ClientGame> {
+      if (typeof window !== 'undefined' && (window === window.top || self.origin !== 'null')) {
+        throw new Error('An uploaded game needs its own sandboxed frame.');
+      }
       await link(entry.modules);
       const mod = (await import(/* @vite-ignore */ entry.client)) as { default?: ClientGame };
       const game = mod.default;
@@ -54,7 +64,7 @@ export function entryOf(entry: PackageEntry): GameEntry {
       return game.shared.id === entry.id ? game : { ...game, shared: { ...game.shared, id: entry.id } };
     },
   };
-  versions.set(out, entry.version);
+  manifests.set(out, entry);
   return out;
 }
 

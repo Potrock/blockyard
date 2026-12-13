@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { CosmeticModel, FirstPersonArms, HeldModelSpec, ItemDefinition, ViewAnimation } from '../types';
+import type { CosmeticModel, FirstPersonArms, HeldModelSpec, HoldSpec, ItemDefinition, ViewAnimation } from '../types';
 import type { Node } from './core';
 
 type Vec3 = THREE.Vector3;
@@ -7,9 +7,22 @@ type Quat = THREE.Quaternion;
 type Box3 = THREE.Box3;
 
 /** Fixed contact poses for a shared hand. Omit to articulate the fingers freely. */
-export type PalmPose = 'block' | 'stem' | 'support';
+export type PalmPose = 'block' | 'stem' | 'support' | 'tray';
 /** A self-contained prop. Use a painted box recipe or an existing held model (including GLB). */
 export type ViewModel = CosmeticModel | HeldModelSpec;
+
+/** The shared rig's default fit for an ordinary item, in either camera.
+ * Authored grips and imported models are opt-in. A left-hand pose keeps its original transforms. */
+export function restsOnPalm(hold: HoldSpec | undefined, model: boolean): boolean {
+  if (hold?.hand === 'left') return false;
+  if (hold?.carry) return hold.carry === 'support';
+  return (!model || !!hold?.model?.painted) && !hold?.grip && !hold?.rotation && !hold?.translation;
+}
+
+/** Normalise a handheld object by its longest visible side. */
+export function palmItemScale({ min, max }: Box3, scale = 1) {
+  return scale * .338 / Math.max(max.x - min.x, max.y - min.y, max.z - min.z, .01);
+}
 
 /** A single curved line in view coordinates. Free its node like any other prop. */
 export interface ViewLine {

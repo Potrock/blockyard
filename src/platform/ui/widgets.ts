@@ -23,6 +23,9 @@ import {
   type WidgetWire,
 } from './markup';
 
+/** The renderer may return a cached picture or prepare the outfit off-thread. */
+export type OutfitSource = (index: number, current: () => boolean) => string | Promise<string>;
+
 /** A widget's markup made ready to build: text and elements with their bindings. */
 type Tpl =
   | { text: TemplatePart[] }
@@ -35,6 +38,7 @@ export interface CompiledWidget {
   css: string;
   at: WidgetAnchor;
   modal: boolean;
+  layout: 'menu' | 'dialogue';
   /** It binds the screen's own state (`{{$gun.mag}}`): it's refreshed when that changes. */
   local: boolean;
 }
@@ -55,6 +59,7 @@ export function compileWidget(name: string, wire: WidgetWire): CompiledWidget | 
     css: typeof wire.css === 'string' ? scopeCss(wire.css, { widget: name }) : '',
     at: wire.at && WIDGET_ANCHORS.includes(wire.at) ? wire.at : 'top-left',
     modal: wire.modal === true,
+    layout: wire.layout === 'dialogue' ? 'dialogue' : 'menu',
     local: nodes.some(bindsLocal),
   };
 }
@@ -109,7 +114,7 @@ export class WidgetView {
     /** The screen's own state its `$` names read (`$gun.mag`): kept up to date by the screen, in place. */
     local: PlainData = {},
     /** A local portrait for a zero-based wardrobe selection. */
-    private outfitFor?: (index: number) => string,
+    private outfitFor?: OutfitSource,
   ) {
     this.root = document.createElement('div');
     this.root.className = `gw ${widgetClass(def.name)}`;
@@ -189,9 +194,15 @@ export class WidgetView {
         const key = el.getAttribute('data-outfit') ?? '';
         if (last === key) return;
         last = key;
-        const picture = /^\d{1,2}$/.test(key) && Number(key) < 32 ? this.outfitFor!(Number(key)) : '';
-        if (picture) el.setAttribute('src', picture);
-        else el.removeAttribute('src');
+        const current = () => last === key && el.isConnected;
+        const picture = /^\d{1,2}$/.test(key) && Number(key) < 32 ? this.outfitFor!(Number(key), current) : '';
+        if (typeof picture === 'string' && picture) el.setAttribute('src', picture);
+        else {
+          el.removeAttribute('src');
+          if (typeof picture !== 'string') void picture.then(url => {
+            if (url && current()) el.setAttribute('src', url);
+          }, () => {});
+        }
       });
     }
     if (n.action) {

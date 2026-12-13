@@ -3,6 +3,7 @@
 //   POST   /mcp                            remote editing tools (Streamable HTTP, editor token)
 //   POST   /uploads/editor                 the same project actions for Studio (site session)
 //   POST   /uploads/editor/token           create a scoped editor token (DELETE revokes them)
+//   GET    /uploads/editor/chat            opt-in, account-bound link to a local MCP client
 //   GET    /uploads/editor/changes         private draft revision events for Studio
 //   GET    /uploads/editor/export          an owner's saved draft as a ZIP
 //   GET    /g/<id>/live                    the passing preview build's version events
@@ -43,6 +44,9 @@ import type { ErrorLog } from './errors';
 import type { Stats } from './stats';
 import type { Admit, GameLibrary, GameRecord } from './library';
 import { DraftError, Drafts, type EditorAccess } from './drafts';
+import { EditorPresence } from './editor-presence';
+import { Remixes } from './remixes';
+import type { CreatorReport } from '../analytics';
 
 /** What an uploader may do (admins: anything). */
 export interface UploadLimits {
@@ -69,6 +73,7 @@ export interface UploadTerms {
 }
 
 export interface UploadsOptions {
+  voxelWorker?: import('./voxel-worker').StartVoxelWorker;
   library: GameLibrary;
   /** Error tracking: the admin sees every issue, an uploaded game's owners its own. */
   errors?: ErrorLog;
@@ -117,6 +122,7 @@ const VERSION = /^[0-9a-f]{12}$/;
 
 export class Uploads {
   private readonly own: string;
+  private readonly remixes: Remixes;
   private readonly oauth?: EditorOAuth;
 
   private readonly limits: UploadLimits;
@@ -124,17 +130,21 @@ export class Uploads {
   private recent = new Map<string, number[]>();
   private previews = new Map<string, number[]>();
   private drafts?: Drafts;
+  private readonly presence = new EditorPresence();
 
   private editor() {
-    return (this.drafts ??= new Drafts(this.o.library, this.o.errors, (preview, state) => this.changed('draft:' + preview, state)));
+    return (this.drafts ??= new Drafts(this.o.library, this.o.errors, (preview, state) => this.changed('draft:' + preview, state), this.o.voxelWorker));
   }
 
   forget(account: string) {
+    this.remixes.forget(account);
     this.editor().forget(account);
   }
   private live = new Map<ServerResponse, string>();
 
   stopStreams() {
+    this.drafts?.sessions.close();
+    this.drafts?.chats.close();
     for (const res of this.live.keys()) res.end();
   }
 
@@ -151,13 +161,14 @@ export class Uploads {
     }
   }
 
-  private watch(res: ServerResponse, id: string, version: string) {
+  private watch(res: ServerResponse, id: string, version: string, valid?: () => boolean) {
     if (this.live.size >= 256) return this.json(res, 503, { error: 'Too many open previews.' });
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
     res.write('retry: 1500\ndata: ' + version + '\n\n');
     this.live.set(res, id);
     const alive = setInterval(() => {
-      if (!res.write(': live\n\n')) res.end();
+      if (valid && !valid()) res.end('data: stopped\n\n');
+      else if (!res.write(': live\n\n')) res.end();
     }, 25000);
     res.once('close', () => {
       clearInterval(alive);
@@ -166,6 +177,7 @@ export class Uploads {
   }
 
   constructor(private o: UploadsOptions) {
+    this.remixes = new Remixes(o.library, o.accounts);
     this.own = new URL(o.library.publicUrl).origin;
     this.limits = { ...UPLOAD_LIMITS, ...o.limits };
     if (o.auth && o.accounts) {
@@ -210,7 +222,8 @@ export class Uploads {
   }
 
   private async route(req: IncomingMessage, res: ServerResponse, path: string, method: string) {
-    if (path === '/mcp' || path === '/uploads/editor' || path === '/uploads/editor/token' || path === '/uploads/editor/changes' || path === '/uploads/editor/export') return this.edit(req,res,path,method);
+    if (path === '/mcp' || /^\/uploads\/editor(?:\/(?:token|changes|inspector|chat|cursor|export))?$/.test(path))
+      return this.edit(req, res, path, method);
     if (path === '/uploads') return method === 'GET' ? this.tokenPage(res) : this.json(res, 405, { error: 'GET it' });
     if (path === '/uploads/token') return method === 'POST' ? this.newToken(req, res) : this.json(res, 405, { error: 'POST it' });
     if (path === '/uploads/terms') return method === 'POST' ? this.acceptTerms(req, res) : this.json(res, 405, { error: 'POST it' });
@@ -220,6 +233,19 @@ export class Uploads {
     if (path === '/admin' || path.startsWith('/admin/')) return this.admin(req, res, path, method);
     const parts = path.split('/').slice(2);
     const id = parts[0];
+    if (parts.length === 2 && parts[1] === 'remix' && method === 'GET') {
+      res.setHeader('Cache-Control','no-store');
+      const site = req.headers.origin && this.o.auth?.allowed(req.headers.origin) ? req.headers.origin : this.o.sites[0] || this.own;
+      return this.json(res,200,this.remixes.publicInfo(id,site));
+    }
+    if (parts.length === 2 && parts[1] === 'analytics' && method === 'GET') {
+      const who = this.who(req);
+      if (!who) return this.json(res, 401, { error: 'Sign in first.' });
+      if (!this.o.library.record(id)?.owners.includes(who.by) || PREVIEW_ID.test(id))
+        return this.json(res, 403, { error: 'Only owners can view a game report.' });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return this.json(res, 200, this.analytics(id));
+    }
     if (parts.length === 2 && parts[1] === 'report' && method === 'POST') return this.report(req, res, id);
     if (parts[1] === 'errors' && (parts.length === 2 || parts.length === 3)) return this.gameErrors(req, res, id, method === 'POST' ? parts[2] : undefined);
     if (parts.length === 1 && method === 'DELETE') return this.manage(req, res, id, new URL(req.url ?? '/', 'http://server').searchParams.get('forever') ? { forever: true } : { current: null });
@@ -322,7 +348,7 @@ export class Uploads {
       if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return this.json(res, 400, { error: 'Invalid connection.' });
       return this.json(res, 200, { revoked: accounts.editorGrants.revokeConnection(account.id, Number(id)) });
     }
-    if (path === '/uploads/editor/changes' || path === '/uploads/editor/export') {
+    if (['/uploads/editor/changes','/uploads/editor/export','/uploads/editor/inspector','/uploads/editor/chat'].includes(path)) {
       if (method !== 'GET') return this.json(res, 405, { error: 'Use GET.' });
       const why = this.whyNot({ account, by: account.id });
       if (why) return this.json(res, 403, { error: why });
@@ -330,7 +356,19 @@ export class Uploads {
       const game = params.get('game') ?? '';
       const channel = this.editor().channel(account.id, game);
       if (!channel) return this.json(res, 404, { error: 'No such remote project.' });
-      if (path.endsWith('/changes')) return this.watch(res, 'draft:' + channel.preview, channel.state);
+      const valid = () => resolve()?.account.id === account.id && this.mayUpload({ account, by: account.id }) &&
+        !this.pendingTerms(account) && this.editor().channel(account.id, game)?.preview === channel.preview;
+      if (!valid()) return this.json(res, 403, { error: 'Editing access expired.' });
+      if (path.endsWith('/chat')) return this.editor().chats.attach(account.id, channel.preview, res, valid);
+      if (path.endsWith('/inspector')) {
+        return this.editor().sessions.attach(account.id, channel.preview, res, valid);
+      }
+      if (path.endsWith('/changes')) {
+        this.watch(res, 'draft:' + channel.preview, channel.state, valid);
+        if (params.get('presence') === '1' && this.live.has(res))
+          this.presence.join(channel.preview, res, account.id, account.name, valid);
+        return;
+      }
       const zip = this.editor().export(account.id, game, params.get('revision') ?? '');
       if (!zip) return this.json(res, 409, { error: 'Refresh before downloading.' });
       return res
@@ -345,10 +383,12 @@ export class Uploads {
     const why = this.whyNot(who);
     if (why) return this.json(res, 403, { error: why });
     const exempt = this.isAdmin(who) || this.o.dev;
-    if (this.pendingTerms(account))
-      return this.json(res, 403, { error: 'First accept the upload terms in Your games.' });
+    const terms = this.pendingTerms(account);
+    if (terms)
+      return this.json(res, 403, { error: 'First accept the upload terms in Your games.', ...(!mcp && { terms }) });
     if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) return this.json(res, 415, { error: 'Use application/json.' });
-    const data = await readBody(req, tokenRoute ? 1024 : 3 * 1024 * 1024);
+    const cursorRoute = path === '/uploads/editor/cursor';
+    const data = await readBody(req, tokenRoute ? 1024 : cursorRoute ? 2048 : 14 * 1024 * 1024);
     if (!data) return this.json(res, 413, { error: 'Request too large.' });
     let body: unknown;
     try {
@@ -356,8 +396,21 @@ export class Uploads {
     } catch {
       return this.json(res, 400, mcp ? { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } } : { error: 'Invalid JSON.' });
     }
+    if (cursorRoute) {
+      const accepted = this.presence.update(account.id, body, (preview, cursor) =>
+        this.editor().hasFile(preview, cursor.revision, cursor.path));
+      return this.json(res, accepted ? 200 : 409, { accepted });
+    }
     const access: EditorAccess = {
       account: account.id,
+      pack: 'pack' in session ? session.pack : undefined,
+      market: accounts.community.packs,
+      remixes: this.remixes,
+      analytics: (game) => {
+        if (PREVIEW_ID.test(game) || !this.o.library.record(game)?.owners.includes(account.id))
+          throw new DraftError('Only owners can view a game report.', 403);
+        return this.analytics(game);
+      },
       publish,
       site: (!mcp && req.headers.origin && this.o.auth?.allowed(req.headers.origin) ? req.headers.origin : this.o.sites[0] || 'http://localhost:5173').replace(
         /\/+$/,
@@ -431,6 +484,7 @@ export class Uploads {
     if (change?.forever) {
       lib.remove(id);
       this.o.stats?.forget(id);
+      this.o.accounts?.community.discovery.removeGame(id);
       lib.note(who.by, 'deleted it for good', id);
       this.o.log?.(`[uploads] ${id} deleted for good by ${who.account?.name ?? who.by}`);
       return this.json(res, 200, { deleted: id });
@@ -486,6 +540,18 @@ export class Uploads {
       limits: exempt ? null : { games: this.limits.games, bytes: this.limits.bytes, usedGames: used.games, usedBytes: used.bytes },
       terms: this.o.terms && !exempt ? { ...this.o.terms, accepted: !!who.account && (this.o.accounts?.termsAccepted(who.account.id) ?? 0) >= this.o.terms.version } : null,
     } satisfies MyGames);
+  }
+
+  private analytics(game: string): CreatorReport {
+    const record = this.o.library.record(game)!;
+    const community = this.o.accounts?.community;
+    return {
+      game, title: this.o.library.current(game)?.meta.title ?? record.versions.at(-1)?.meta.title ?? game,
+      generated: new Date().toISOString(), version: record.current,
+      activity: this.o.stats?.report(game) ?? null,
+      interest: community?.discovery.interest(game) ?? { saved: 0, ratings: 0, up: null },
+      sales: community?.sales(game) ?? [],
+    };
   }
 
   /** A game as its owners' page shows it. */
@@ -583,6 +649,7 @@ export class Uploads {
     if (path === '/admin' && method === 'GET') {
       const reports = accounts?.reports() ?? [];
       const view: AdminView = {
+        packs: accounts?.community.packs.moderation() ?? { reports: [], removed: [] },
         games: lib
           .records()
           .map((r) => ({ ...this.myGame(r), reports: reports.filter((x) => x.game === r.id).length }))
@@ -597,6 +664,27 @@ export class Uploads {
     if (path === '/admin/errors' && method === 'GET') return this.json(res, 200, { issues: this.o.errors?.issues({ limit: 200 }) ?? [] });
     const fixed = /^\/admin\/errors\/([0-9a-f]{16})$/.exec(path);
     if (fixed && method === 'POST') return this.json(res, this.o.errors?.resolve(fixed[1]) ? 200 : 404, {});
+    const packReport = /^\/admin\/pack-reports\/(\d+)$/.exec(path);
+    if (packReport && accounts) {
+      const id = Number(packReport[1]);
+      if (method === 'GET') {
+        res.setHeader('Cache-Control', 'no-store');
+        const art = accounts.community.packs.reportArt(id);
+        return this.json(res, art ? 200 : 404, art ?? { error: 'No such report waiting' });
+      }
+      if (method === 'POST') {
+        const ok = accounts.community.packs.resolve(id);
+        if (ok) lib.note(who.by, 'resolved asset pack report #' + id);
+        return this.json(res, ok ? 200 : 404, ok ? { ok } : { error: 'No such report waiting' });
+      }
+    }
+    const packAction = /^\/admin\/packs\/([a-f0-9]{24})\/([a-f0-9]{24})\/(suspend|restore)$/.exec(path);
+    if (packAction && method === 'POST' && accounts) {
+      const [,listing,version,action] = packAction;
+      const ok = accounts.community.packs.moderate({ listing,version }, action === 'suspend');
+      if (ok) lib.note(who.by, (action === 'suspend' ? 'suspended' : 'restored') + ' asset pack ' + listing);
+      return this.json(res, ok ? 200 : 409, ok ? { ok } : { error: 'The listing changed. Review the latest version.' });
+    }
     const resolve = /^\/admin\/reports\/(\d+)$/.exec(path);
     if (resolve && method === 'POST') {
       const ok = !!accounts?.resolveReport(Number(resolve[1]), who.by);
@@ -615,6 +703,7 @@ export class Uploads {
       if (this.isAdmin({ account: target })) return this.json(res, 400, { error: "An admin can't be banned" });
       const banned = ask.banned !== false;
       accounts.ban(target.id, banned, who.by, ask.reason ?? '');
+      if (banned) this.remixes.forget(target.id);
       // Their games, stopped too (if asked): those they own alone.
       const stopped = banned && ask.unhost ? lib.records().filter((r) => r.current && r.owners.length === 1 && r.owners[0] === target.id).map((r) => (lib.setCurrent(r.id, null), r.id)) : [];
       lib.note(who.by, `${banned ? 'banned' : 'unbanned'} ${target.name}${ask.reason ? ` (${ask.reason})` : ''}${stopped.length ? `; stopped hosting ${stopped.join(', ')}` : ''}`);

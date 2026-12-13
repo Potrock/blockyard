@@ -2,8 +2,23 @@ import { MicroModel } from './model';
 import { steel, navy, teal, gold, brass } from './palette';
 
 /** A two-metre harbour light. The origin is the middle of the cast foot. */
-export function lantern() {
+export function lantern(detailed = true) {
   const m = new MicroModel();
+  if (!detailed) {
+    // Keep the same footprint, cap, brass band and glow. The vents, bars
+    // and fasteners are smaller than a pixel from across the harbour.
+    m.box(0, 0, 0, 1, .16, 1, steel);
+    m.box(0, .16, 0, .78, .39, .78, navy);
+    m.box(0, .55, 0, .94, .16, .94, gold);
+    m.box(0, .71, 0, .66, .72, .66, 0xffce57, .34);
+    for(const s of [-1,1])for(const t of [-1,1])
+      m.box(.36*s, .71, .36*t, .09, .72, .09, steel);
+    m.box(0, 1.43, 0, 1.125, .19, 1.125, steel);
+    m.box(0, 1.62, 0, .81, .14, .81, 0x2d6076);
+    m.box(0, 1.76, 0, .55, .13, .55, 0x275870);
+    m.box(0, 1.89, 0, .27, .14, .27, gold);
+    return m;
+  }
   // Cast feet, inset access door, stepped brass cheeks and recessed lamp.
   m.box(0, 0, 0, 1, 0.094, 1, steel);
   m.box(0, 0.094, 0, 0.906, 0.094, 0.906, navy);

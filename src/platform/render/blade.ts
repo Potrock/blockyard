@@ -135,6 +135,7 @@ export class Blade {
   ) {
     const color = new THREE.Color(spec.color);
     this.material = new THREE.RawShaderMaterial({
+      name: 'beam',
       vertexShader: BLADE_VERT,
       fragmentShader: BLADE_FRAG,
       glslVersion: THREE.GLSL3,
@@ -157,6 +158,7 @@ export class Blade {
     node.add(this.mesh);
     if (spec.trail !== false) {
       this.trailMaterial = new THREE.RawShaderMaterial({
+        name: 'ribbon',
         vertexShader: TRAIL_VERT,
         fragmentShader: TRAIL_FRAG,
         glslVersion: THREE.GLSL3,

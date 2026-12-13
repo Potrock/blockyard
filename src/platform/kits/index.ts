@@ -17,7 +17,10 @@
  */
 export { motorRover } from './rover';
 export { mountScene } from './scene';
+export { wireLogic } from './logic';
 export { building, defaultBreakTime, type Builder, type Building, type BuildingOptions } from './building';
+export { defineTeamPicker, type TeamPickerActions } from './team-picker';
+export { matchHud, type MatchScore } from './match-hud';
 export { outfitPicker } from './outfit-picker';
 export { interactions, type Interactions } from './interact';
 export { navGrid, type NavCell, type NavEdge, type NavGrid, type NavGridOptions } from './navgrid';
@@ -26,3 +29,6 @@ export { shooterBots, type BotAim, type BotMind, type BotMoves, type BotSenses, 
 export { bows, consumables, FIST, guns, melee, throwables, type FireInfo, type Guns, type MeleeOptions, type Strike, type Throwables } from './items';
 export { villagers, type Villager } from './villagers';
 export { voyage, type VoyageOptions } from './voyage';
+export { courseRun } from './course';
+export { actorController, runActors, type ActorController } from './actors';
+export { ActorMotor, WalkRoute, type RouteState } from './walk-route';

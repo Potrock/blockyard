@@ -37,7 +37,7 @@ if (!existsSync(reportFile)) {
   console.error(`Bundle check: no report at ${reportFile}. Build with it first: BUNDLE_REPORT=1 vite build (npm run build does).`);
   process.exit(1);
 }
-/** @type {{ chunks: { file: string; worker: boolean; modules: { id: string; length: number }[] }[] }} */
+/** @type {{ chunks: { file: string; worker: boolean; entry: boolean; imports: string[]; modules: { id: string; length: number }[] }[] }} */
 const report = JSON.parse(readFileSync(reportFile, 'utf8'));
 if (!args.includes('--keep')) rmSync(reportFile);
 
@@ -68,8 +68,49 @@ const where = (f) => [...shipped.get(f)].join(', ');
 const problems = [];
 const report_ = (title, lines) => lines.length && problems.push(`${title}\n${lines.map((l) => `    ${l}`).join('\n')}`);
 
+// Follow the built static imports. Default gameplay, the site and its frame
+// should reach WebGPU only through an explicit dynamic import.
+const byFile = new Map(report.chunks.map(chunk => [chunk.file, chunk]));
+function staticImports(entries) {
+  const files = new Set(entries);
+  for (const file of files) for (const dep of byFile.get(file)?.imports ?? []) files.add(dep);
+  return files;
+}
+const startup = staticImports([
+  ...report.chunks.filter(chunk => chunk.entry).map(chunk => chunk.file),
+  ...(shipped.get(at('src/platform/runtime.ts')) ?? []),
+]);
+const gpuDir = at('src/platform/render/gpu');
+const onDemand = [
+  'src/platform/ui/locker.ts',
+  'src/platform/ui/mygames.ts',
+  'src/platform/client/gltf-loader.ts',
+  'node_modules/three/examples/jsm/loaders/GLTFLoader.js',
+].map(at);
+report_('Optional panels and model decoders on the default loading path',
+  onDemand.filter(path => [...(shipped.get(path) ?? [])].some(file => startup.has(file)))
+    .map(path => rel(path) + ' in ' + where(path)));
+report_('Optional WebGPU code on the default loading path',
+  [...shipped].filter(([path, files]) => under(path, gpuDir) && [...files].some(file => startup.has(file)))
+    .map(([path]) => rel(path) + ' in ' + where(path)));
+
+// A shared art chunk used to make indoor courts download the open-world
+// generators. Check the built imports, since the source graph missed this.
+for (const game of ['blockjam', 'blockice']) {
+  const files = staticImports(shipped.get(at(`src/games/${game}/client.ts`)) ?? []);
+  const outdoor = new Set();
+  for (const file of files) {
+    for (const mod of byFile.get(file)?.modules ?? []) {
+      if (mod.length && /\/src\/platform\/(?:art\/(?:landscape|coast)|client-kits\/voyage)(?:\/|\.)/.test(mod.id)) {
+        outdoor.add(file);
+      }
+    }
+  }
+  report_(`${game} loads open-world scenery through static imports`, [...outdoor]);
+}
+
 // The server's own modules.
-const SERVER = ['src/platform/sim/sim.ts', 'src/games/server.ts', 'src/server.ts', 'src/serve.ts'].map(at);
+const SERVER = ['src/platform/sim/sim.ts', 'src/games/server.ts', 'src/games/rooms.ts', 'src/server.ts', 'src/serve.ts'].map(at);
 report_(
   "Server code (the host, the whole simulation, the server kits, the server's registry and entries):",
   [...shipped.keys()].filter((f) => under(f, at('src/platform/host')) || under(f, at('src/platform/kits')) || SERVER.includes(f)).map((f) => `${rel(f)}  (${where(f)})`),
@@ -122,7 +163,7 @@ const outDir = dirname(reportFile);
 const assetsDir = join(outDir, 'assets');
 const built = existsSync(assetsDir) ? readdirSync(assetsDir) : [];
 const named = new Set();
-for (const f of graph.reach([at('src/games/server.ts')], { dynamic: false, within: (f) => under(f, gamesDir) }).keys()) {
+for (const f of graph.reach([at('src/games/rooms.ts')], { within: (f) => under(f, gamesDir) }).keys()) {
   for (const { spec, to } of graph.edges(f)) if (/\?url$/.test(spec) && under(to, gamesDir)) named.add(to);
 }
 const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

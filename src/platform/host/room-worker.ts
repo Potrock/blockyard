@@ -1,3 +1,4 @@
+import type { TestPlan } from '../studio/playtest-model';
 import { parentPort, workerData } from 'node:worker_threads';
 import type { GameDefinition } from '../api/types';
 import type { ClientCommand, ServerWelcome } from '../net/protocol';
@@ -20,7 +21,7 @@ export interface RoomWorkerData {
 
 /** What a worker that smoke-tests a built game is started with (see host/library.ts). */
 export interface SmokeWorkerData {
-  smoke: { dir: string; publicUrl: string };
+  smoke: { dir: string; publicUrl: string; plan?: TestPlan };
   wasm: WebAssembly.Module | Uint8Array;
 }
 
@@ -33,7 +34,7 @@ export interface SmokeWorkerResult {
 /** The server to a room's worker. */
 export type ToRoom =
   | { t: 'rules';code:string }
-  | { t: 'connect'; client: string; who?: Who; preview?: ServerWelcome['package'] }
+  | { t: 'connect'; client: string; who?: Who; preview?: ServerWelcome['package']; compact?: boolean }
   | { t: 'identify'; client: string; who: Who }
   | { t: 'command'; client: string; cmd: ClientCommand }
   | { t: 'disconnect'; client: string }
@@ -68,11 +69,16 @@ export const ALIVE_EVERY = 2;
 export async function serveRoomWorker(find: (id: string, dev: boolean) => GameDefinition | undefined | Promise<GameDefinition | undefined>): Promise<void> {
   const port = parentPort;
   if (!port) throw new Error('serveRoomWorker: not in a worker thread');
+  if (workerData.voxelWorker) {
+    const { serveVoxelWorker } = await import('./voxel-worker');
+    await serveVoxelWorker(port);
+    return;
+  }
   // Or, not a room: a built game's smoke test, in a thread of its own (the server's main thread
   // never runs a built game's code).
   if ((workerData as Partial<SmokeWorkerData>).smoke) {
     const { smoke, wasm } = workerData as SmokeWorkerData;
-    const result = await smokeTest(smoke.dir, wasm, { publicUrl: smoke.publicUrl }).catch((err: unknown) => ({ ok: false, errors: [err instanceof Error ? (err.stack ?? err.message) : String(err)], summary: 'the smoke test failed' }) satisfies SmokeResult);
+    const result = await smokeTest(smoke.dir, wasm, { publicUrl: smoke.publicUrl, plan: smoke.plan }).catch((err: unknown) => ({ ok: false, errors: [err instanceof Error ? (err.stack ?? err.message) : String(err)], summary: 'the smoke test failed' }) satisfies SmokeResult);
     port.postMessage({ t: 'smoked', result } satisfies SmokeWorkerResult);
     port.close();
     return;
@@ -108,7 +114,7 @@ export async function serveRoomWorker(find: (id: string, dev: boolean) => GameDe
   port.on('message', (m: ToRoom) => {
     try {
       if(m.t==='rules')core.updateRules(m.code);
-      else if (m.t === 'connect') core.connect(m.client, m.who, m.preview);
+      else if (m.t === 'connect') core.connect(m.client, m.who, m.preview, m.compact);
       else if (m.t === 'command') core.command(m.client, m.cmd);
       else if (m.t === 'identify') core.identify(m.client, m.who);
       else if (m.t === 'disconnect') core.disconnect(m.client);

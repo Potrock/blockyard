@@ -69,7 +69,7 @@ export async function assist(
           execute: (args) => invoke('read_file', { ...args, limit: 12000 }),
         }),
         api: tool({
-          inputSchema: z.object({ section: z.enum(['game', 'models', 'scene', 'physics', 'landmarks', 'wardrobe']), query: z.string() }),
+          inputSchema: z.object({ section: z.enum(['game', 'models', 'scene', 'physics', 'landmarks', 'wardrobe', 'teams', 'packs', 'art', 'style_guide', 'asset_guide', 'glb_example', 'upload_helper']), query: z.string() }),
           execute: (args) => invoke('read_api', args),
         }),
         playtest: tool({ inputSchema: z.object({}), execute: () => invoke('preview_game', {}, true) }),

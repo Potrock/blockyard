@@ -7,7 +7,9 @@ import type { ClientFigures, HeldPoint } from '../api/client/figures';
 import type { AnimState, EntityGraphics, Figure } from '../render/entities';
 import { Shaders } from '../render/shaders';
 import type { EntityFrame, ProjectileFrame } from '../sim/entities';
-import { heldView, partsOf, ShownFigure } from './figures';
+import { heldView, partsOf, restingFigure, ShownFigure } from './figures';
+import { HandProps, type Carried } from './carried';
+import { distantAvatar } from './character';
 import { bladeOn, type Blade } from '../render/blade';
 
 /**
@@ -16,6 +18,7 @@ import { bladeOn, type Blade } from '../render/blade';
  */
 export type FigureFrame = EntityFrame & {
   player?: string;
+  carried?: { left?: string; right?: string };
   mount?: { orientation: THREE.Quaternion; rider: NonNullable<AnimState['rider']> };
   /** Crouching (1) or sliding (2). */
   posture?: number;
@@ -75,9 +78,11 @@ interface Shown {
   frame: FigureFrame;
   /** The figure as client code sees it. */
   figure: ShownFigure;
-  /** What it wears (`FigureFrame.wear`, as a key) and the meshes showing it. */
-  wearing: string;
+  /** A snapshot of what it wears and the meshes showing it. */
+  wearing: readonly string[];
+  distant: boolean;
   worn: THREE.Mesh[];
+  carried?: Carried;
 }
 
 interface Shot {
@@ -85,6 +90,7 @@ interface Shot {
   material: THREE.RawShaderMaterial;
 }
 
+const noWear: readonly string[] = [];
 const tmpColor = new THREE.Color();
 const tmpV = new THREE.Vector3();
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -115,6 +121,8 @@ export class EntityView {
   cosmetic: (id: string) => Cosmetic | undefined = () => undefined;
   /** Each cosmetic's look, built once. */
   private looks = new Map<string, CosmeticLook>();
+  private handProps: HandProps;
+  private performanceMode = false;
 
   constructor(
     private graphics: EntityGraphics,
@@ -124,7 +132,9 @@ export class EntityView {
     private eye?: THREE.Vector3,
   ) {
     const view = this;
+    this.handProps = new HandProps(graphics);
     this.figures = {
+      handProp: (id, def) => this.handProps.define(id, def),
       get all() {
         return view.list;
       },
@@ -136,7 +146,9 @@ export class EntityView {
    * This frame's figures. `still`: a freeze-frame (a replay's `hold`): each stands exactly as the
    * frame has it (facing, aim, stance: no easing into it), and nothing moves on.
    */
-  sync(entities: FigureFrame[], projectiles: ProjectileFrame[], dt: number, running: boolean, t = 0, still = false) {
+  sync(entities: FigureFrame[], projectiles: ProjectileFrame[], dt: number, running: boolean, t = 0, still = false, performanceMode = false) {
+    this.performanceMode = performanceMode;
+    this.handProps.beginFrame(performanceMode);
     this.time += dt;
     this.t = t;
     this.drawn = [];
@@ -161,7 +173,7 @@ export class EntityView {
           this.shown.delete(f.id);
         }
         this.scene.add(model.root);
-        const anim: AnimState = { walkPhase: 0, walkAmount: 0, pace: 0, attackT: 9, raised: false, casting: false, headYaw: 0, headPitch: 0, dying: 0, time: 0, aim: 0, posture: 0, speed: 0, moveX: 0, moveZ: 1, sights: 0, shotT: 9 };
+        const anim = restingFigure();
         v = {
           model,
           anim,
@@ -177,7 +189,8 @@ export class EntityView {
           clip: 0,
           frame: f,
           figure: new ShownFigure(f.id, f.player ?? null, f.type, def.model, partsOf(model), anim, (name) => this.point(f.id, name)),
-          wearing: '',
+          wearing: noWear,
+          distant: false,
           worn: [],
         };
         this.shown.set(f.id, v);
@@ -200,14 +213,19 @@ export class EntityView {
    * pose onto its model (what it holds going with its hand through a clip); others animate
    * themselves unless client code posed them. Then the clips the frame asks for start or stop.
    */
-  finish(performanceMode = false) {
+  finish() {
     for (const v of this.drawn) {
+      let distanceForDetail = 0;
       if (this.eye && v.model.detailAt) {
-        const distance = this.eye.distanceToSquared(v.model.root.position) / Math.max(0.01, v.scale * v.scale);
-        v.model.detailAt(distance * (performanceMode ? 2.25 : 1));
+        const distance = this.distanceSquared(v);
+        distanceForDetail = distance * (this.performanceMode ? 2.25 : 1);
+        v.model.detailAt(distanceForDetail);
+        if (v.carried) this.handProps.visibility(v.carried, distance);
       }
+      if (v.frame.wear?.length || v.wearing.length) this.syncWear(v, distanceForDetail);
       if (v.model.rig || !v.figure.posed) v.model.animate(v.anim, v.heldMesh && v.mount);
       v.figure.posed = false;
+      v.anim.fingersL = v.anim.fingersR = undefined;
       // A clip to play (on a screen that sees it late, part way through), or to stop.
       const clip = v.frame.clip;
       if ((clip?.seq ?? 0) !== v.clip) {
@@ -234,6 +252,11 @@ export class EntityView {
     out.copy(root.position);
     if (offset) out.set(out.x + offset.x, out.y + offset.y, out.z + offset.z);
     return true;
+  }
+
+  private distanceSquared(v: Shown) {
+    const scale = v.scale * (v.frame.size ?? 1);
+    return this.eye ? this.eye.distanceToSquared(v.model.root.position) / Math.max(0.01, scale * scale) : 0;
   }
 
   private draw(v: Shown, f: FigureFrame, dt: number, running: boolean, still = false) {
@@ -319,17 +342,43 @@ export class EntityView {
       a.dying = 0;
       (u.uOpacity as { value: number }).value = 1;
     }
-    // Our own figure, with the camera up close behind it: faded, so it doesn't fill the view.
-    if (alive && v.figure.player !== null && v.figure.player === this.near.player) (u.uOpacity as { value: number }).value = this.near.opacity;
+    // Shared spawns, portals and crowded lobbies can put the camera inside another
+    // avatar. Fade just that intersecting body, including its clothes and held model.
+    if (alive && v.figure.player !== null) {
+      let opacity = 1;
+      if (v.figure.player === this.near.player) opacity = this.near.opacity;
+      else if (this.eye) {
+        const dx = this.eye.x - f.x, dz = this.eye.z - f.z;
+        const dy = Math.max(0, f.y - this.eye.y, this.eye.y - (f.y + v.height));
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 0.49) opacity = Math.max(0, (d2 - 0.16) / 0.33);
+      }
+      (u.uOpacity as { value: number }).value = opacity;
+    }
     if ((f.held ?? null) !== v.held) this.hold(v, f.held ?? null);
+    // Defaults are local to the kit. No new fields in the network snapshot,
+    // and no accessory work on NPCs, mounted players or occupied hands.
+    const defaults = this.handProps.hasDefaults && f.player != null && alive && !f.held && !f.mount;
+    if ((defaults || f.carried || v.carried) && v.model.rig)
+      v.carried = this.handProps.sync(v.carried, f.carried, v.model.rig, v.anim, u, defaults, v.model.detailAt ? this.distanceSquared(v) : 0);
     if (v.heldMesh) {
       // Lit like the body.
       const hu = (v.heldMesh.material as THREE.RawShaderMaterial).uniforms;
       (hu.uProbe.value as THREE.Vector2).copy(u.uProbe.value as THREE.Vector2);
       (hu.uOpacity as { value: number }).value = (u.uOpacity as { value: number }).value;
     }
-    const wearing = f.wear?.join(',') ?? '';
-    if (wearing !== v.wearing) this.dress(v, f.wear ?? []);
+  }
+
+  /** Match the body's two distance thresholds. A player first seen across
+   * the map needs only a small mesh and atlas until they come closer. */
+  private syncWear(v: Shown, distanceSquared: number) {
+    const wear = v.frame.wear ?? noWear;
+    const distant = distantAvatar(distanceSquared, v.distant);
+    if (v.distant !== distant || wear.length !== v.wearing.length || wear.some((id, i) => id !== v.wearing[i])) {
+      v.distant = distant;
+      this.dress(v, wear);
+    }
+    const u = v.model.material.uniforms;
     for (const m of v.worn) {
       const wu = (m.material as THREE.RawShaderMaterial).uniforms;
       (wu.uProbe.value as THREE.Vector2).copy(u.uProbe.value as THREE.Vector2);
@@ -339,8 +388,8 @@ export class EntityView {
   }
 
   /** What a figure wears (hats and back items; titles and tags are its name tag's): each on its body's attach point. */
-  private dress(v: Shown, wear: string[]) {
-    v.wearing = wear.join(',');
+  private dress(v: Shown, wear: readonly string[]) {
+    v.wearing = wear.length ? wear.slice() : noWear;
     for (const m of v.worn) {
       m.removeFromParent();
       (m.material as THREE.Material).dispose();
@@ -351,8 +400,9 @@ export class EntityView {
       if (!c?.model || (c.slot !== 'hat' && c.slot !== 'back')) continue;
       const anchor = v.model.attach?.(c.slot);
       if (!anchor) continue;
-      let look = this.looks.get(id);
-      if (!look) this.looks.set(id, (look = cosmeticLook(c.model)));
+      const key = v.distant ? '/' + id : id;
+      let look = this.looks.get(key);
+      if (!look) this.looks.set(key, (look = cosmeticLook(c.model, v.distant)));
       const mesh = new THREE.Mesh(look.geometry, this.graphics.materialFor(look.albedo, look.emissive));
       mesh.customDepthMaterial = this.graphics.gltf.shadow(look.albedo);
       anchor.add(mesh);
@@ -367,6 +417,7 @@ export class EntityView {
    */
   /** A figure's gone (or its model is replaced): what it holds, and its model, go. */
   private drop(v: Shown) {
+    if (v.carried) this.handProps.drop(v.carried);
     this.hold(v, null);
     this.dress(v, []);
     v.model.root.removeFromParent();
@@ -392,7 +443,7 @@ export class EntityView {
       return;
     }
     const { geometry, model } = look;
-    const mesh = new THREE.Mesh(geometry, this.graphics.materialFor(look.albedo, look.emissive, look.surface));
+    const mesh = new THREE.Mesh(geometry, this.graphics.materialFor(look.albedo, look.emissive, look.surface, geometry.hasAttribute('color')));
     // (What's in a figure's hand casts a shadow with it.)
     mesh.customDepthMaterial = this.graphics.gltf.shadow(look.albedo);
     if (look.points?.muzzle) mesh.userData.muzzle = look.points.muzzle.clone();
@@ -466,11 +517,7 @@ export class EntityView {
 
   /** Everything goes (restart). */
   clear() {
-    for (const v of this.shown.values()) {
-      this.dress(v, []);
-      v.model.root.removeFromParent();
-      v.model.dispose();
-    }
+    for (const v of this.shown.values()) this.drop(v);
     for (const l of this.looks.values()) {
       l.geometry.dispose();
       l.albedo.dispose();

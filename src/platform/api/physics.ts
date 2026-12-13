@@ -33,8 +33,20 @@ export type Connection =
   | { type: 'lock' }
   | { type: 'hinge'; axis: Vec3; pivotA: Vec3; pivotB: Vec3 };
 
+/** A regular grid of ground samples for simulated props. Row-major, with x
+ * increasing first and z increasing on each new row. Samples are one block apart. */
+export interface PhysicsGround {
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  heights: ArrayLike<number>;
+}
+
 export interface PhysicsApi {
   gravity(value: Vec3): void;
+  /** A fixed height field. The surface between samples is linearly interpolated. */
+  ground(grid: PhysicsGround): { remove(): void };
   body(options: BodyOptions): RigidBody;
   connect(a: RigidBody, b: RigidBody, joint: Connection): Joint;
   /** Build a flexible chain between two existing bodies. Returns intermediate links. */

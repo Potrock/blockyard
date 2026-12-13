@@ -1,127 +1,135 @@
-import { HeldModels } from '@platform';
-import type { Client, ClientKit, Node } from '@platform/client';
+import type { Client, ClientKit, MeshData, SceneMesh } from '@platform/client';
 import { course, Surf } from '../course';
-import { flagItem } from '../protocol';
 import { BASE, CHUNK } from '../scale';
 import type { GolfState } from './state';
-import { chunkFile, flagFile } from './terrain-mesh';
+import { chunkMesh, flagMesh } from './terrain-mesh';
 
-/**
- * The course, drawn smooth. The world's blocks under it are only footing (`course/build.ts`); what
- * you see is made on this screen, from the same landscape the ball rolls on, a square at a time
- * (`terrain-mesh.ts`, in a worker), nearest the camera first, and shown as an item's model
- * (`client.items.look` with the file's address, then `client.scene.item`).
- */
+type Chunk = (typeof course.chunks)[number] & { distance: number; pending: boolean; mesh?: SceneMesh };
+type Builder = { worker: Worker; job?: Chunk };
 
-const RANGE = 250;
+// The corner nearest the camera can show even with the centre behind the fog.
+// Start work a little early and keep a second margin for reversing direction.
+const RADIUS = CHUNK * Math.SQRT1_2;
+const STEP = 6;
+const AHEAD = CHUNK * .42;
+const RETAIN = CHUNK * .95;
 
-type Chunk = (typeof course.chunks)[number] & { cx: number; cz: number; state: 'none' | 'asked' | 'made' | 'shown'; node: Node | null };
-
+/** The server has only the footing. Stream the smooth course around this screen's camera. */
 export function terrainKit(st: GolfState): ClientKit {
-  const chunks: Chunk[] = course.chunks.map((c) => ({ ...c, cx: c.x0 + CHUNK / 2, cz: c.z0 + CHUNK / 2, state: 'none', node: null }));
-  // Each hole's flagstick, a model of its own: out of the cup while this golfer's ball is on that green.
-  const flags = course.holes.map((h, i) => ({ id: flagItem(i), pin: h.green.pin, node: null as Node | null }));
-  const pinOut = (hole: number) => {
-    const r = st.round;
-    return !!r && r.hole === hole && r.lie === Surf.Green && r.mode !== 'holed' && r.mode !== 'done';
-  };
-  const byId = new Map(chunks.map((c) => [c.id, c]));
-  const workers: Worker[] = [];
-  const urls: string[] = [];
-  const model = (bytes: Uint8Array<ArrayBuffer>) => {
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'model/gltf-binary' }));
-    urls.push(url);
-    return HeldModels.gltf(url);
-  };
-  let next = 0;
-  let scannedX = NaN;
-  let scannedZ = NaN;
-  let busy = 0;
-  let client: Client | null = null;
+  const chunks: Chunk[] = course.chunks.map((c) => ({ ...c, distance: Infinity, pending: false }));
+  const builders: Builder[] = [];
+  const flags: SceneMesh[] = [];
+  const todo: Chunk[] = [];
+  let scannedX = Infinity;
+  let scannedZ = Infinity;
+  let range = 0;
 
-  const done = (c: Chunk, bytes: Uint8Array<ArrayBuffer>) => {
-    client?.items.look(c.id, { hold: { model: model(bytes) } });
-    c.state = 'made';
+  const scan = (x: number, z: number, fog: number) => {
+    if (fog === range && (x - scannedX) ** 2 + (z - scannedZ) ** 2 < STEP * STEP) return;
+    scannedX = x;
+    scannedZ = z;
+    range = fog;
+    todo.length = 0;
+    for (const chunk of chunks) {
+      const d = Math.hypot(chunk.x0 + CHUNK / 2 - x, chunk.z0 + CHUNK / 2 - z) - RADIUS;
+      chunk.distance = d;
+      if (chunk.mesh) {
+        if (d > fog + RETAIN) {
+          chunk.mesh.dispose();
+          chunk.mesh = undefined;
+        } else chunk.mesh.node.visible = d <= fog + STEP;
+      } else if (!chunk.pending && d < fog + AHEAD) todo.push(chunk);
+    }
+    // Pop from the near end. Avoid sorting or scanning the course again until the camera moves.
+    todo.sort((a, b) => b.distance - a.distance);
   };
-  const make = (c: Chunk) => {
-    c.state = 'asked';
-    if (workers.length) {
-      busy++;
-      workers[next++ % workers.length].postMessage({ id: c.id, x0: c.x0, z0: c.z0, shaped: c.shaped });
-    } else done(c, chunkFile(c.x0, c.z0, c.shaped));
-  };
-  const nearest = (x: number, z: number) => {
-    const distanceSq = (c: Chunk) => (c.cx - x) ** 2 + (c.cz - z) ** 2;
-    return chunks
-      .filter((c) => c.state === 'none' && distanceSq(c) < RANGE * RANGE)
-      .sort((a, b) => distanceSq(a) - distanceSq(b));
+
+  const show = (c: Client, chunk: Chunk, data: MeshData) => {
+    chunk.pending = false;
+    if (chunk.distance > range + RETAIN) return;
+    const mesh = c.scene.mesh(data);
+    mesh.node.name = chunk.id;
+    mesh.node.position.set(chunk.x0, BASE, chunk.z0);
+    mesh.node.visible = chunk.distance <= range + STEP;
+    c.scene.add(mesh.node);
+    chunk.mesh = mesh;
   };
 
   return {
     name: 'golf.terrain',
     setup(c) {
-      client = c;
-      for (const [i, f] of flags.entries()) {
-        c.items.look(f.id, { hold: { model: model(flagFile(i)) } });
+      for (const [i, hole] of course.holes.entries()) {
+        const flag = c.scene.mesh(flagMesh(i));
+        const pin = hole.green.pin;
+        flag.node.position.set(pin.x, BASE, pin.z);
+        c.scene.add(flag.node);
+        flags.push(flag);
       }
-      // These workers share the CPU with the engine's terrain workers.
+      // These share the CPU with the engine's terrain workers. Only one pending tile per worker
+      // so a flyover, a teleport or a hole change can reprioritise the next job immediately.
       const count = (globalThis.navigator?.hardwareConcurrency ?? 2) <= 4 ? 1 : 2;
-      try {
-        for (let i = 0; i < count; i++) {
-          const w = new Worker(new URL('./terrain-worker.ts', import.meta.url), { type: 'module' });
-          w.onmessage = (e: MessageEvent<{ id: string; bytes: Uint8Array<ArrayBuffer> }>) => {
-            busy--;
-            const chunk = byId.get(e.data.id);
-            if (chunk) done(chunk, e.data.bytes);
+      for (let i = 0; i < count; i++) {
+        try {
+          const worker = new Worker(new URL('./terrain-worker.ts', import.meta.url), { type: 'module' });
+          const builder: Builder = { worker };
+          worker.onmessage = (e: MessageEvent<MeshData>) => {
+            if (builder.job) show(c, builder.job, e.data);
+            builder.job = undefined;
           };
-          workers.push(w);
+          worker.onerror = worker.onmessageerror = () => {
+            if (builder.job) builder.job.pending = false;
+            builder.job = undefined;
+            worker.terminate();
+            const index = builders.indexOf(builder);
+            if (index >= 0) builders.splice(index, 1);
+            scannedX = Infinity;
+          };
+          builders.push(builder);
+        } catch {
+          break;
         }
-      } catch {
-        // Keep any worker already started. With none, build one square per frame.
       }
     },
-    frame(c) {
-      // Show what's made and loaded.
-      for (const chunk of chunks) {
-        if (chunk.state !== 'made') continue;
-        const made = c.scene.item(chunk.id);
-        if (!made) continue;
-        made.node.position.set(chunk.x0, BASE, chunk.z0);
-        c.scene.add(made.node);
-        chunk.node = made.node;
-        chunk.state = 'shown';
+    // The flyover, ball flight and swing take control during frame().
+    // Stream from the final eye after the engine applies that pose.
+    late(c) {
+      const { x, z } = c.camera.position;
+      scan(x, z, c.camera.fogEnd);
+      const r = st.round;
+      for (const [i, flag] of flags.entries()) {
+        const putt = r?.hole === i && r.lie === Surf.Green && r.mode !== 'holed' && r.mode !== 'done';
+        const p = flag.node.position;
+        flag.node.visible = !putt && (x - p.x) ** 2 + (z - p.z) ** 2 <= (range + 2) ** 2;
       }
-      // The flags, in their cups (or taken out).
-      for (const [i, f] of flags.entries()) {
-        if (!f.node) {
-          const made = c.scene.item(f.id);
-          if (!made) continue;
-          made.node.position.set(f.pin.x, BASE, f.pin.z);
-          c.scene.add(made.node);
-          f.node = made.node;
-        }
-        f.node.visible = !pinOut(i);
+      if (!todo.length) return;
+      const lean = c.camera.detailScale < 0.7;
+      if (!builders.length) {
+        const chunk = todo.pop()!;
+        show(c, chunk, chunkMesh(chunk.x0, chunk.z0, chunk.shaped, lean));
+        return;
       }
-      // Ask for the nearest still to make: a few at a time in the worker (or one a frame without).
-      const cam = c.camera.position;
-      const capacity = workers.length ? workers.length * 2 - busy : 1;
-      if (capacity <= 0 || (cam.x === scannedX && cam.z === scannedZ)) return;
-      const pending = nearest(cam.x, cam.z);
-      for (let i = 0; i < Math.min(capacity, pending.length); i++) make(pending[i]);
-      if (pending.length <= capacity) {
-        scannedX = cam.x;
-        scannedZ = cam.z;
+      for (const builder of builders) {
+        if (builder.job || !todo.length) continue;
+        const chunk = todo.pop()!;
+        chunk.pending = true;
+        builder.job = chunk;
+        const { x0, z0, shaped } = chunk;
+        builder.worker.postMessage({ x0, z0, shaped, lean });
       }
     },
     dispose() {
-      for (const w of workers) {
-        w.onmessage = null;
-        w.terminate();
+      for (const { worker } of builders) {
+        worker.onmessage = worker.onerror = worker.onmessageerror = null;
+        worker.terminate();
       }
-      for (const url of urls) URL.revokeObjectURL(url);
-      urls.length = 0;
-      for (const chunk of chunks) if (chunk.node) client?.scene.remove(chunk.node);
-      for (const f of flags) if (f.node) client?.scene.remove(f.node);
+      for (const chunk of chunks) {
+        chunk.mesh?.dispose();
+        chunk.mesh = undefined;
+        chunk.pending = false;
+      }
+      for (const flag of flags) flag.dispose();
+      builders.length = todo.length = flags.length = 0;
+      scannedX = Infinity;
     },
   };
 }

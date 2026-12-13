@@ -20,7 +20,7 @@ export const BLOCK_ITEMS: Record<string, string> = {
   obsidian: 'obsidian',
 };
 
-/** The islands in the void and the player (in their own clothes till they take a team). */
+/** The islands in the void. Players keep their own clothes under the lobby gloves until they take a team. */
 export const shared = defineShared({
   ...meta,
   world: {

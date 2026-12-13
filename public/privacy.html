@@ -101,8 +101,10 @@
       <p>Other players see your Blockyard name, your look and your avatar picture in the games you join, and your name next to games you've made.</p>
 
       <h2>Community and voice</h2>
+      <p>Guests can save games in this browser. Signed-in bookmarks and votes are stored with your account. You can remove each one by pressing its button again. The server verifies recent play time before accepting a rating. A game's like percentage appears after at least three ratings. Players and creators see totals without your name. Your browser uses recent games, saves, ratings, tags and public player counts to suggest games on the For you tab.</p>
       <p>Blockyard keeps friend requests, friendships, blocks and your profile choice with your account. Friends can look up your achievement count and equipped cosmetics. Turning on <b>Share profile</b> gives other signed-in players this access by name. You can switch it off or block a player from Community.</p>
-      <p>The game server holds matchmaking requests, party membership and invitations in memory. A search lasts up to a minute and a party up to four hours. Party members see each other's names and get a room link. Anyone who has the link can try to join the game.</p>
+      <p>Friends can also see your Blockyard avatar. <b>Share activity</b> is a separate choice, off by default. If you turn it on, accepted friends can see when you are in the hub and join your public games. Private rooms and Studio tests stay hidden. The server saves this choice with your account and keeps your current activity in memory while you are connected. You can hide activity, remove a friend or block them at any time.</p>
+      <p>The game server holds matchmaking requests, party membership and invitations in memory. A search lasts up to a minute. Parties expire after four hours unless the leader changes games and starts a new room. Party members see each other's names and get a room link. Anyone who has the link can try to join the game.</p>
       <p><b>Join voice</b> requests microphone access. Only friends in the party who also join voice can connect. The game server briefly holds the connection details they exchange in memory. Audio goes between browsers, directly or via a relay if configured. Peers and connection providers may see your network address. Blockyard does not record audio. Closing Community leaves voice on. Use <b>Leave voice</b> or close the tab to stop it.</p>
 
       <h2>Market</h2>
@@ -118,10 +120,14 @@
       <p>All of it is stored under your Blockyard account id, never under your Discord id.</p>
 
       <h2>Studio</h2>
+      <p>Packs uploaded to your private library stay on the server under your account. If you choose to share one, other creators can see the pack name, model names, description, preview, price, version and your public creator name. Acquiring a pack records your account, the release, price and time. Acquired releases and the creator credit saved in other people's copies can remain after a listing is withdrawn or the seller deletes their account. Moderators see reports with the reporter's name, reason, time and the reported release.</p>
+      <p>Studio keeps a short history of live saves alongside a draft. Collaborators can see each other's display name and active file while working together. If you allow MCP capture, your connected assistant can request a picture of the game preview and performance information from the open Studio tab.</p>
+      <p>If you save a picture as a cover, it becomes part of your draft, including its history and exported files. People with the preview link may see it. When you publish, players can see the cover. Removing it from a draft leaves earlier releases and copies unchanged.</p>
       <p>Local drafts are saved in this browser. Live drafts and their files, preview builds, collaborator access and a recovery checkpoint are stored on the game server. Deleting a draft or its owner's account removes the draft. Other editors can read, change and download shared files. Anyone with the preview link can play the preview. Revoking access cannot erase copies others have saved.</p>
       <p>When you connect a local editor, Blockyard stores its name and local callback information, a link to your account, expiry times and hashes of access and refresh tokens. Blockyard also stores hashes of manual editor tokens and one-use invitation codes. Connected assistants can read and change your projects and delete drafts you own. You can disconnect them in Studio under <b>Live → Editor access</b>. Disconnecting leaves your hosted previews online. The assistant's provider may process files you ask it to read. If the server offers <b>Studio AI</b>, pressing <b>Edit and test</b> sends the request and relevant draft files, tool results and diagnostics through Vercel AI Gateway to the configured model provider. Their own data policies apply. Keep private information out of game files and prompts.</p>
 
       <h2>Uploaded games and their creators</h2>
+      <p>Sharing a release for remix is optional. When enabled, other creators can copy all game files in that release, including source code and assets. The directory shows the game title and public creator name. Remixes keep the original game's name, release identifiers and creator credit. Existing copies keep their credit after you stop sharing or delete your account.</p>
       <p>Anyone allowed to upload can put a game of their own on Blockyard (see the <a href="/upload-terms.html">upload terms</a>). If you upload:</p>
       <ul>
         <li>Your account is recorded as the game's owner and as the uploader of each version. Your name is shown with the game, and owners can add other accounts as co-owners by name.</li>
@@ -136,7 +142,7 @@
 
       <h2>Play stats</h2>
       <ul>
-        <li>Each time you play a game, the game server records which game, when, for how long, and your account id if you're signed in (nothing about you if you're a guest).</li>
+        <li>When you play, the game server records the game, release version when available, start time, duration and your account id if you're signed in. Guests have no account id in these records.</li>
         <li>A game's creators, and Blockyard's admin, see only counts from these: how many plays and players, how long they played, and how many came back on another day. Never who.</li>
         <li>Each play is kept for 90 days; after that, only each day's totals for the game are. Deleting your account removes your account id from them.</li>
       </ul>
@@ -155,6 +161,7 @@
         <li><code>__Host-session</code>, a cookie on play.blockyard.gg (the game server) holding your sign-in. Page scripts can't read it, it's only sent over HTTPS, and it lasts 90 days or until you sign out.</li>
         <li><code>oauth</code>, a cookie that lasts only while you sign in (10 minutes at most): a random check value and the page to send you back to.</li>
         <li>Your browser's local storage, for things kept on your device: the name you typed, a guest's look, your settings (graphics, controls, key bindings, volume) and the graphics quality picked for your device. These stay in your browser. Only your name and look are sent to the game server, when you play.</li>
+        <li>To open games faster, this browser can also keep up to 28 character models in IndexedDB. They contain geometry, colours and clothing without names or account IDs. Clearing site data removes them along with your other local data.</li>
       </ul>
 
       <h2 id="logs">Logs</h2>
@@ -169,7 +176,7 @@
         <li><b>Vercel</b> hosts the website (blockyard.gg). Like any web host, it sees your IP address and the pages you load.</li>
         <li><b>Fly.io</b> hosts the game server and the machine uploaded games run on, in its <code>iad</code> region in the United States. Everything Blockyard keeps (accounts, game data, uploaded games, error reports) is stored there, so it's kept in the United States.</li>
         <li><b>Discord</b> handles signing in, under its own privacy policy. On the site's pages, your avatar picture is loaded from Discord's servers, which see your IP address when it loads; in games, it comes by way of Blockyard's game server.</li>
-        <li><b>Google Fonts</b> supplies the site's fonts. Your browser loads them from Google's servers, which see your IP address.</li>
+        <li>Blockyard serves its <a href="/fonts/notices.txt">standard game fonts</a> directly. Games can request additional families from <b>Google Fonts</b>. When they do, your browser connects to Google, which sees your IP address.</li>
       </ul>
       <p>Blockyard doesn't sell your information, share it with advertisers, or use it for anything but running Blockyard.</p>
 

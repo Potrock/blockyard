@@ -1,14 +1,16 @@
 import type { Client, ClientKit, Figure, Node } from '@platform/client';
-import { Mat4, Quat, Vec3 } from '@platform/client/math';
+import { figures } from '@platform/client/kits';
+import { Quat, Vec3 } from '@platform/client/math';
 import { BOARDS, GOAL_X, HALF_LENGTH, ICE, PUCK_HALF, type Side } from '../rink';
 import type { IceView } from './state';
+import { stickPose } from './stick';
 
 /**
  * What's in the arena on this screen besides the blocks and the skaters: the rink's markings, the
  * boards, the two goals and their nets (a net bulges when the puck hits the twine) and the goal
  * lights (lit for a goal); the puck (on a stick, wobbling as it's handled, in a goalie's glove, or
  * in flight as the server launched it, played out here); and each skater's gear: a stick from their
- * hands to the ice, a helmet in their team's colour, skates' blades, a goalie's mask, pads, glove
+ * hands to the ice, skates' blades, a goalie's mask, pads, glove
  * and blocker. Anyone on fire burns; a hockey stop throws snow; every bounce and ping is heard.
  */
 
@@ -16,11 +18,7 @@ const v1 = new Vec3();
 const v2 = new Vec3();
 const v3 = new Vec3();
 const q1 = new Quat();
-const m1 = new Mat4();
 const UP = new Vec3(0, 1, 0);
-/** The stick's length to its heel (`tools/models.mjs`). */
-const STICK = 1.45;
-
 interface Goal {
   side: Side;
   frame: Node;
@@ -35,18 +33,28 @@ interface Goal {
 interface Gear {
   fig: Figure;
   head: Node | null;
-  helmet: string;
+  goalie: boolean;
   parts: Node[];
   stick: Node | null;
 }
 
-export function sceneKit(view: IceView, teams: () => [string, string]): ClientKit {
+export function sceneKit(view: IceView): ClientKit {
   let rink: Node | null = null;
   let boardsNode: Node | null = null;
   const goals: Goal[] = [];
   let puck: Node | null = null;
   const gear = new Map<string, Gear>();
   const last = new Vec3();
+  const now = new Vec3();
+  const locator = {
+    shape: 'halo' as const,
+    color: '#ffcf32',
+    edge: true,
+    size: { world: 0.74, min: 18, max: 42 },
+    inset: { sides: 21, top: 42, bottom: 31 },
+  };
+  let hud: Client['hud'] | undefined;
+  const seen = new Set<string>();
   let effectsAt = 0;
   let stridesAt = 0;
   let scene: Client['scene'] | null = null;
@@ -79,14 +87,6 @@ export function sceneKit(view: IceView, teams: () => [string, string]): ClientKi
     return null;
   };
 
-  const handPos = (fig: Figure, side: 'L' | 'R', out: Vec3): Vec3 | null => {
-    const j = fig.rig?.joints[side === 'L' ? 'handL' : 'handR'];
-    if (!j) return null;
-    j.updateMatrixWorld(true);
-    const e = j.matrixWorld.elements;
-    return out.set(e[12], e[13], e[14]);
-  };
-
   /** Ahead of a figure and to its right, on the ice. */
   const ahead = (fig: Figure) => {
     v3.set(0, 0, 1).applyQuaternion(fig.root.quaternion);
@@ -96,71 +96,29 @@ export function sceneKit(view: IceView, teams: () => [string, string]): ClientKi
     return { fx: fx / l, fz: fz / l, rx: -fz / l, rz: fx / l };
   };
 
-  /** Where a skater's blade is now (its heel on the ice, or up in a wind-up or a follow-through). */
-  const heelOf = (fig: Figure, out: Vec3) => {
-    const id = fig.player!;
-    const s = view.skaters.get(id);
-    const p = fig.root.position;
-    const a = ahead(fig);
-    if (s?.goalie) return out.set(p.x + a.fx * 0.75 + a.rx * 0.1, ICE + 0.02, p.z + a.fz * 0.75 + a.rz * 0.1);
-    if (s && s.stun > 0) return out.set(p.x + a.rx * 1.2, ICE + 0.02, p.z + a.rz * 1.2);
-    // Wound up: the blade back and up over the right shoulder; let go: swept through and up ahead.
-    const w = s?.wind ?? 0;
-    const t = s?.shot ?? 0;
-    if (w > 0.02) {
-      const k = Math.min(1, w * 1.4);
-      return out.set(p.x + a.fx * (0.9 - 1.8 * k) + a.rx * (0.25 + 0.35 * k), ICE + 0.02 + 1.5 * k * k, p.z + a.fz * (0.9 - 1.8 * k) + a.rz * (0.25 + 0.35 * k));
-    }
-    if (t > 0 && t < 0.45) {
-      const k = Math.sin((t / 0.45) * Math.PI);
-      return out.set(p.x + a.fx * (0.95 + 0.4 * k) - a.rx * 0.3 * k, ICE + 0.02 + 0.9 * k, p.z + a.fz * (0.95 + 0.4 * k) - a.rz * 0.3 * k);
-    }
-    return out.set(p.x + a.fx * 0.95 + a.rx * 0.22, ICE + 0.02, p.z + a.fz * 0.95 + a.rz * 0.22);
-  };
-
-  /** Put a stick in the world: its heel at `heel`, its shaft up toward `top`, the blade ahead of the figure. */
-  const lay = (node: Node, heel: Vec3, top: Vec3, fig: Figure) => {
-    const y = v1.copy(top).sub(heel);
-    if (y.lengthSq() < 1e-6) y.set(0, 1, 0);
-    y.normalize();
-    const a = ahead(fig);
-    const z = v2.set(a.fx, 0, a.fz);
-    z.addScaledVector(y, -z.dot(y));
-    if (z.lengthSq() < 1e-6) z.set(1, 0, 0);
-    z.normalize();
-    const x = v3.copy(y).cross(z);
-    m1.makeBasis(x, y, z);
-    node.quaternion.setFromRotationMatrix(m1);
-    node.position.copy(heel).addScaledVector(y, STICK);
-  };
-
-  /** A figure's gear: hung when its rig's here (again if it's been rebuilt, or its team's changed). */
+  /** A figure's gear: hung when its rig's here (again if it's been rebuilt or the player has gone in net). */
   const dress = (client: Client, fig: Figure, id: string) => {
     const rig = fig.rig;
     if (!rig) return null;
     const s = view.skaters.get(id);
     if (!s) return null;
-    const [home, away] = teams();
-    const team = s.team === 0 ? home : away;
-    const helmet = s.goalie ? 'ice_mask' : `ice_helmet_${team}`;
     let g = gear.get(id);
-    if (g && (g.fig !== fig || g.head !== rig.joints.head || g.helmet !== helmet)) {
+    if (g && (g.fig !== fig || g.head !== rig.joints.head || g.goalie !== s.goalie)) {
       for (const n of g.parts) n.parent?.remove(n);
       if (g.stick) client.scene.remove(g.stick);
       gear.delete(id);
       g = undefined;
     }
     if (g) return g;
-    if (!team) return null;
-    const parts: (Node | null)[] = [hang(client, helmet, rig.joints.head), hang(client, 'ice_blade', rig.joints.footL), hang(client, 'ice_blade', rig.joints.footR)];
-    if (s.goalie) parts.push(hang(client, 'ice_pad', rig.joints.lowerLegL), hang(client, 'ice_pad', rig.joints.lowerLegR), hang(client, 'ice_glove', rig.joints.handL), hang(client, 'ice_blocker', rig.joints.handR));
+    const parts: (Node | null)[] = [hang(client, 'ice_blade', rig.joints.footL), hang(client, 'ice_blade', rig.joints.footR)];
+    if (s.goalie) parts.push(hang(client, 'ice_mask', rig.joints.head), hang(client, 'ice_pad', rig.joints.lowerLegL), hang(client, 'ice_pad', rig.joints.lowerLegR), hang(client, 'ice_glove', rig.joints.handL), hang(client, 'ice_blocker', rig.joints.handR));
     const stick = place(client, 'ice_stick', fig.root.position);
     if (parts.some((p) => !p) || !stick) {
       for (const p of parts) p?.parent?.remove(p);
       if (stick) client.scene.remove(stick);
       return null;
     }
-    g = { fig, head: rig.joints.head, helmet, parts: parts as Node[], stick };
+    g = { fig, head: rig.joints.head, goalie: s.goalie, parts: parts as Node[], stick };
     gear.set(id, g);
     return g;
   };
@@ -168,6 +126,7 @@ export function sceneKit(view: IceView, teams: () => [string, string]): ClientKi
   return {
     name: 'ice.scene',
     dispose() {
+      hud?.marker('ice.puck', null);
       for (const n of [rink, boardsNode, puck, ...goals.flatMap((g) => [g.frame, g.net, g.light])]) if (n) scene?.remove(n);
       for (const g of gear.values()) {
         for (const n of g.parts) n.parent?.remove(n);
@@ -178,8 +137,11 @@ export function sceneKit(view: IceView, teams: () => [string, string]): ClientKi
       scene = client.scene;
       if (!rink) rink = place(client, 'ice_rink', { x: 0, y: ICE + 0.01, z: 0 });
       if (!boardsNode) boardsNode = place(client, 'ice_boards', { x: 0, y: ICE, z: 0 });
+      if (boardsNode && (boardsNode.quaternion.y > 0.5) !== view.reverse) {
+        boardsNode.quaternion.setFromAxisAngle(UP, view.reverse ? Math.PI : 0);
+      }
       // The goals, each whole once its frame, net and light are all here.
-      if (goals.length < 2 && client.scene.item('ice_goal') && client.scene.item('ice_net') && client.scene.item('ice_light')) {
+      if (goals.length < 2 && client.scene.itemsReady('ice_goal', 'ice_net', 'ice_light')) {
         for (const side of [1, -1] as Side[]) {
           if (goals.some((g) => g.side === side)) continue;
           const at = { x: side * GOAL_X, y: ICE, z: 0 };
@@ -254,17 +216,16 @@ export function sceneKit(view: IceView, teams: () => [string, string]): ClientKi
       }
 
       // Everyone's gear, and their sticks laid from their hands to the ice.
-      const seen = new Set<string>();
+      seen.clear();
       for (const fig of client.figures.all) {
         const id = fig.player;
         if (!id) continue;
+        if (view.skaters.has(id)) figures.groundContact(client.scene, fig, ICE + 0.016);
         const g = dress(client, fig, id);
         if (!g?.stick) continue;
         seen.add(id);
         const s = view.skaters.get(id);
-        const heel = heelOf(fig, new Vec3());
-        const hand = handPos(fig, s?.goalie ? 'R' : 'L', new Vec3()) ?? new Vec3().copy(fig.root.position).add(v1.set(0, 1.1, 0));
-        lay(g.stick, heel, hand, fig);
+        if (s) stickPose(g.stick, fig, s, view.holder === id, client.time);
       }
       for (const [id, g] of gear) {
         if (seen.has(id)) continue;
@@ -276,11 +237,10 @@ export function sceneKit(view: IceView, teams: () => [string, string]): ClientKi
       // The puck: on the carrier's blade (handled, side to side), in a goalie's glove, or flying.
       if (!puck) return;
       const fig = figureOf(client, view.holder);
-      const now = new Vec3();
       if (view.holder && fig) {
         const s = view.skaters.get(view.holder);
         if (s?.goalie) {
-          const glove = handPos(fig, 'L', v1);
+          const glove = fig.rig?.joints.gripL.getWorldPosition(v1);
           if (glove) now.copy(glove).add(v2.set(0, -0.15, 0));
           else now.copy(fig.root.position).add(v2.set(0, 1, 0));
         } else {
@@ -297,6 +257,13 @@ export function sceneKit(view: IceView, teams: () => [string, string]): ClientKi
       const moved = Math.hypot(now.x - last.x, now.z - last.z);
       if (moved > 1e-4 && moved < 3) puck.quaternion.premultiply(q1.setFromAxisAngle(UP, moved * 3));
       puck.position.copy(now);
+      if (puck.visible) {
+        const height = Math.max(0, now.y - ICE - PUCK_HALF);
+        client.scene.contactShadow(v1.copy(now).setY(ICE + 0.016), 0.26 + height * 0.06, 0.64 / (1 + height));
+      }
+      hud ??= client.hud;
+      view.focus = puck.visible ? now : null;
+      hud.marker('ice.puck', view.focus, locator);
       last.copy(now);
 
       // Effects, a few times a second: fire at the skates, snow from a stop, the puck's trail.

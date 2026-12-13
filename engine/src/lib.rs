@@ -106,6 +106,11 @@ impl TerrainGen {
         self.inner.add_blueprint(gen::Blueprint { origin: [ox, oy, oz], size: [sx, sy, sz], data: data.to_vec() });
     }
 
+    /// Install a complete, ordered baked layout without expanding its grids.
+    pub fn set_packed_blueprints(&mut self, data: &[u8]) -> Result<(), JsValue> {
+        self.inner.set_packed_blueprints(data).map_err(JsValue::from_str)
+    }
+
     /// Flatten terrain to `height` inside `radius`, blending over `blend` blocks.
     pub fn add_terraform(&mut self, cx: f32, cz: f32, radius: f32, blend: f32, height: f32) {
         self.inner.add_terraform(gen::Terraform { cx, cz, radius, blend, height });
@@ -456,6 +461,14 @@ impl VoxelWorld {
         !world::aabb_collides(&self.inner, [x, y, z], world::HALF_W, world::HEIGHT)
     }
 
+    /// As player_fits, for a custom entity. Bound the volume visited by one game query.
+    pub fn body_fits(&self, x: f64, y: f64, z: f64, width: f64, height: f64) -> bool {
+        (0.01..=16.0).contains(&width)
+            && (0.01..=16.0).contains(&height)
+            && x.is_finite() && y.is_finite() && z.is_finite()
+            && !world::aabb_collides(&self.inner, [x, y, z], width * 0.5, height)
+    }
+
     /// [x, y, z, vx, vy, vz, on_ground, in_water, eyes_in_water, in_lava, flying, bob, frozen,
     /// ride, ride_x, ride_y, ride_z] (the mover they ride, 0 for none, and where they are on it)
     pub fn player_state(&self, i: u32) -> Vec<f64> {
@@ -599,6 +612,11 @@ impl VoxelWorld {
         vec![b[o + entities::body::RIDE], b[o + entities::body::RIDE_X], b[o + entities::body::RIDE_Y], b[o + entities::body::RIDE_Z]]
     }
 
+    /// First open Y above solid blocks or water. Unloaded and empty columns return zero.
+    pub fn surface_patch(&self, x: i32, z: i32, size: u32) -> Vec<u16> {
+        self.inner.surface_patch(x, z, size as usize)
+    }
+
     /// [sky, block] light estimate (0..1) at a block position.
     pub fn light_probe(&self, x: i32, y: i32, z: i32) -> Vec<f32> {
         let (s, b) = self.inner.light_probe(x, y, z);
@@ -730,12 +748,12 @@ impl Culler {
         self.inner.remove_column(cx, cz);
     }
 
-    pub fn cull(&mut self, vp: &[f64], cx: f64, cy: f64, cz: f64, radius: i32, occlusion: bool) {
-        self.inner.cull(vp, [cx, cy, cz], radius, occlusion);
+    pub fn cull(&mut self, vp: &[f64], cx: f64, cy: f64, cz: f64, radius: i32, occlusion: bool, open_eye: bool) {
+        self.inner.cull(vp, [cx, cy, cz], radius, occlusion, open_eye);
     }
 
-    pub fn cull_shadow(&mut self, vp: &[f64], cx: f64, cy: f64, cz: f64, radius: i32) {
-        self.inner.cull_shadow(vp, [cx, cy, cz], radius);
+    pub fn cull_shadow(&mut self, vp: &[f64], view: &[f64], cx: f64, cy: f64, cz: f64, radius: i32) {
+        self.inner.cull_shadow(vp, view, [cx, cy, cz], radius);
     }
 
     /// Slot capacity; output arrays hold 6 (main) / 4 (shadow) words per slot.

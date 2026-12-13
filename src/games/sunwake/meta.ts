@@ -1,5 +1,62 @@
-import { defineMeta, sailingControls } from '@platform';
+import { defineMeta, PixelModel, sailingControls } from '@platform';
 import cover from './cover.webp?url';
+
+function sunCompass() {
+  const m = new PixelModel(),
+    brass = '#e88a32',
+    bright = '#ffdb6b',
+    leather = '#6e3830',
+    light = '#fff39e',
+    sea = '#38c8d4';
+  // Leather shoulder straps, a fob and a deep brass housing.
+  return m
+    .pair(13, -40, -2, 5, 40, 5, leather, 2)
+    .pair(14, -37, 2, 1, 36, 1, '#ae5734')
+    .pair(12, -9, 1, 7, 4, 3, bright, 1)
+    .box(-6, -13, 2, 12, 14, 5, brass, 4)
+    .box(-4, -10, 6, 8, 9, 2, bright, 4)
+    .box(-2, -8, 6, 4, 5, 3, leather, 2)
+    .box(-4, -15, 1, 8, 6, 9, '#a65730', 1)
+    .disc(0, -29, 0, 21, 7, leather)
+    .disc(0, -29, 7, 21, 4, brass)
+    .disc(0, -29, 11, 20, 3, bright)
+    .disc(0, -29, 14, 18, 1, '#a64e31')
+    .disc(0, -29, 15, 17, 2, '#10406a')
+    .disc(0, -29, 16, 15, 1, '#105580')
+    .pair(16, -31, 13, 5, 4, 4, bright, 1)
+    .pair(12, -44, 12, 3, 3, 4, light, 1)
+    .pair(12, -17, 12, 3, 3, 4, light, 1)
+    .box(-2, -50, 13, 4, 5, 4, bright, 1)
+    .box(-2, -13, 13, 4, 5, 4, light, 1)
+    .stamp(
+      -14,
+      -43,
+      16,
+      [
+        '......gg......',
+        '...t..gg..t..r',
+        '.t....tt...rr.',
+        '....t.tt..rrr.',
+        '..t...tt.rrb.t',
+        '......ttrrbb..',
+        'ggtttttrrbttgg',
+        'ggttttwwttttgg',
+        '..t..wwct.....',
+        '....wwcgt...t.',
+        '..twwc.tt.t...',
+        '..ww..tt...t..',
+        '.w.t..gg.t....',
+        '......gg......',
+      ],
+      { g: bright, t: sea, w: '#fff7d9', c: '#8de1ea', r: '#ff6035', b: '#d83638' },
+      1,
+      2,
+    )
+    .box(-4, -33, 17, 8, 8, 3, brass, 2)
+    .box(-3, -32, 19, 6, 6, 3, light, 1)
+    .box(-2, -31, 20, 4, 4, 3, { color: '#37e8eb', glow: true }, 2)
+    .build();
+}
 
 export default defineMeta({
   id: 'sunwake',
@@ -28,14 +85,7 @@ export default defineMeta({
   cosmetics: {
     sundial: {
       name: 'Sun compass', slot: 'back', how: 'Complete a voyage in Sunwake Isles',
-      model: { boxes: [
-        { from: [-3.8, -4, -0.3], to: [3.8, 3.6, 1.6], color: '#583739', round: 2 },
-        { from: [-3.5, -3.7, 0.9], to: [3.5, 3.3, 2.2], color: '#f59f3d', round: 2 },
-        { from: [-2.8, -3, 1.8], to: [2.8, 2.6, 2.4], color: '#12456a', round: 2 },
-        { from: [-0.38, -2.7, 2.35], to: [0.38, 2.4, 2.72], color: '#e0fff5' },
-        { from: [-2.52, -0.58, 2.35], to: [2.52, 0.18, 2.72], color: '#ffe091' },
-        { from: [-1.1, -1.3, 2.42], to: [1.1, 0.9, 3.06], color: '#2de9eb', glow: true, round: 0.78 },
-      ] },
+      model: sunCompass(),
     },
   },
 });

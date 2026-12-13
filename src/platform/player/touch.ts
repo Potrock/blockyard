@@ -109,6 +109,8 @@ export function touchHints(buttons: TouchButton[], walks: boolean, hotbar: boole
 export interface TouchState {
   /** The buttons' jobs held. */
   held: PadAction[];
+  /** Button edges since the last read, even for a tap already released. */
+  presses?: PadAction[];
   /** The stick: [right, forward], each -1..1 (null: no finger on it). */
   move: [number, number] | null;
   /** The stick's pushed all the way ahead: sprinting. */

@@ -13,6 +13,8 @@ import {
   files,
   layout,
   lanternSquare,
+  projectFiles,
+  projectFromFiles,
   restore,
   rewardFor,
   sources,
@@ -22,10 +24,16 @@ import {
   valid,
 } from '../../src/platform/studio/project';
 import { assetModel, library, readScene } from '../../src/platform/api/scene';
+import { changeIslands, islandPlan, islandSettings } from '../../src/platform/studio/isles';
 import { Dynamics } from '../../src/platform/sim/physics';
 import { check } from './_harness';
 
 export default async function studio() {
+  for (const template of Object.keys(templates) as Template[]) {
+    const settings = projectFiles(starter(template))['blockyard.studio.json'];
+    const again = projectFromFiles(settings,()=>undefined);
+    check(again && settings===projectFiles(again)['blockyard.studio.json'], 'no changes from reopening '+template);
+  }
   const dir = mkdtempSync(join(tmpdir(), 'blockyard-workshop-'));
   const wasm = readFileSync('engine/pkg/voxel_engine_bg.wasm');
   try {
@@ -101,11 +109,24 @@ export default async function studio() {
     check(!driving.me.api.frozen, 'pilot releases remote');
     driving.host.dispose();
     const remix = describe(starter('hunt'), 'A rover relay with 6 pads');
+    const fixed = describe(starter('sprint'), 'A midnight treasure hunt with 10 hearts called Night Watch', 'sprint');
+    check(fixed?.template==='sprint' && fixed.count===10 && fixed.theme==='midnight' && fixed.title==='Night Watch', 'an explicit starter keeps the other requested settings');
     check(
       remix?.template === 'rover' && remix.count === 6 && remix.scene[0].components[0].type === 'Remote',
       'idea creates a playable rover course',
     );
     const first = starter();
+    const cover = readFileSync('public/og.jpg');
+    const credit = JSON.stringify({ original: { game:'skies',title:'Skies',creator:'Ink' } });
+    const withArt = { ...first,cover:cover.toString('base64'),credits:{'blockyard.credit.json':credit} };
+    const poster = await archive(withArt);
+    const imported = await readArchive(poster);
+    check(imported.cover === withArt.cover && imported.credits?.['blockyard.credit.json'] === credit,
+      'the cover and portable credit survive export and reimport');
+    const build = await buildGame(unzipGame(poster,join(dir,'poster')),{out:join(dir,'test-poster')});
+    check(build.manifest.cover && build.manifest.assets.includes(build.manifest.cover) &&
+      readFileSync(join(build.dir,'..','assets',build.manifest.cover)).equals(cover), 'served cover has a content-addressed URL');
+    check(build.manifest.starter === '/studio/templates/jumps.webp','template backup cover in manifest');
     const second = describe(
       first,
       'a sunset treasure hunt with 12 hearts, a blue jacket and red gloves with a crown reward called Hot Rocks',
@@ -141,6 +162,31 @@ export default async function studio() {
     }
     for (const kind of Object.keys(templates) as Template[]) {
       const p = kind === 'hunt' ? second : starter(kind);
+      if (kind === 'world') {
+        const idea=describe(starter(),'A flat creative sandbox with flight and persistent building. Seed 73.');
+        check(idea?.template==='world'&&idea.landscape?.preset==='flat'&&idea.landscape.seed===73&&
+          idea.landscape.build&&idea.landscape.fly&&idea.landscape.persist,'open world idea');
+        p.landscape={...p.landscape!,build:true,changes:[[-3,-3,7,72,'timber',0]]};
+        p.scene=readScene([{id:'car',asset:'Rover Classic Festival',x:.5,y:70,z:-1.2,yaw:0,scale:1,components:[{type:'Remote',value:4}]}]);
+      }
+      if (kind === 'isles') {
+        const idea = describe(starter(), 'A multiplayer pirate adventure with 3 islands and treasure. Seed 5321, no hunger.');
+        check(idea?.template === 'isles' && idea.count === 3 && idea.islands?.seed === 5321 && idea.islands.endurance === 0, 'island idea');
+        p.count = 3;
+        p.islands = islandSettings({ ...idea.islands, guide: 'Dot', stops: [{ kind: 'temple', name: 'Golden Gate' }], challenges: false });
+        p.scene = readScene([{ id: 'port', asset: 'Guide Classic Coast', x: -1, y: 65, z: 1.5, scale: 1, yaw: 0, components: [{ type: 'Greet', value: 5 }] }]);
+      }
+      if (kind === 'isles') {
+        const isle = islandPlan(p).islands[3];
+        const built = { ...p, scene: [...p.scene, { ...p.scene[0], id: 'hiya', x: isle.x + 1, z: isle.z + 4 }] };
+        const changed = changeIslands(built, { seed: 11, moveObjects: true });
+        const dest = islandPlan(changed).islands[3];
+        check(changed.scene[0] === p.scene[0] && changed.scene[1].x === dest.x + 1 && changed.scene[1].z === dest.z + 4, 'move a custom object with its island');
+        let refused = false;
+        try { changeIslands(built, { count: 2, moveObjects: true }); } catch { refused = true; }
+        check(refused && built.count === 3, 'refuse to drop an occupied island while moving objects');
+        check(changeIslands(built, { seed: 3 }).scene[1].x === isle.x + 1, 'retain fixed positions when moving objects is disabled');
+      }
       if (kind === 'sprint') {
         p.reward = 'pack';
         p.scene = readScene([
@@ -171,7 +217,10 @@ export default async function studio() {
         ]);
         p.alternatives.push({ name: 'Moon runner', uniform: { gloves: 'wraps', hat: 'beanie' } }, { name: 'As you are', uniform: {} });
       }
-      for (let count = 4; count <= 16; count++) {
+      if (kind==='world') {
+        const area=layout(p);
+        check(!area.points.length&&'landscape' in area&&area.landscape?.ground.heights.length===97*97,'open canvas has ground and no fixed objectives');
+      } else for (let count = 4; count <= 16; count++) {
         const { boxes, points } = layout({ ...p, count });
         check(points.length === count && new Set(points.map(String)).size === count, 'one distinct marker per objective');
         for (const [x, z] of points) {
@@ -217,6 +266,37 @@ export default async function studio() {
         instance.run(0.1);
         choose('2');
         check(!Object.keys(instance.me.uniform ?? {}).length, 'can wear personal clothes again');
+      }
+      if (kind === 'isles') {
+        const route = islandPlan(p);
+        check(instance.ctx.entities.count() === 5, 'placed an additional NPC on the island');
+        check(route.islands[1].name === 'Golden Gate' && copy.islands?.guide === 'Dot', 'route and guide survive export');
+        for (const island of route.islands.slice(1)) {
+          for (const pos of [island.cache, island.timber, island.beacon]) {
+            instance.me.api.teleport(pos);
+            instance.step(1 / 30, { pressed: ['KeyE'] });
+          }
+        }
+        check(instance.me.api.achieved('finish'), 'a packaged expedition can be completed');
+        instance.host.dispose();
+        console.log('  ' + smoke.summary + ' · island voyage, scene and completion checks passed');
+        continue;
+      }
+      if(kind==='world'){
+        check(copy.landscape?.changes?.[0]?.[4]==='timber','sculpted columns survive the archive');
+        const w=instance.ctx.world;
+        check(w.getBlock(0,71,-3)===w.blockId('vale_timber'),'world setup survives packaging');
+        instance.step(1/30,{pressed:['KeyE']});
+        check(!instance.me.api.frozen,'open block picker does not capture rover controls');
+        instance.step(1/30,{pressed:['KeyF']});
+        check(instance.me.api.frozen,'control rover while building');
+        instance.step(1/30,{pressed:['KeyF']});
+        check(!instance.me.api.frozen,'release world rover');
+        instance.me.api.teleport({x:33.5,y:95,z:.5});
+        instance.run(1.2);
+        check(instance.me.api.achieved('finish'),'earn the exploration reward');
+        instance.host.dispose();
+        continue;
       }
       const points = layout(p).points;
       const at = (i: number) => {

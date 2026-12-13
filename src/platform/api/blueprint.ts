@@ -1,4 +1,8 @@
-import type { BlockRef, Vec3 } from './types';
+import type { BlockRef, BlueprintLike, Vec3 } from './types';
+
+/** Only the build artifact reader registers these. Editing or materializing
+ * a grid drops the shortcut. The public BlueprintLike contract stays intact. */
+export const bakedStructures = new WeakMap<BlueprintLike, { origin: Vec3; size: Vec3; palette: BlockRef[]; runs: Uint8Array }>();
 
 /** A `Blueprint` as plain data. */
 export interface BlueprintData {
@@ -19,14 +23,63 @@ export interface BlueprintData {
 export class Blueprint {
   readonly origin: Vec3;
   readonly size: Vec3;
-  private cells: Int16Array;
+  // Keep shipped maps in their compact form between visits. The editor and
+  // ordinary blueprints still have random access to signed palette indices.
+  private grid?: Int16Array;
+  private runs?: Uint8Array;
   private palette: BlockRef[] = [];
   private paletteIndex = new Map<BlockRef, number>();
 
   constructor(origin: Vec3, size: Vec3) {
     this.origin = { x: Math.floor(origin.x), y: Math.floor(origin.y), z: Math.floor(origin.z) };
     this.size = { x: Math.floor(size.x), y: Math.floor(size.y), z: Math.floor(size.z) };
-    this.cells = new Int16Array(this.size.x * this.size.y * this.size.z).fill(-1);
+  }
+
+  private get cells(): Int16Array {
+    if (!this.grid) {
+      const grid = new Int16Array(this.size.x * this.size.y * this.size.z);
+      if (this.runs) this.expand(grid);
+      else grid.fill(-1);
+      this.grid = grid;
+      this.runs = undefined;
+      bakedStructures.delete(this);
+    }
+    return this.grid;
+  }
+
+  /** @internal Build artifact from a trusted local map factory. */
+  static fromRuns(origin: Vec3, size: Vec3, palette: BlockRef[], runs: Uint8Array): Blueprint {
+    const b = new Blueprint(origin, size);
+    b.runs = runs;
+    for (const block of palette) b.ref(block);
+    return b;
+  }
+
+  /** Expand straight into the room's byte palette, or restore signed indices
+   * for editing. Byte 255 preserves underlying terrain in either format. */
+  private expand(out: Int16Array | Uint8Array, ids?: number[]) {
+    const runs = this.runs!;
+    let start = 0;
+    for (let i = 0; i < runs.length;) {
+      const index = runs[i++];
+      if (index !== 255 && index >= this.palette.length) throw new Error('Invalid baked palette index');
+      let end = start + 1;
+      for (let shift = 0; ; shift += 7) {
+        const byte = runs[i++];
+        if (byte === undefined || shift > 28) throw new Error('Invalid baked map run');
+        end += (byte & 127) << shift;
+        if (byte < 128) break;
+      }
+      if (end <= start || end > out.length) throw new Error('Baked map run outside its tile');
+      const value = index === 255 ? -1 : ids ? ids[index] : index;
+      if (end - start <= 8) {
+        while (start < end) out[start++] = value;
+      } else {
+        out.fill(value, start, end);
+        start = end;
+      }
+    }
+    if (start !== out.length) throw new Error('Incomplete baked map');
   }
 
   /** As plain data, to send it to a client or a worker (`Blueprint.fromData` on the other side). */
@@ -110,7 +163,8 @@ export class Blueprint {
       { x: this.origin.x + Math.floor(offset.x), y: this.origin.y + Math.floor(offset.y), z: this.origin.z + Math.floor(offset.z) },
       this.size,
     );
-    bp.cells.set(this.cells);
+    if (this.runs) bp.runs = this.runs;
+    else if (this.grid) bp.grid = this.grid.slice();
     bp.palette = [...this.palette];
     bp.paletteIndex = new Map(this.paletteIndex);
     return bp;
@@ -119,10 +173,11 @@ export class Blueprint {
   /** Visit every written cell (block names as written). */
   forEach(fn: (x: number, y: number, z: number, block: BlockRef) => void) {
     const { x: sx, y: sy, z: sz } = this.size;
+    const cells = this.cells;
     for (let y = 0; y < sy; y++)
       for (let z = 0; z < sz; z++)
         for (let x = 0; x < sx; x++) {
-          const c = this.cells[(y * sz + z) * sx + x];
+          const c = cells[(y * sz + z) * sx + x];
           if (c >= 0) fn(x + this.origin.x, y + this.origin.y, z + this.origin.z, this.palette[c]);
         }
   }
@@ -130,8 +185,12 @@ export class Blueprint {
   /** Resolve block names and pack for the generator. */
   build(resolve: (block: BlockRef) => number) {
     const ids = this.palette.map((b) => resolve(b));
-    const data = new Uint8Array(this.cells.length);
-    for (let i = 0; i < data.length; i++) data[i] = this.cells[i] < 0 ? 255 : ids[this.cells[i]];
+    const data = new Uint8Array(this.size.x * this.size.y * this.size.z);
+    if (this.runs) this.expand(data, ids);
+    else {
+      const cells = this.cells;
+      for (let i = 0; i < data.length; i++) data[i] = cells[i] < 0 ? 255 : ids[cells[i]];
+    }
     return { origin: this.origin, size: this.size, data };
   }
 }

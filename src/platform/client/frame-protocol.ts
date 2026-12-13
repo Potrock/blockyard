@@ -3,6 +3,8 @@
 // shell: the home page, the account, sign-in) and the frame talk only by these messages
 // (`postMessage`). Nothing here imports anything but types: both sides use it.
 import type { GameControls } from '../ui/controls';
+import type { PreviewQuery, SampleReply } from '../preview';
+import type { PackageEntry } from '../package/link';
 
 /** What the frame's runtime shows on the home page (`HomeGame`, without its callbacks). */
 export interface FramedGame extends GameControls {
@@ -17,6 +19,7 @@ export interface FramedGame extends GameControls {
 
 /** The frame to the page. */
 export type FrameToShell =
+  | SampleReply
   /** Loaded: ready for `init`. */
   | { t: 'ready' }
   | { t: 'previewError'; text: string }
@@ -42,8 +45,9 @@ export type FrameToShell =
 
 /** The page to the frame. */
 export type ShellToFrame =
+  | PreviewQuery
   /** What it starts with: the settings kept, and the name and avatar to play as. */
-  | { t: 'init'; kept: Record<string, string>; name: string; avatar: string }
+  | { t: 'init'; kept: Record<string, string>; name: string; avatar: string; entry?: PackageEntry }
   /** The website has covered the entire game with Studio. */
   | { t: 'cover'; covered: boolean }
   /** Play, as `name` (the home page's button or Enter). */

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { BONES, JOINTS, JOINT_PARENT, VOXEL, buildCharacter, type CharacterJoint, type CharacterMesh, type CharacterGeometry } from '../character/build';
+import { BONES, VOXEL, buildCharacter, type CharacterJoint, type CharacterMesh, type CharacterGeometry } from '../character/build';
 import type { PalmPose } from '../api/client/view';
-import { gestures } from './gestures';
-import type { DetailJoint } from '../character/tailoring';
+import { bodyGestures } from '../character/gestures';
+import { animateDetails, characterRig, skinIndices } from '../character/pose';
 import { characterLook, type CharacterLook } from '../character/look';
 
 /**
@@ -18,23 +18,13 @@ export function characterModel(url: string): GLTF | null {
 }
 
 /** A look built into a scene (the locker's preview): the root, its mesh, its joints by name. */
-export function characterScene(m: CharacterMesh): { gltf: GLTF; root: THREE.Group; mesh: THREE.SkinnedMesh; nodes: Record<CharacterJoint, THREE.Object3D> } {
-  const root = new THREE.Group();
-  root.name = 'character';
-  // Where it wears things, as built (the rig reads it: `HumanoidRig.wearFrame`).
-  root.userData.wear = m.wear;
-  const nodes = {} as Record<CharacterJoint, THREE.Object3D>;
-  for (const j of JOINTS) {
-    const parent = JOINT_PARENT[j];
-    const node = j === 'gripL' || j === 'gripR' ? new THREE.Object3D() : new THREE.Bone();
-    node.name = j;
-    const at = m.joints[j];
-    const from = parent ? m.joints[parent] : [0, 0, 0];
-    node.position.set(at[0] - from[0], at[1] - from[1], at[2] - from[2]);
-    if (j === 'gripL' || j === 'gripR') node.rotation.set(...m.grips[j], 'YXZ');
-    (parent ? nodes[parent] : root).add(node);
-    nodes[j] = node;
-  }
+export function characterScene(m: CharacterMesh): {
+  gltf: GLTF;
+  root: THREE.Group;
+  mesh: THREE.SkinnedMesh;
+  nodes: Record<CharacterJoint, THREE.Object3D>;
+} {
+  const { root, nodes, skeleton, extras } = characterRig(m);
   const geometry = skinnedGeometry(m);
   palmBuilders.set(geometry, m.palm);
   if (m.distant) distantGeometry.set(geometry, skinnedGeometry(m.distant));
@@ -42,39 +32,95 @@ export function characterScene(m: CharacterMesh): { gltf: GLTF; root: THREE.Grou
   const texture = (data: Uint8Array, srgb: boolean) => {
     const t = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    // (A voxel face is a few texels: crisp up close, blended far off.)
+    // A tile can border any other colour. Hardware mipmaps average across
+    // unrelated tiles, creating bright speckles on distant hair and clothes.
+    // The distant mesh already uses a single solid sample per merged face.
     t.magFilter = THREE.NearestFilter;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearFilter;
+    t.generateMipmaps = false;
     t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
     t.flipY = false;
     t.needsUpdate = true;
     return t;
   };
   const mr = texture(m.atlas.mr, false);
-  const material = new THREE.MeshStandardMaterial({ map: texture(m.atlas.albedo, true), roughnessMap: mr, metalnessMap: mr, roughness: 1, metalness: 1, emissiveMap: m.glows ? texture(m.atlas.glow, true) : null });
+  const material = new THREE.MeshStandardMaterial({
+    map: texture(m.atlas.albedo, true),
+    roughnessMap: mr,
+    metalnessMap: mr,
+    roughness: 1,
+    metalness: 1,
+    emissiveMap: m.glows ? texture(m.atlas.glow, true) : null,
+  });
   const mesh = new THREE.SkinnedMesh(geometry, material);
+  // Generated vertices are already in bind space. Reuse those bounds in the
+  // locker and in cloned figures instead of skinning every vertex on the CPU.
+  mesh.boundingSphere = geometry.boundingSphere!.clone();
+  const far = distantGeometry.get(geometry);
+  if (far?.boundingSphere) mesh.boundingSphere.union(far.boundingSphere);
+  mesh.boundingSphere.radius *= 2; // movement, accessories and poses
   mesh.name = 'body';
   root.add(mesh);
-  const extras = m.motion.map((motion, i) => {
-    const b = new THREE.Bone();
-    b.name = 'detail_' + i;
-    b.userData.motion = motion;
-    b.position.fromArray(motion.offset);
-    nodes[motion.parent].add(b);
-    return b;
-  });
-  root.updateMatrixWorld(true);
-  mesh.bind(new THREE.Skeleton([...BONES.map((b) => nodes[b] as THREE.Bone), ...extras]));
+  mesh.bind(skeleton);
   animateDetails(extras, 0, 0, 0, true);
-  const gltf = { scene: root, scenes: [root], animations: gestures, cameras: [], asset: { version: '2.0', generator: 'Blockyard characters' }, parser: null, userData: {} } as unknown as GLTF;
+  const gltf = {
+    scene: root,
+    scenes: [root],
+    animations: bodyGestures,
+    cameras: [],
+    asset: { version: '2.0', generator: 'Blockyard characters' },
+    parser: null,
+    userData: {},
+  } as unknown as GLTF;
   return { gltf, root, mesh, nodes };
 }
 
 export type { CharacterLook };
 
 /** Clones share the two geometries. Avoid putting buffers in Object3D.userData (copied as JSON). */
-export const distantGeometry = new WeakMap<THREE.BufferGeometry,THREE.BufferGeometry>();
+export const distantGeometry = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+
+/** Stay at the current detail near the boundary, for both body and gear. */
+export function distantAvatar(distanceSquared: number, wasDistant: boolean) {
+  return wasDistant ? distanceSquared >= 19 * 19 : distanceSquared > 23 * 23;
+}
+
+/** Our distant mesh addresses only the main bones. Share those bones with
+ * the full rig, but skip computing and uploading the unused matrices. Keep
+ * detail nodes in the hierarchy so a gesture can still start at a distance. */
+export class CharacterDetail {
+  readonly parts: THREE.Bone[];
+  private near: THREE.BufferGeometry;
+  private full: THREE.Skeleton;
+  private compact?: THREE.Skeleton;
+  distant = false;
+
+  constructor(private mesh: THREE.SkinnedMesh, private far: THREE.BufferGeometry) {
+    this.near = mesh.geometry;
+    this.full = mesh.skeleton;
+    this.parts = this.full.bones.slice(BONES.length);
+  }
+
+  update(distanceSquared: number) {
+    const distant = distantAvatar(distanceSquared, this.distant);
+    if (this.distant === distant) return;
+    this.distant = distant;
+    if (distant) {
+      this.compact ??= new THREE.Skeleton(this.full.bones.slice(0, BONES.length), this.full.boneInverses.slice(0, BONES.length));
+      this.mesh.geometry = this.far;
+      this.mesh.skeleton = this.compact;
+    } else {
+      this.mesh.geometry = this.near;
+      this.mesh.skeleton = this.full;
+    }
+    for (const part of this.parts) part.matrixAutoUpdate = part.matrixWorldAutoUpdate = !distant;
+  }
+
+  /** The active skeleton is disposed with the rest of the model. */
+  disposeInactive() {
+    (this.distant ? this.full : this.compact)?.dispose();
+  }
+}
 
 const palmBuilders = new WeakMap<THREE.BufferGeometry, CharacterMesh['palm']>();
 
@@ -95,8 +141,12 @@ export function openPalm(source: THREE.BufferGeometry, scale: number, pose?: Pal
   g.scale(scale, scale, scale);
   // The thumb pad is the main visible point of contact, including when reflected.
   if (pose) {
-    const pad = pose === 'support' ? new THREE.Vector3(0, -3.27, 1.46)
-      : pose === 'block' ? new THREE.Vector3(-2.3, -2.39, 2.12) : new THREE.Vector3(-.8, -3.12, 2.33);
+    const pad =
+      pose === 'support' || pose === 'tray'
+        ? new THREE.Vector3(0, -3.27, 1.46)
+        : pose === 'block'
+          ? new THREE.Vector3(-2.3, -2.39, 2.12)
+          : new THREE.Vector3(-0.8, -3.12, 2.33);
     g.userData.pad = pad.multiplyScalar(VOXEL * scale);
   }
   // Fold.w counts additional YZ hinges (0, -1, -2 from base to tip).
@@ -130,15 +180,9 @@ function skinnedGeometry(m: CharacterGeometry) {
   const count = m.position.length / 3;
   // Each vertex belongs to one joint. Four byte indices and four normalized byte weights
   // keep the standard skinning attributes and save 16 bytes per vertex at both detail levels.
-  const index = BONES.length + m.motion.length > 256 ? new Uint16Array(count * 4) : new Uint8Array(count * 4);
+  const index = skinIndices(m, 4);
   const weight = new Uint8Array(count * 4);
-  for (let v = 0; v < count; v++) {
-    index[v * 4] = m.bone[v];
-    weight[v * 4] = 255;
-  }
-  m.motion.forEach(({ first, end }, i) => {
-    for (let v = first; v < end; v++) index[v * 4] = BONES.length + i;
-  });
+  for (let v = 0; v < count; v++) weight[v * 4] = 255;
   geometry.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2));
@@ -147,20 +191,4 @@ function skinnedGeometry(m: CharacterGeometry) {
   geometry.setIndex(new THREE.BufferAttribute(count < 65536 ? new Uint16Array(m.index) : m.index, 1));
   geometry.computeBoundingSphere();
   return geometry;
-}
-
-/** Small motions use the figure clock so replay pauses and still frames stay still. */
-export function animateDetails(parts: readonly THREE.Bone[], time: number, stride: number, moving: number, carrying: boolean, expression=0) {
-  const blink = Math.max(0, 1 - Math.abs((time % 4.17) - 2.54) / .092);
-  const relax = carrying ? 0 : (.62 + .08*Math.sin(time*2.6)) * (1 - .48*moving);
-  for (const b of parts) {
-    const motion = b.userData.motion as DetailJoint;
-    if (motion.kind === 'digit') b.rotation.y = relax * motion.turn;
-    else if (motion.kind === 'eyelids') b.scale.y = .015 + .985*Math.max(blink,Math.max(0,-expression)*.27);
-    else if (motion.kind==='brow'){
-      b.rotation.z=motion.turn*(-.2*expression+.045*Math.sin(time*1.8));
-      b.position.y=motion.offset[1]+.018*expression+.003*Math.sin(time*2.6+motion.turn*.4);
-    }
-    else b.rotation.x = motion.turn*(.17*Math.sin(time*2.6) + moving*(.37+Math.sin(stride*2-.52)));
-  }
 }

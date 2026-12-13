@@ -1,12 +1,12 @@
 import { defineServer, math, type GameContext, type Player, type Prop, type PropModel, type Vec3 } from '@platform';
-import { ATLAS_NAME, paintAtlas, spriteOf } from './art';
+import { clubModel, ATLAS_NAME, paintAtlas, spriteOf } from './art';
 import { freshCart, type CartState } from './cart';
 import { CART_MODELS } from './carts';
 import { CLUBS, clubOf, lieEffect, strike, type Swing } from './clubs';
 import { course, Surf, SURF_NAMES } from './course';
-import { WINDS, mph } from './course/wind';
+import { WINDS } from './course/wind';
 import { HZ, puttSpeed, simulate, type ShotResult } from './physics';
-import { flagItem, MSG, type AddressMsg, type BallMsg, type RoundMsg, type ShotMsg } from './protocol';
+import { interaction, MSG, type AddressMsg, type BallMsg, type RoundMsg, type ShotMsg } from './protocol';
 import { S, dirOf, feet, yards, yawOf } from './scale';
 import { shared } from './shared';
 
@@ -85,7 +85,7 @@ function toPar(g: Golfer) {
 // ---------------------------------------------------------------------------------------------
 
 function ballMsg(g: Golfer): BallMsg {
-  return { id: g.p.id, name: g.p.name, at: g.ball && g.mode !== 'flight' ? { x: g.ball.x, y: g.ball.y, z: g.ball.z } : null, color: g.color };
+  return { id: g.p.id, name: g.p.name, addressing: g.mode === 'address', at: g.ball && g.mode !== 'flight' ? { x: g.ball.x, y: g.ball.y, z: g.ball.z } : null, color: g.color };
 }
 
 function sendBall(game: GameContext, g: Golfer) {
@@ -167,6 +167,7 @@ function join(game: GameContext, p: Player): Golfer {
 function teeUp(game: GameContext, g: Golfer, hole: number) {
   if (g.p.vehicle) g.p.leaveVehicle();
   g.p.freeze(false);
+  g.p.camera.orbit(null);
   g.hole = hole;
   g.strokes = 0;
   g.putts = 0;
@@ -183,8 +184,6 @@ function teeUp(game: GameContext, g: Golfer, hole: number) {
   send(game, g);
   // Straight from over a ball (`/hole`): the swing gives the camera back.
   game.clients.send(g.p, MSG.release, {});
-  const w = WINDS[hole];
-  g.p.hud.banner(`Hole ${hole + 1} · ${h.name}`, `Par ${h.par} · ${h.yards} yards · wind ${mph(w)} mph`, { duration: 3.2, color: GREEN });
   g.p.audio.play('golf_tee');
 }
 
@@ -200,9 +199,6 @@ function parkCart(g: Golfer, x: number, z: number, yaw: number) {
   g.cart.position.set(s.x, s.y + 0.02, s.z);
   g.cart.quaternion.setFromEuler(new math.Euler(0, yaw, 0, 'YXZ'));
 }
-
-/** How near your cart you need to be for E to get you in. */
-const CART_REACH = 12;
 
 /** Your cart, brought round to you (beside you, facing the way you look). */
 function callCart(game: GameContext, g: Golfer) {
@@ -230,7 +226,7 @@ function callCart(game: GameContext, g: Golfer) {
 
 function enterCart(game: GameContext, g: Golfer) {
   const s = freshCart(g.cart.position.x, g.cart.position.z, g.cartYaw);
-  g.p.drive<CartState>('cart', s, { prop: g.cart });
+  g.p.drive<CartState>('cart', s, { prop: g.cart, seat: 0.45 });
   g.mode = 'drive';
   g.p.audio.play('golf_cart_on');
   sendRound(game, g);
@@ -291,7 +287,9 @@ function address(game: GameContext, g: Golfer) {
   g.p.teleport({ x: sx, y: course.blockTop(sx, sz) + 0.02, z: sz }, yaw, -0.25);
   // The body held still (not the hands: the swing's clicks and the club's slot are theirs).
   g.p.freeze(true);
+  g.p.camera.orbit(g.p, { distance: 3.2, min: 3.2, max: 3.2, wheel: false });
   g.mode = 'address';
+  sendBall(game, g);
   const club = suggest(g);
   const slot = CLUBS.findIndex((c) => c.id === club);
   if (slot >= 0) g.p.inventory.select(slot);
@@ -302,7 +300,9 @@ function address(game: GameContext, g: Golfer) {
 
 function release(game: GameContext, g: Golfer) {
   g.p.freeze(false);
+  g.p.camera.orbit(null);
   if (g.mode === 'address' || g.mode === 'flight') g.mode = 'walk';
+  sendBall(game, g);
   game.clients.send(g.p, MSG.release, {});
   sendRound(game, g);
 }
@@ -541,10 +541,9 @@ function tick(game: GameContext, g: Golfer) {
       if (!input.pressed('KeyE')) return;
       const p = g.p.position;
       const b = g.ball;
-      if (b && Math.hypot(p.x - b.x, p.z - b.z) < 3.2 && Math.abs(p.y - b.y) < 3) return address(game, g);
-      // Your cart, if it's anywhere near: you walk over and get in.
-      const c = g.cart.position;
-      if (Math.hypot(p.x - c.x, p.z - c.z) < CART_REACH && Math.abs(p.y - c.y) < 6) return enterCart(game, g);
+      const action = interaction(g.mode, p, b, g.cart.position);
+      if (action === 'Play') return address(game, g);
+      if (action === 'Drive') return enterCart(game, g);
       g.p.hud.toast(b ? `Your ball is ${Math.round(yards(Math.hypot(p.x - b.x, p.z - b.z)))} yards away · C: call your cart · F: the caddie takes you to your ball` : 'Nothing to do here');
       return;
     }
@@ -557,8 +556,7 @@ function tick(game: GameContext, g: Golfer) {
       const s = v.state as CartState;
       if (input.pressed('KeyF')) return toBall(game, g);
       if (input.pressed('KeyE')) {
-        const b = g.ball;
-        if (b && Math.hypot(s.x - b.x, s.z - b.z) < 9) return address(game, g);
+        if (interaction(g.mode, s, g.ball, null) === 'Play') return address(game, g);
         leaveCart(g);
         sendRound(game, g);
         return;
@@ -588,12 +586,9 @@ export default defineServer(shared, {
   setup(game) {
     game.items.atlas(ATLAS_NAME, paintAtlas());
     for (const c of CLUBS) {
-      game.items.define(c.id, { kind: 'club', name: c.name, icon: spriteOf(c.id), stack: 1, hold: { style: 'sword', scale: 1.1 } });
+      game.items.define(c.id, { kind: 'club', name: c.name, icon: spriteOf(c.id), stack: 1, hold: { style: 'sword', model: clubModel(c), scale: 0.85 } });
     }
     game.items.define('golf_ball', { kind: 'misc', name: 'Golf Ball', icon: spriteOf('ball') });
-    // The course's squares, as each screen draws them (their models are made there: client/terrain.ts).
-    for (const c of course.chunks) game.items.define(c.id, { kind: 'misc', name: 'Course' });
-    course.holes.forEach((_, i) => game.items.define(flagItem(i), { kind: 'misc', name: 'Flagstick' }));
     cartModels = CART_MODELS.map((url) => game.props.gltf(url, { radius: 1.6 }));
     // The caddie's book: every club's full carry off a good lie.
     for (const c of CLUBS) {

@@ -1,7 +1,8 @@
 import type { ClientKit } from '@platform/client';
 import { humanoid } from './humanoid';
 
-export { humanoid, type HumanoidOptions } from './humanoid';
+export { groundContact } from './contacts';
+export { humanoid, placeHand, type HumanoidOptions, type HumanoidAction } from './humanoid';
 export { DEFAULT_POSES, resolvePoses, type Poses } from './poses';
 export { gunHands, gunPoints, heldInfo, inFist, type HeldInfo } from './held';
 

@@ -335,7 +335,7 @@ export class Lobby {
     sections.push({
       entries: [
         {
-          icon: { block: ready ? 'lime_wool' : 'white_wool' },
+          icon: { block: ready ? TEAM_STYLE.green.wool : 'white_wool' },
           label: ready ? 'Ready!' : 'Ready',
           note: ready ? 'Click again if you’re not' : this.own ? 'It starts once everyone is ready' : `Everyone ready: it starts in ${READY_COUNTDOWN}`,
           active: ready,

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Input } from '../player/input';
 import type { PlayerFrame } from '../sim/player';
 
-const EYE = 1.62;
+export const EYE = 1.62;
 const SNEAK_EYE = 1.27;
 const SLIDE_EYE = 0.95;
 
@@ -66,7 +66,7 @@ export class PlayerCamera {
   distance = 0;
   private zoomTo = 0;
   /** The game's orbit (`camera.orbit`): how close and far the wheel goes; null for first person only. */
-  private range: { min: number; max: number } | null = null;
+  private range: { min: number; max: number; firstStep: number } | null = null;
   private orbitSeq = -1;
   /** The point circled last (kept while zooming back in after the orbit ends). */
   private circled = new THREE.Vector3();
@@ -158,7 +158,7 @@ export class PlayerCamera {
       this.zoomTo = 0;
       return;
     }
-    this.range = { min: o.min, max: o.max };
+    this.range = { min: o.min, max: o.max, firstStep: o.firstStep ?? 2 };
     this.shoulder = o.shoulder ?? null;
     this.wheel = o.wheel !== false;
     if (o.seq !== this.orbitSeq) {
@@ -183,8 +183,15 @@ export class PlayerCamera {
     const r = this.range;
     if (!r || !notches) return;
     let d = this.zoomTo;
-    for (let i = 0; i < Math.abs(notches); i++) d = notches > 0 ? Math.max(2, d * 1.3) : d < 2.6 ? 0 : d / 1.3;
+    for (let i = 0; i < Math.abs(notches); i++) d = notches > 0 ? Math.max(r.firstStep, d * 1.3) : d < 1.3 * r.firstStep ? 0 : d / 1.3;
     this.zoomTo = Math.max(r.min, Math.min(r.max, d));
+  }
+
+  /** One press for a touch screen, keyboard or controller. Follow wheel
+   * changes on this screen instead of keeping a second zoom state. */
+  toggleOrbit() {
+    if (!this.range || this.range.min > 0 || !this.wheel) return;
+    this.zoomTo = this.zoomTo ? 0 : Math.min(this.range.max, this.range.firstStep);
   }
 
   /**
@@ -232,7 +239,7 @@ export class PlayerCamera {
     this.rig = null;
     if (this.distance > 0) {
       const eye = new THREE.Vector3(f.x + leanX, f.y + this.eye + this.stepLag, f.z + leanZ);
-      const pivot = eye.clone().lerp(this.circled, smoothstep(this.distance / 6));
+      const pivot = eye.clone().lerp(this.circled, smoothstep(this.distance / Math.max(6, this.range?.firstStep ?? 0)));
       const q = this.camera.quaternion;
       // The arm: back from the point circled, and over the shoulder (eased in over the first
       // blocks of zoom), in the view's own space.

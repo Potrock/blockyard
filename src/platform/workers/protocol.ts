@@ -8,6 +8,8 @@ export interface WorldGenConfig {
   /** A map world's land, as the engine takes it (`TerrainGen.set_map`): `palette` is JSON, block ids resolved. */
   map?: { x: number; z: number; cell: number; width: number; depth: number; heights: Uint16Array; zones: Uint8Array; water: Uint8Array; outsideHeight: number; outsideZone: number; palette: string };
   blueprints: { origin: { x: number; y: number; z: number }; size: { x: number; y: number; z: number }; data: Uint8Array }[];
+  /** One buffer of room palettes and runs for a wholly baked layout. */
+  packedBlueprints?: Uint8Array;
 }
 
 export type WorkerRequest =

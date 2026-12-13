@@ -1,0 +1,95 @@
+/* Blockyard Links. The hole number, club selection and power target share one lime accent. */
+.gp, .gp-hint, .gs-info, .gs-strike, .gs-help {
+  color: #fbfbed;
+  background: linear-gradient(115deg, #102e2bfa, #0a2425ed);
+  box-shadow: 0 5px 20px #071f2938, inset 0 1px #fffbdf1f;
+  border: 1px solid #e5ffee24;
+  border-radius: 14px;
+  font: 600 14px/1.25 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.gp { display: none; position: absolute; top: 18px; left: 18px; min-width: 204px; padding: 12px; }
+.gp.on { display: block; }
+.gp.intro .gp-hole + .gp-row { display: none; }
+.gp.intro .gp-name { font-size: 24px; }
+.gp.intro .gp-hole { margin-bottom: 6px; padding-bottom: 8px; }
+.gp.intro .gp-num { width: 48px; height: 48px; }
+.gp-hole { display: flex; align-items: center; gap: 11px; padding-bottom: 10px; margin-bottom: 8px; border-bottom: 1px solid #dbefca26; }
+.gp-num {
+  display: grid; place-items: center; height: 46px; min-width: 46px;
+  font: 700 30px/1 var(--pixel); background: #c0f378; color: #193934;
+  border-radius: 8px 8px 15px 8px; box-shadow: inset 0 -3px #30581835;
+}
+.gp-name { font: 700 20px/1.05 var(--pixel); letter-spacing: .035em; text-transform: uppercase; }
+.gp-par { font-size: 13px; color: #bccfbc; white-space: pre; margin-top: 3px; }
+.gp-row, .gp-wind { display: flex; align-items: center; }
+.gp-row { justify-content: space-between; gap: 18px; padding: 0 2px; }
+.gp-row + .gp-row { margin-top: 5px; }
+.gp-score { color: #c0f378; }
+.gp-score.under { color: #ffca72; }
+.gp-score.over { color: #fac3bd; }
+.gp-wind { gap: 6px; }
+.gp-arrow { display: grid; place-items: center; width: 19px; height: 19px; background: #387984; color: white; border-radius: 50%; font: bold 17px/18px sans-serif; }
+.gp-plan { position: fixed; top: 18px; right: 18px; width: 122px; border-radius: 16px; border: 3px solid #f5f8d3d9; box-shadow: 0 4px 20px #102f2644; }
+.gp-hint { display: none; position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); padding: 9px 15px 9px 10px; white-space: nowrap; }
+.gp-hint.on { display: block; }
+.gp-hint b { display: inline-block; padding: 4px 7px; color: #d4ff94; border: 1px solid #bbed6444; background: #28483c; border-radius: 6px; margin: 0 4px 0 13px; font: 700 14px/1 var(--sans); }
+.gp-hint b:first-child { margin-left: 0; }
+.gp:is(.driving,.flying) ~ .gp-hint { bottom: 22px; }
+.gp-card { position: absolute; left: 50%; top: 48%; transform: translate(-50%, -50%); padding: 15px; border-radius: 12px; background: #f6f1e2; color: #1d2a1f; display: none; box-shadow: 0 6px 24px #0006; }
+.gp-card.on { display: block; }
+.gp-card::before { content: 'BLOCKYARD LINKS'; display: block; padding: 4px 6px 14px; font: 700 21px/1 var(--pixel); letter-spacing: .08em; color: #205645; }
+.hud .hotbar { background: #112c2cef; border-color: #e6ffea33; gap: 4px; padding: 5px; }
+.hud .hotbar .slot { border: 1px solid #ffffff12; background: #ffffff09; width: 48px; height: 44px; }
+.hud .hotbar .slot img { display: none; }
+.hud .hotbar .slot::after { font: 700 18px/1 var(--sans); color: #e9efdc; padding-top: 6px; }
+.hud .hotbar .slot .key { font: 600 10px/1 var(--sans); top: 2px; left: 5px; color: #b4c7bd; }
+.hud .hotbar .slot.selected { background: #c0f378; border-color: #e1f8ad; box-shadow: inset 0 -3px #3a781b35; transform: none; }
+.hud .hotbar .slot.selected::after, .hud .hotbar .slot.selected .key { color: #142f23; }
+body:has(.gp.on:is(.driving,.flying)) .hud :is(.hotbar,.toast) { display: none; }
+.hud .toast { display: none; }
+@media (max-width: 800px), (max-height: 555px) {
+  .gp-plan { width: 84px; top: 12px; right: 12px; }
+  .gp { zoom: .82; top: 12px; left: 12px; }
+  .gp-hint { max-width: 96vw; text-align: center; white-space: normal; font-size: 13px; }
+  .gp-hint b { margin: 0 1px 0 6px; }
+}
+@media (max-width: 480px) {
+  .gp-plan { width: 72px; }
+  .gp-card { zoom: .74; }
+  .hud .hotbar .slot::after { font-size: 15px; }
+}
+body.touch-playing .gp-plan { display: none; }
+body.touch-playing .gp-hint.on { bottom: calc(env(safe-area-inset-bottom, 0px) + 64px); max-width: 46vw; width: max-content; zoom: 1; font-size: 12px; }
+body.touch-mode .hud .hotbar .slot::after { font-size: 16px; padding-top: 0; }
+body.touch-mode .hud .hotbar .slot .key { display: none; }
+body.touch-playing .hud .hotbar {
+  zoom: 1; bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); left: 50%;
+  width: min(468px, 56vw); padding: 4px; gap: 2px; border-radius: 11px;
+}
+body.touch-playing .hud .hotbar .slot { flex: 1; min-width: 0; height: 38px; border-radius: 7px; }
+body.touch-playing .touch-btn.relabelled { background: #112e28ba; border-color: #ddffca66; }
+body.touch-playing .touch-btn.relabelled:is(.fire,.held) { color: #102e2b; background: #bdff79e6; border-color: #daffa7; }
+body.touch-playing .touch-btn.relabelled:is(.fire,.held) .touch-label { text-shadow: none; font-weight: 700; }
+@media (orientation: portrait) {
+  body.touch-playing .hud .hotbar { width: min(468px, 95vw); bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 115px * var(--touch-zoom, 1)); }
+  body.touch-playing .gp-hint.on { max-width: 88vw; bottom: calc(env(safe-area-inset-bottom, 0px) + 200px * var(--touch-zoom, 1)); }
+}
+
+/* The personal card and the platform's player standings share one score view. */
+.gamehud:has(.gp-card.on) .scoreboard {
+  top: 50%; transform: translate(-50%, 0); width: min(500px, 94vw); min-width: 0; background: #0d2c2af7;
+  max-height: 49%; overflow: auto; padding: 14px 16px;
+}
+.gamehud:has(.gp-card.on) .sb-title { display: none; }
+.gamehud .gp-card.on { width: min(500px, 94vw); top: 49%; transform: translate(-50%, -100%); }
+.gp-card table { width: 100%; }
+body:has(.gp-card.on) :is(.gp,.gp-hint,.gs,.hotbar,.markers) { visibility: hidden; }
+@media (max-height: 550px), (max-width: 590px) {
+  body:not(.touch-mode) .gamehud:has(.gp-card.on) :is(.gp-card,.scoreboard) { zoom: .74; width: min(480px, 122vw); }
+  .gamehud .gp-card.on { padding: 10px; }
+  .gp-card.on::before { font-size: 17px; padding: 0 0 6px; }
+  .gamehud .gp-card.on :is(th,td) { padding: 3px 2px; }
+  .gamehud:has(.gp-card.on) .sb-table :is(th,td) { padding: 5px; }
+}
+body.touch-mode .gamehud:has(.gp-card.on) :is(.gp-card,.scoreboard) { width: min(530px, 140vw); }

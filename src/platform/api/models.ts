@@ -1,5 +1,5 @@
 import { characterUrl, type CharacterLook } from '../character/look';
-import type { GltfSpec, HeldModelSpec, HumanoidJoint, ModelPart, ModelSpec } from './types';
+import type { CosmeticModel, GltfSpec, HeldModelSpec, HumanoidJoint, ModelPart, ModelSpec } from './types';
 
 /**
  * How the platform's characters hold things and fit first person (Call of Blocky's and Blockfront's
@@ -159,6 +159,11 @@ const sword = (tier: number): HeldModelSpec => {
  * `hold: { model: HeldModels.ironSword }`. Without a model, an item is held as its extruded sprite.
  */
 export const HeldModels = {
+  /** A pocket-sized model in painted boxes, +Y up, +Z facing the viewer. Same format as wearables. */
+  painted(model: CosmeticModel): HeldModelSpec {
+    return { parts: [], painted: model };
+  },
+
   /**
    * A glTF or GLB model held in the hand (a Blockbench item, say), in first person and by others:
    * `hold: { model: HeldModels.gltf(swordUrl, { grip: [0, 0, 2] }) }`. It should run along +z to

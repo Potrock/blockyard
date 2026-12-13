@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { defineGame, type GameContext } from '../../src/platform';
+import { Blueprint, defineGame, type GameContext } from '../../src/platform';
 import { defineClient } from '../../src/platform/api/client';
 import type { ClientEvent, Me } from '../../src/platform/api/client';
 import { ClientRuntime } from '../../src/platform/client/api/client';
@@ -85,6 +85,20 @@ function screen(name: string) {
  * platform's own messages (`$` names) can't be sent by either.
  */
 export default function messages() {
+  // Cancelling a selection or losing the room before the first frame must
+  // never ask an uninitialized kit to remove its scene from a missing client.
+  const lifecycle: string[] = [];
+  const room = () => new ClientRuntime(chat, { kits: [
+    { name: 'view', setup: () => lifecycle.push('start'), dispose: () => lifecycle.push('end') },
+    { name: 'overlay', setup: () => { throw new Error('stale draft'); }, dispose: () => lifecycle.push('bad') },
+  ] }, { services: {} as never, item: () => undefined, send: () => {}, running: () => false });
+  room().dispose();
+  const partial = room();
+  check(throws(() => partial.setup({} as Me)), 'a setup error reaches the host');
+  partial.dispose();
+  partial.dispose();
+  check(lifecycle.join() === 'start,end', 'only initialized kits are disposed, once');
+
   const host = new GameHost(chat, { engine: wasm, seed: 3, remote: true, radius: 2, budget: Infinity });
   const ann = host.connect('Ann');
   const bob = host.connect('Bob');
@@ -107,6 +121,20 @@ export default function messages() {
   check(A && B, `both players are in: ${g.players.map((p) => p.name).join(', ')}`);
 
   // ---- Server to client ----
+  const cell = { x: 0, y: 0, z: 0 };
+  const parcel = g.props.model(new Blueprint(cell, { x: 1, y: 1, z: 1 }).fill(cell, cell, 'stone'));
+  const gift = g.props.spawn(parcel, { position: { x: 0, y: 75, z: 0 } });
+  for (const visible of [false, true]) {
+    g.clients.setPropVisible(A, gift, visible);
+    const batch = step();
+    check(JSON.stringify(screens[ann.id].platform.at(-1)) === JSON.stringify(['$propVisibility', [gift.id, visible]]), 'player sees private visibility change');
+    for (const c of [bob, watcher])
+      check(!screens[c.id].messages(batch.get(c.id)!).some(m => m.method === '$propVisibility'), 'no other screen sees a private pickup');
+    check(gift.visible, 'private presentation changes leave shared prop state alone');
+  }
+  gift.remove();
+  step();
+  check(throws(() => g.clients.setPropVisible(A, gift, false)), 'cannot accumulate client state for nonexistent props');
   g.clients.send(A, 'hello', { n: 1, list: [1, 'two', null], fn: () => 1, gone: undefined });
   let out = step();
   const annSaw = screens[ann.id].messages(out.get(ann.id)!);

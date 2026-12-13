@@ -12,11 +12,7 @@ export const MSG = {
   moment: 'ice.moment',
   /** A callout across the screen (`CallMsg`): the announcer's line. */
   call: 'ice.call',
-  /** Which teams are playing (`TeamsMsg`): the home side's id and the visitors', now and then and when they change. */
-  teams: 'ice.teams',
 } as const;
-
-export type TeamsMsg = [string, string];
 
 /**
  * The puck. `h`: the player who has it (on their stick; a goalie's, in the glove). `f`: loose, a

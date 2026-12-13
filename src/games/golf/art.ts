@@ -1,4 +1,4 @@
-import type { AtlasPixels } from '@platform';
+import type { AtlasPixels, HeldModelSpec } from '@platform';
 
 /**
  * The bag's sprites, painted in code into the 'golf' atlas: each club a 16 × 16 sprite lying on
@@ -123,6 +123,19 @@ export function paintAtlas(): AtlasPixels {
         pixels[k + 3] = 255;
       }
   });
+  // Model swatches live below the hotbar icons. A swatch is wider than
+  // every unfolded box, including both long sides of a shaft.
+  const palette = ['#1b2831', '#adbfcc', '#eff5f6', '#487bbb', '#efa641', '#18745d', '#bb5536', '#253844'];
+  palette.forEach((color, i) => {
+    const rgb = hex(color);
+    const ox = i % 4 * 64, oy = 32 + Math.floor(i / 4) * 48;
+    for (let y = 0; y < 48; ++y) for (let x = 0; x < 64; ++x) {
+      const k = ((oy + y) * SIZE + x + ox) * 4;
+      const t = (x + 2 * y) % 7 === 3 ? 0.9 : 1;
+      for (let j = 0; j < 3; j++) pixels[k + j] = rgb[j] * t;
+      pixels[k + 3] = 255;
+    }
+  });
   return { width: SIZE, height: SIZE, pixels };
 }
 
@@ -130,4 +143,30 @@ export function paintAtlas(): AtlasPixels {
 export function spriteOf(id: string): { atlas: string; x: number; y: number } {
   const order = ['driver', 'wood3', 'hybrid4', 'iron5', 'iron7', 'iron9', 'pw', 'sw', 'putter', 'ball'];
   return { atlas: ATLAS_NAME, x: Math.max(0, order.indexOf(id)) * 16, y: 0 };
+}
+
+/** The icon remains a sprite. The actual club has a wrapped grip, ferrule,
+ * shaft and a distinct head for each family in the bag. */
+export function clubModel(c: { id: string; putter?: boolean; wood?: boolean; wedge?: boolean }): HeldModelSpec {
+  const parts: HeldModelSpec['parts'] = [];
+  const part = (tone: number, size: [number, number, number], offset: [number, number, number]) =>
+    parts.push({ size, offset, uv: [tone % 4 * 64, 32 + Math.floor(tone / 4) * 48] });
+  const accent = ({ wood3: 5, hybrid4: 6, iron7: 5, iron9: 6, sw: 4, pw: 4, putter: 4 } as Record<string, number>)[c.id] ?? 3;
+  part(0, [0.79, 0.79, 5], [-0.395, -0.395, -3.7]);
+  for (const n of [-3.6, -0.12, 0.9]) part(accent, [0.88, 0.88, 0.23], [-0.44, -0.44, n]);
+  part(c.wood ? 7 : 1, [0.48, 0.48, 13.1], [-0.24, -0.24, 1.17]);
+  part(2, [0.14, 0.49, 12.9], [-0.16, -0.245, 1.15]);
+  part(accent, [0.68, 0.68, 0.8], [-0.34, -0.34, 13.2]);
+  if (c.wood) {
+    part(0, [2.15, 2.65, 1.94], [-1.43, -0.8, 13.87]);
+    part(7, [1.5, 2.25, 1.48], [-2.04, -0.55, 14.06]);
+    part(accent, [1.68, 2.2, 0.28], [-1.48, -0.6, 13.64]);
+    part(1, [0.28, 2.4, 1.52], [0.7, -0.67, 14.12]);
+  } else {
+    const h = c.putter ? 1.16 : c.wedge ? 1.95 : 1.6;
+    part(c.putter ? 0 : 2, [1.04, 2.58, h], [-0.52, -0.48, 15.47 - h]);
+    part(accent, [0.18, 1.88, 0.42], [-0.67, -0.19, 14.73]);
+    part(1, [0.29, 2.58, h], [0.51, -0.48, 15.47 - h]);
+  }
+  return { parts, atlas: ATLAS_NAME, grip: [0, 0, 0] };
 }

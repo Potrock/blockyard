@@ -1,4 +1,15 @@
+import { marketPiece } from './market';
+import { furniture } from './furniture';
+import { streetPiece } from './streets';
+import { shape, type Piece } from './geometry';
+import type { AssetPack } from './asset-pack';
+import { findModel, resolveAsset, packModel, modelClips } from './pack-model';
+import { finishes } from './materials';
 import type { CharacterLook } from '../character/look';
+import { readActor, type ActorProgram } from './actors';
+
+export type { Piece } from './geometry';
+export { finishes };
 
 /** Shared construction pieces. Each model carries its grid size in blocks for Studio and the sim. */
 export const families = [
@@ -36,16 +47,6 @@ export const families = [
   'Platform',
   'Ball',
 ] as const;
-export const finishes = {
-  Orchard: ['oak_log', 'birch_planks', 'oak_leaves'],
-  Coast: ['white_wool', 'birch_planks', 'blue_wool'],
-  Ember: ['stone_bricks', 'oak_planks', 'red_wool'],
-  Midnight: ['obsidian', 'stone_bricks', 'glowstone'],
-  Alpine: ['oak_log', 'stone_bricks', 'white_wool'],
-  Garden: ['stone_bricks', 'end_stone', 'green_wool'],
-  Harbor: ['obsidian', 'white_wool', 'blue_wool'],
-  Festival: ['oak_log', 'white_wool', 'red_wool'],
-};
 export const cuts = ['Petite', 'Low', 'Wide', 'Slim', 'Classic', 'Grand', 'Tall', 'High', 'Monument'];
 export const components = {
   Remote: { speed: 5 },
@@ -73,9 +74,9 @@ export interface SceneObject {
   yaw: number;
   scale: number;
   components: SceneComponent[];
+  actor?: ActorProgram;
 }
 export const sceneLimit = 64;
-export type Piece = [number, number, number, number, number, number, string];
 export const library = families.flatMap((f) => cuts.flatMap((c) => Object.keys(finishes).map((t) => [f, c, t].join(' '))));
 const keys = new Set(library);
 const uniforms: Record<string, CharacterLook> = {
@@ -83,7 +84,7 @@ const uniforms: Record<string, CharacterLook> = {
   Courier: { top: 'track', hat: 'cap', gloves: 'padded', outerwear: 'varsity', bottom: 'joggers' },
   Keeper: { top: 'tunic', neckwear: 'scarf', outerwear: 'poncho', gloves: 'leather', shoes: 'boots' },
 };
-export function castLook(asset: string): CharacterLook | undefined {
+export function castLook(asset: string, actor?:ActorProgram): CharacterLook | undefined {
   const [name, cut, finish] = asset.split(' ');
   if (!Object.hasOwn(uniforms, name)) return;
   const n = cuts.indexOf(cut),
@@ -99,16 +100,23 @@ export function castLook(asset: string): CharacterLook | undefined {
     skin: ['#753e27', '#efbc82', '#b46940', '#f6d7bc'][n % 4],
     hairColor: ['#3d2316', '#b04b2e', '#1a1820'][n % 3],
     face: n === 4 ? 'freckles' : n === 2 ? 'specs' : 'plain',
+    ...actor?.look,
   };
 }
 const actorTypes = new Set(['Greet', 'Patrol']);
-export function componentChoices(asset: string) {
-  const actor = !!castLook(asset);
+export function isActor(o: Pick<SceneObject,'asset'|'actor'>) {
+  return !!o.actor || !!castLook(o.asset);
+}
+export function componentChoices(asset: string, program?:ActorProgram) {
+  if (!program && asset.includes('/') && !asset.includes(' ')) return ['Spin', 'Lift', 'Decoration'] as ComponentName[];
+  const actor = !!program || !!castLook(asset);
   return (Object.keys(components) as ComponentName[]).filter((key) =>
     key === 'Remote' ? asset.startsWith('Rover ') : actorTypes.has(key) === actor,
   );
 }
-export function readScene(raw: unknown): SceneObject[] {
+export type ModelLinks = Record<string, { url: string; animation?: string }>;
+
+export function readScene(raw: unknown, packs: readonly AssetPack[] = [], links: ModelLinks = {}): SceneObject[] {
   if (!Array.isArray(raw) || raw.length > sceneLimit) throw Error('Expected up to ' + sceneLimit + ' objects');
   const ids = new Set<string>();
   let actors = 0;
@@ -117,14 +125,32 @@ export function readScene(raw: unknown): SceneObject[] {
     return n;
   };
   return raw.map((o: SceneObject) => {
-    if (!o || typeof o.id !== 'string' || !/^[\w-]{1,40}$/.test(o.id) || ids.has(o.id) || !keys.has(o.asset))
+    if (!o || typeof o.id !== 'string' || !/^[\w-]{1,40}$/.test(o.id) || ids.has(o.id))
       throw Error('Unknown asset or invalid object id');
+    if (typeof o.asset !== 'string') throw Error('Expected an asset key.');
+    const file=findModel(packs,o.asset);
+    const linked=Object.hasOwn(links,o.asset);
+    if (!keys.has(o.asset) && !file && !linked) resolveAsset(packs, o.asset);
     ids.add(o.id);
-    if (castLook(o.asset) && ++actors > 8) throw Error('Up to 8 characters per scene');
-    const allowed = componentChoices(o.asset);
+    const person=castLook(o.asset);
+    const actor=o.actor==null ? undefined : readActor(o.actor);
+    if ((person||actor) && ++actors > 8) throw Error('Up to 8 characters per scene');
+    if(actor&&!person){
+      if(!file&&!linked)throw Error(o.id+' needs a character asset or installed GLB for its actor settings.');
+      if(actor.look) throw Error(o.id+' uses its own model. Remove look to keep its original appearance.');
+      const clips=actor.model?.clips;
+      if(clips&&file){
+        const available=modelClips(file);
+        for(const [key,name] of Object.entries(clips)) if(!available.includes(name))
+          throw Error(o.id+' has no '+key+' clip named '+name+'. Available clips are '+(available.join(', ').slice(0,200)||'none')+'.');
+      }
+    }
+    if(person&&actor?.model) throw Error('Use model settings only with an installed GLB.');
+    const allowed = componentChoices(o.asset,actor);
     if (!Array.isArray(o.components)) throw Error('Missing components');
     const seen = new Set<string>();
     const list = o.components.map((c) => {
+      if(actor&&!person && c && !allowed.includes(c.type)) throw Error(o.id+' is a character. Clear its prop components or choose Greet or Patrol.');
       if (!c || !allowed.includes(c.type) || seen.has(c.type)) throw Error('Unknown or duplicate component');
       seen.add(c.type);
       return { type: c.type, value: number(c.value, c.type === 'Spin' ? -360 : 0.1, c.type === 'Spin' ? 360 : 30) };
@@ -143,31 +169,32 @@ export function readScene(raw: unknown): SceneObject[] {
       yaw: number(o.yaw, -360, 360),
       scale: number(o.scale, 0.25, 3),
       components: list,
+      ...(actor?{actor}:{}),
     };
   });
 }
 
-export function assetModel(key: string) {
-  if (!keys.has(key)) throw Error('Unknown asset ' + key);
-  const [name, cut, finish] = key.split(' ');
+export function assetModel(key: string, packs: readonly AssetPack[] = []) {
+  if (!keys.has(key)) {
+    const { asset, finish } = resolveAsset(packs, key);
+    return packModel(asset, finish);
+  }
+  const [name, cut, finish] = key.split(' ') as [typeof families[number], string, keyof typeof finishes];
   const variant = cuts.indexOf(cut);
   const r = 2 + (variant % 3),
     h = 3 + Math.floor(variant / 3) * 2;
-  const [dark, base, trim] = finishes[finish as keyof typeof finishes];
+  const [dark, base, trim] = finishes[finish];
   const pieces: Piece[] = [];
   const box = (x: number, y: number, z: number, w: number, t: number, d: number, color = base) => pieces.push([x, y, z, w, t, d, color]);
   const square = (width: number, y: number, t: number, color: string) => box(-width, y, -width, width * 2, t, width * 2, color);
-  const legs = (a: number, b: number, t: number) => {
-    for (const x of [-a, a - 1]) for (const z of [-b, b - 1]) box(x, 0, z, 1, t, 1, dark);
-  };
   // These cuts use eighth-block details, with the same outer dimensions as their quarter-block versions.
-  let unit = ['Rover', 'Crate', 'Lamp', 'Beacon'].includes(name) ? 1 / 16 : 1 / 4;
+  let unit = ['Rover', 'Crate'].includes(name) ? 1 / 16 : 1 / 4;
   const lobed = (x: number, y: number, z: number, width: number, height: number, color: string) => {
     const inset = width > 4 ? 2 : 1;
     box(x - width + inset, y, z - width, (width - inset) * 2, height, width * 2, color);
     box(x - width, y, z - width + inset, width * 2, height, (width - inset) * 2, color);
   };
-  switch (name as (typeof families)[number]) {
+  switch (name) {
     case 'Guide':
     case 'Courier':
     case 'Keeper':
@@ -242,45 +269,22 @@ export function assetModel(key: string) {
       break;
     }
     case 'Lamp':
-    case 'Beacon': {
-      const width = 4 * r,
-        top = 8 * h + 4,
-        light = name === 'Lamp' ? 12 : 4;
-      const stem = finish === 'Midnight' ? 'black_concrete' : dark;
-      square(8, 0, 2, stem);
-      square(6, 2, 3, dark);
-      square(4, 5, 2, trim);
-      square(3, 7, top - 11, stem);
-      square(4, top - 4, 2, trim);
-      square(5, top - 2, 2, stem);
-      square(width, top, 2, stem);
-      square(width - 1, top + 2, 2, trim);
-      square(width - 3, top + 4, light, 'glowstone');
-      if (name === 'Lamp') {
-        for (const x of [1 - width, width - 3]) for (const z of [1 - width, width - 3]) box(x, top + 4, z, 2, light, 2, stem);
-        square(width, top + 16, 2, stem);
-        square(width - 2, top + 18, 1, trim);
-        square(width - 4, top + 19, 1, stem);
-      }
-      break;
-    }
+    case 'Stall':
+    case 'Beacon':
+      return marketPiece(name, r, h, finish);
     case 'Arch':
     case 'Gate':
     case 'Fence':
-    case 'Wall': {
-      const t = name === 'Arch' || name === 'Gate' ? h + 7 : h;
-      for (const x of [-r - 3, r + 1]) {
-        box(x, 0, -1, 2, t, 2, dark);
-        box(x - 1, t, -2, 4, 1, 4, trim);
-      }
-      box(-r - 1, t - 1, -1, 2 * r + 2, 1, 2, base);
-      if (name === 'Wall') box(-r - 1, 0, -1, 2 * r + 2, t - 1, 2, base);
-      if (name === 'Gate' || name === 'Fence') for (let i = -r; i <= r; i += 2) box(i, 0, 0, 1, t - 1, 1, base);
-      if (name === 'Arch') box(-r - 1, t, -1, r * 2 + 2, 2, 2, trim);
-      break;
-    }
+    case 'Wall':
+    case 'Planter':
+    case 'Bridge':
+    case 'Platform':
+    case 'Podium':
+    case 'Stand':
+    case 'Sign':
+    case 'Ball':
+      return streetPiece(name, r, h, finish);
     case 'Cottage':
-    case 'Stall':
     case 'Well':
     case 'Tower': {
       unit = 1 / 8;
@@ -317,10 +321,6 @@ export function assetModel(key: string) {
           box(-a, y - 4, -1, 2 * a, 1, 2, dark);
           box(0, wall + 3, 0, 1, y - wall - 6, 1, trim);
           box(-1, wall + 1, -1, 3, 2, 3, base);
-        } else {
-          for (let i = 0; i < r; i++) {
-            box(-a + 2 + 3 * i, wall + 1, a - 2, 2, 2, 2, ['red_concrete', 'yellow_concrete', 'lime_concrete'][i % 3]);
-          }
         }
       }
       if (tower) {
@@ -338,13 +338,8 @@ export function assetModel(key: string) {
         const eave = a + 4;
         for (let j = 0; j < eave; j++) {
           const w = eave - j;
-          if (name === 'Stall') {
-            // Draw each band once. Cutting stripes out of filled gables fragments the entire roof.
-            for (let z = -eave; z < eave; z += 4) box(-w, y + j, z, 2 * w, 1, 4, (z + eave) % 8 ? 'white_wool' : trim);
-          } else {
-            box(-w, y + j, -eave, 2 * w, 1, 2 * eave, trim);
-            if (w > 2) for (const z of [-eave, eave - 1]) box(2 - w, y + j, z, 2 * w - 4, 1, 1, base);
-          }
+          box(-w, y + j, -eave, 2 * w, 1, 2 * eave, trim);
+          if (w > 2) for (const z of [-eave, eave - 1]) box(2 - w, y + j, z, 2 * w - 4, 1, 1, base);
         }
         if (name === 'Cottage') {
           box(-a, y, -a, 2, eave, 3, dark);
@@ -370,45 +365,12 @@ export function assetModel(key: string) {
       }
       break;
     }
-    case 'Planter':
-      square(r, 0, h - 1, dark);
-      square(r + 1, h - 1, 1, base);
-      square(r, h, 2, 'oak_leaves');
-      for (let i = -r; i < r; i += 2) box(i, h + 2, 0, 1, 1, 1, trim);
-      break;
-    case 'Bridge':
-    case 'Platform':
-    case 'Podium':
-      box(-r - 2, 0, -r, 2 * r + 4, h - 2, 2 * r, dark);
-      box(-r - 3, h - 2, -r - 1, 2 * r + 6, 1, 2 * r + 2, trim);
-      if (name === 'Bridge') for (const z of [-r - 1, r]) box(-r - 3, h - 1, z, 2 * r + 6, 2, 1, base);
-      if (name === 'Podium') square(r - 1, h - 1, 2, base);
-      break;
-    case 'Stand':
-    case 'Sign':
-      square(1, 0, h, dark);
-      box(-r - 1, h, -1, 2 * r + 2, 4, 2, base);
-      box(-r, h + 1, 1, r * 2, 2, 1, trim);
-      if (name === 'Stand') square(r, 0, 1, trim);
-      break;
     case 'Bench':
     case 'Table':
     case 'Sofa':
-    case 'Chair': {
-      const a = name === 'Chair' ? r : r + 2;
-      legs(a, 2, h - 2);
-      box(-a, h - 2, -2, 2 * a, 1, 4);
-      if (name !== 'Table') box(-a, h - 1, -2, 2 * a, 3, 1, trim);
-      if (name === 'Sofa') for (const x of [-a, a - 1]) box(x, h - 1, -1, 1, 2, 3, trim);
-      break;
-    }
+    case 'Chair':
     case 'Bookshelf':
-      box(-r, 0, -1, 2 * r, h + 2, 2, dark);
-      for (let y = 0; y < h + 2; y += 3) {
-        box(-r, y, 1, 2 * r, 1, 1);
-        for (let x = 1 - r; x < r; x++) box(x, y + 1, 1, 1, 2, 1, x % 2 ? trim : base);
-      }
-      break;
+      return furniture(name, r, h, finish);
     case 'Robot': {
       unit = 1 / 8;
       const hip = 2 * (h - 1);
@@ -503,14 +465,26 @@ export function assetModel(key: string) {
       box(-2, 12, -nose + 2, 4, 1, nose - 9, stripe);
       box(-body - 2, 16, nose - 6, 2 * body + 4, 2, 4, paint);
       box(-body - 2, 17, nose - 3, body * 2 + 4, 1, 1, stripe);
-      break;
-    }
-    case 'Ball':
-      for (let y = -h; y < h; y++) {
-        const a = Math.max(1, Math.round(r * Math.sqrt(1 - ((y + 0.5) / h) ** 2)));
-        square(a, y + h, 1, Math.abs(y) < 1 ? base : trim);
+      // Wrap the racing stripe over the hatch and inset the rear grille. These
+      // all stay within the original wheelbase, spoiler and cabin dimensions.
+      box(-2, 12, 7, 4, 1, nose - 9, stripe);
+      box(-2, 17, nose - 6, 4, 1, 3, stripe);
+      box(-body, 10, nose - 1, 2 * body, 2, 1, rubber);
+      box(-body + 1, 10, nose - 1, body * 2 - 2, 1, 1, steel);
+      box(-2, 10, nose - 1, 4, 1, 1, 'neon_red');
+      box(-body + 1, 6, nose - 1, 2 * body - 2, 1, 1, rubber);
+      for (const s of [-1, 1]) {
+        const x = s < 0 ? -body : body - 2;
+        box(x, 4, nose - 1, 2, 2, 1, steel);
+        box(x, 16, nose - 6, 2, 1, 4, rubber);
+        box(s < 0 ? -body - 2 : body + 1, 15, nose - 6, 1, 4, 4, steel);
+        box(s < 0 ? -body - 3 : body + 1, 16, -4, 2, 1, 2, paint);
+        box(s < 0 ? -body - 1 : body - 1, 15, -4, 2, 1, 1, steel);
+        box(s < 0 ? -body : body - 1, 13, -6, 1, 5, 1, rubber);
+        box(s < 0 ? -body : body - 1, 13, 5, 1, 5, 1, rubber);
       }
       break;
+    }
     case 'Crate': {
       const half = r * 4,
         height = h * 4;
@@ -539,54 +513,5 @@ export function assetModel(key: string) {
       break;
     }
   }
-  const ends = [0, 1, 2].map((i) => Math.min(...pieces.map((p) => p[i] as number)));
-  const [w, t, d] = ends.map((start, i) => Math.max(...pieces.map((p) => (p[i] as number) + (p[i + 3] as number))) - start);
-  for (const p of pieces) {
-    p[0] -= ends[0];
-    p[1] -= ends[1];
-    p[2] -= ends[2];
-  }
-  // A later fill replaces the old cells just as it does in Blueprint. Split only
-  // intersections so the editor has no coincident faces or per-voxel draw calls.
-  let visible: Piece[] = [];
-  for (const piece of pieces) {
-    const next: Piece[] = [];
-    for (const prev of visible) {
-      if (
-        prev[0] >= piece[0] + piece[3] ||
-        prev[1] >= piece[1] + piece[4] ||
-        prev[2] >= piece[2] + piece[5] ||
-        piece[0] >= prev[0] + prev[3] ||
-        piece[1] >= prev[1] + prev[4] ||
-        piece[2] >= prev[2] + prev[5]
-      ) {
-        next.push(prev);
-        continue;
-      }
-      const overlap: Piece = [...prev];
-      for (const i of [0, 1, 2] as const) {
-        const extent = (i + 3) as 3 | 4 | 5;
-        const start = piece[i],
-          end = start + piece[extent],
-          last = overlap[i] + overlap[extent];
-        if (overlap[i] < start) {
-          const low: Piece = [...overlap];
-          low[extent] = start - overlap[i];
-          next.push(low);
-          overlap[i] = start;
-          overlap[extent] = last - start;
-        }
-        if (last > end) {
-          const high: Piece = [...overlap];
-          high[i] = end;
-          high[extent] = last - end;
-          next.push(high);
-          overlap[extent] = end - overlap[i];
-        }
-      }
-    }
-    next.push(piece);
-    visible = next;
-  }
-  return { pieces: visible, w, h: t, d, unit };
+  return shape(pieces, unit);
 }

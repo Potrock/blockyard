@@ -1,0 +1,129 @@
+.studio .studio-view.player-camera .studio-canvas {
+  height: 100%;
+}
+.studio .studio-view.player-camera .studio-canvas:focus-visible {
+  outline: 2px solid #88d4ffc9;
+  outline-offset: -2px;
+}
+.studio-view {
+  container-type: inline-size;
+}
+.studio .viewfinder-switch,
+.studio .viewfinder-pad,
+.studio .viewfinder-hint {
+  position: absolute;
+  border-radius: 9px;
+  border: 1px solid #ffffff21;
+  background: #151518ed;
+  box-shadow: 0 2px 9px #0002;
+  padding: 4px;
+  color: #f1f1f2;
+}
+.studio .viewfinder-switch {
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 3px;
+}
+.studio .viewfinder-switch .studio-tool[aria-pressed='true'] {
+  background: #3a3a42;
+  color: #fff;
+}
+.studio .viewfinder-switch .studio-tool {
+  min-height: 27px;
+  padding-inline: 8px;
+  gap: 6px;
+  color: #cccdd1;
+}
+.studio .viewfinder-hint {
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 5px 9px;
+  background: #18191dba;
+  pointer-events: none;
+}
+.studio .viewfinder-pad {
+  display: none;
+  left: 8px;
+  right: 8px;
+  bottom: 52px;
+  grid-template-columns: repeat(3, 34px) 1fr 34px;
+  gap: 4px;
+  touch-action: none;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  pointer-events: none;
+}
+.studio .viewfinder-pad .studio-tool {
+  pointer-events: auto;
+  background: #17181eb3;
+  color: white;
+  border: 1px solid #ffffff2b;
+  height: 34px;
+  touch-action: none;
+  user-select: none;
+}
+.studio .viewfinder-pad .studio-tool:active {
+  background: #41668a;
+}
+.viewfinder-pad [data-key='KeyW'] {
+  grid-column: 2;
+}
+.viewfinder-pad [data-key='KeyA'] {
+  grid-area: 2 / 1;
+}
+.viewfinder-pad [data-key='KeyS'] {
+  grid-area: 2 / 2;
+}
+.viewfinder-pad [data-key='KeyD'] {
+  grid-area: 2 / 3;
+}
+.viewfinder-pad [data-key='KeyE'] {
+  grid-area: 1 / 5;
+}
+.viewfinder-pad [data-key='KeyQ'] {
+  grid-area: 2 / 5;
+}
+.studio :is(.viewfinder-switch, .viewfinder-pad, .viewfinder-hint, .viewfinder-switch .studio-tool)[hidden] {
+  display: none;
+}
+@media (any-pointer: coarse) {
+  .studio .viewfinder-hint {
+    display: none;
+  }
+  .studio .viewfinder-pad {
+    display: grid;
+  }
+}
+@container (max-width:470px) {
+  .studio .studio-view .viewfinder-switch {
+    top: 6px;
+    right: 6px;
+  }
+  .studio .studio-view .viewfinder-switch .studio-tool {
+    font-size: 0;
+    padding: 4px;
+    gap: 0;
+    justify-content: center;
+  }
+  .studio .studio-view .studio-stats {
+    top: 7px;
+    left: 6px;
+    max-width: calc(100% - 126px);
+    font-size: 10px;
+  }
+}
+@container (max-width:342px) {
+  .studio .studio-view-controls .studio-button {
+    padding: 5px 6px;
+  }
+  .studio .studio-view-controls {
+    gap: 2px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}

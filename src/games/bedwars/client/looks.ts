@@ -1,4 +1,5 @@
 import { HeldModels, type ItemLook } from '@platform';
+import { collectible, type Collectible } from '@platform/art';
 import type { Client } from '@platform/client';
 import { Sprite } from '../art';
 import { BLOCK_ITEMS } from '../shared';
@@ -19,12 +20,14 @@ const SWORDS = [
   ['diamond_sword', HeldModels.diamondSword],
 ] as const;
 
+const treasure = (kind: Collectible) => ({ model: HeldModels.painted(collectible(kind)) });
+
 export const LOOKS: Record<string, ItemLook> = {
-  // Currency (picked up, never carried): an ingot or a gem.
-  iron: { icon: Sprite.iron_ingot },
-  gold: { icon: Sprite.gold_ingot },
-  diamond: { icon: Sprite.diamond },
-  emerald: { icon: Sprite.emerald },
+  // Flat inventory icons, dimensional pickups and hand models.
+  iron: { icon: Sprite.iron_ingot, hold: treasure('iron') },
+  gold: { icon: Sprite.gold_ingot, hold: treasure('gold') },
+  diamond: { icon: Sprite.diamond, hold: treasure('diamond') },
+  emerald: { icon: Sprite.emerald, hold: treasure('emerald') },
   ...Object.fromEntries(SWORDS.flatMap(([id, model]) => [id, `${id}_sharp`].map((k) => [k, { icon: id, hold: { model } } satisfies ItemLook]))),
   wooden_pickaxe: { icon: Sprite.wooden_pickaxe },
   iron_pickaxe: { icon: Sprite.iron_pickaxe },
@@ -34,7 +37,7 @@ export const LOOKS: Record<string, ItemLook> = {
   arrow: { icon: 'arrow' },
   // Blocks look like the block they place.
   ...Object.fromEntries(Object.entries(BLOCK_ITEMS).map(([id, block]) => [id, { icon: { block } } satisfies ItemLook])),
-  golden_apple: { icon: Sprite.golden_apple },
+  golden_apple: { icon: Sprite.golden_apple, hold: treasure('apple') },
   fire_charge: { icon: Sprite.fire_charge },
 };
 

@@ -1,9 +1,5 @@
-import { HIJACKED } from './maps/hijacked';
-import { JACKRABBIT } from './maps/jackrabbit';
-import { KAHUNA } from './maps/kahuna';
-import { NUKEBLOCK } from './maps/nukeblock';
+import layout from './layout.baked';
 import { PIER } from './maps/pier';
-import { RUST } from './maps/rust';
 import type { MapSpec } from './maps/kit';
 
 export type { MapSpec, Site, SpawnPoint } from './maps/kit';
@@ -16,7 +12,8 @@ export type { MapSpec, Site, SpawnPoint } from './maps/kit';
  * drawn; a match on another map moves everyone there (its spawns, its bounds for the bots'
  * walking grid, its hotspots). The first is the home page's, and the one a new room starts on.
  */
-export const MAPS: readonly MapSpec[] = [JACKRABBIT, KAHUNA, HIJACKED, NUKEBLOCK, RUST, PIER];
+export const MAPS: readonly MapSpec[] = [...layout(), PIER];
+const JACKRABBIT = MAPS[0];
 
 export const mapById = (id: string): MapSpec | undefined => MAPS.find((m) => m.id === id);
 

@@ -160,7 +160,7 @@ export class ReplayView {
       case 'audio':
         return c.method === 'play' && !!(c.args[1] as { at?: unknown } | undefined)?.at;
       case 'message':
-        return c.kit === true || (c.method.startsWith('$') && c.method !== '$reset');
+        return c.kit === true || (c.method.startsWith('$') && c.method !== '$reset' && c.method !== '$propVisibility');
       case 'view':
         return c.method !== 'visible' && c.method !== 'setSkin';
       default:

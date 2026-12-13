@@ -4,6 +4,19 @@ import { Blueprint, Landmarks } from '@platform';
 const jewel = ['.rr...rr.', 'rppr.rppr', 'rpwwppppr', 'rpwpppprd', '.rpppprd.', '..rpprd..', '...rrd...', '....d....'];
 const facets: Record<string, string> = { w: 'pearl', p: 'rose', r: 'ruby', d: 'garnet' };
 
+// Retain the exact branches and walkable footprint of each landmark.
+function tree(x: number, z: number, blossom: boolean, mirror = false) {
+  const tree = Landmarks.tree({ x, y: 70, z }, blossom ? 'blossom' : 'spring', mirror);
+  const leaves: Record<string, string> = {
+    magenta_concrete: 'canopy_shade', pink_concrete: 'canopy_bloom', white_wool: 'canopy_tip',
+    cyan_concrete: 'canopy_mint', green_concrete: 'hedge', lime_concrete: 'canopy_spring',
+  };
+  tree.forEach((x, y, z, block) => {
+    if (typeof block === 'string' && leaves[block]) tree.set(x, y, z, leaves[block]);
+  });
+  return tree;
+}
+
 export function garden() {
   const b = Blueprint.centered(0, 0, 18, 68, 83);
   // Clear native plants across the court. Paths fan out from its four sides.
@@ -17,14 +30,14 @@ export function garden() {
     const courtyard = d < 5 || lane <= 1 || (d < 12 && d > 9);
     const trim = lane === 2 || (d >= 5 && d < 6);
     const path = i % 13 === 1 ? 'petal_path' : 'garden_path';
-    b.set(x, 69, z, courtyard ? path : trim ? 'birch_planks' : 'meadow');
+    b.set(x, 69, z, courtyard ? path : trim ? 'garden_rail' : 'meadow');
     if (courtyard || trim) return;
     if (u + v === 11 || (v === 3 && u < 8)) b.set(x, 70, z, 'hedge');
     else if (i % 7 < 3) b.set(x, 70, z, ['short_grass', 'poppy', 'dandelion'][i % 7]);
   });
   b.columns(0, -5, 4, (x, z, d) => {
-    b.set(x, 70, z, d > 3 ? 'white_concrete' : 'cyan_concrete');
-    if (d < 2.7) b.set(x, 71, z, d < 1.5 ? 'glowstone' : 'birch_planks');
+    b.set(x, 70, z, d > 3 ? 'garden_rim' : 'garden_band');
+    if (d < 2.7) b.set(x, 71, z, d < 1.5 ? 'garden_lamp' : 'garden_dais');
   });
   jewel.forEach((line, row) => {
     for (let i = 0; i < line.length; i++) {
@@ -42,18 +55,15 @@ export function garden() {
   for (const s of [-1, 1])
     for (const z of [-9, 3, 12]) {
       const x = s * (z === 3 ? 5 : 4);
-      b.set(x, 70, z, 'stone_bricks').set(x, 71, z, 'spruce_log').set(x, 72, z, 'spruce_log');
-      b.set(x, 73, z, 'glowstone').set(x, 74, z, 'garnet');
+      b.set(x, 70, z, 'garden_post').set(x, 71, z, 'spruce_log').set(x, 72, z, 'spruce_log');
+      b.set(x, 73, z, 'garden_lamp').set(x, 74, z, 'garnet');
       for (const dx of [-1, 1]) b.set(x + dx, 74, z, 'ruby');
       b.set(x, 75, z, 'rose');
     }
   return [
     b,
-    Landmarks.tree({ x: -10, y: 70, z: -5 }, 'blossom'),
-    Landmarks.tree({ x: 10, y: 70, z: -5 }, 'blossom', true),
-    Landmarks.tree({ x: -10, y: 70, z: 7 }, 'spring', true),
-    Landmarks.tree({ x: 10, y: 70, z: 7 }, 'spring'),
-    Landmarks.tree({ x: -5, y: 70, z: -12 }, 'spring'),
-    Landmarks.tree({ x: 5, y: 70, z: -12 }, 'spring', true),
+    tree(-10, -5, true), tree(10, -5, true, true),
+    tree(-10, 7, false, true), tree(10, 7, false),
+    tree(-5, -12, false), tree(5, -12, false, true),
   ];
 }

@@ -22,6 +22,11 @@ export const shared = defineShared({
     structures: MAPS.flatMap((m) => m.build()),
     spawn: { x: first.center.x, y: first.center.y + 0.05, z: first.center.z },
     spawnYaw: 0,
+    showcase: {
+      eye: { x: 21, y: FLOOR + 18, z: 18 },
+      target: { x: -10, y: FLOOR + 9, z: -2 },
+      portrait: { eye: { x: 14, y: FLOOR + 27, z: 25 }, target: { x: 0, y: FLOOR + 4, z: 0 } },
+    },
     time: first.time,
     freezeTime: true,
   },

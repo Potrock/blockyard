@@ -18,7 +18,8 @@ export const shared = defineShared({
     structures: [buildArena()],
     spawn: { x: 0.5, y: FLOOR, z: 5 },
     spawnYaw: Math.PI,
-    time: 0.5,
+    time: 0.437,
+    lighting: { sunlight: '#ffecd9', skylight: '#ebeaff', haze: 0.31, cloudCover: 0 },
     freezeTime: true,
     maxViewDistance: 4,
   },
@@ -47,7 +48,7 @@ export const shared = defineShared({
   },
   hud: {
     health: 'none',
-    nameTags: 'always',
+    nameTags: 'compact',
     theme: {
       display: "'Bungee', Impact, sans-serif",
       text: "'Barlow Condensed', system-ui, sans-serif",

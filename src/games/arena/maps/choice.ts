@@ -89,7 +89,7 @@ function standDown(game: GameContext) {
   voting = false;
   planned = null;
   votes.clear();
-  for (const p of game.players) if (!p.bot) p.hud.widget(VOTE).remove();
+  for (const p of game.players) if (!p.bot) p.hud.widgetHandle(VOTE).remove();
   for (const menu of menus.values()) menu.close();
   menus.clear();
 }
@@ -203,7 +203,7 @@ export function updateChoice(game: GameContext) {
  */
 export function chooseMap(game: GameContext) {
   const m = voting ? winner() : (planned ?? map());
-  if (voting) for (const p of game.players) if (!p.bot) p.hud.widget(VOTE).remove();
+  if (voting) for (const p of game.players) if (!p.bot) p.hud.widgetHandle(VOTE).remove();
   for (const menu of menus.values()) menu.close();
   menus.clear();
   votes.clear();

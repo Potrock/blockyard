@@ -1,3 +1,4 @@
+import type { TestPlan } from '../studio/playtest-model';
 // The game server's end of the sandbox (see sandbox/protocol.ts): one WebSocket to the sandbox's
 // supervisor, opened when an uploaded game's room (or smoke test) needs it and closed when nothing
 // has for a while (so the sandbox machine can sleep), carrying every room's messages both ways.
@@ -76,14 +77,14 @@ export class SandboxLink {
   }
 
   /** Smoke-test a built version (its files) in the sandbox. */
-  async smoke(files: GameFiles, publicUrl: string): Promise<SmokeResult> {
+  async smoke(files: GameFiles, publicUrl: string, plan?: TestPlan): Promise<SmokeResult> {
     const id = ++this.nextSmoke;
     this.touch();
     try {
       const ws = await this.open();
       return await new Promise<SmokeResult>((done) => {
         this.smokes.set(id, done);
-        ws.send(encode({ t: 'smoke', id, files, publicUrl } satisfies ToSandbox));
+        ws.send(encode({ t: 'smoke', id, files, publicUrl, plan } satisfies ToSandbox));
       });
     } catch (err) {
       return { ok: false, errors: [`the sandbox couldn't be reached: ${err instanceof Error ? err.message : String(err)}`], summary: 'the smoke test failed' };

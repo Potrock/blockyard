@@ -386,10 +386,13 @@ export class Input {
     const pressedKeys: string[] = [];
     let mouse = 0;
     const held = new Set<string>();
-    for (const a of t.held) {
+    // A tap must reach the tick even when it lasted less than one frame.
+    // A new tap on the very next frame is still a new edge.
+    const actions = t.presses?.length ? new Set([...t.presses, ...t.held]) : t.held;
+    for (const a of actions) {
       if (!a || a === 'pause') continue;
       held.add(a);
-      const edge = !this.touchPrev.has(a);
+      const edge = !this.touchPrev.has(a) || t.presses?.includes(a);
       if (a === 'next' || a === 'prev') {
         if (edge) this.touchWheel += a === 'next' ? 1 : -1;
         continue;
@@ -405,7 +408,7 @@ export class Input {
       }
       const code = a === 'jump' ? this.keysFor.jump : a === 'crouch' ? this.keysFor.crouch : a === 'sprint' ? this.keysFor.sprint : a;
       keys.add(code);
-      if (edge && !this.touchKeys.has(code)) pressedKeys.push(code);
+      if (edge) pressedKeys.push(code);
     }
     this.touchPrev = held;
     this.touchMove = t.move && (t.move[0] !== 0 || t.move[1] !== 0) ? [t.move[0], t.move[1]] : null;
@@ -414,7 +417,10 @@ export class Input {
     for (const [on, code] of stickKeys) if (on) keys.add(code);
     if (t.sprint) keys.add(this.keysFor.sprint);
     for (const code of keys) if (!this.touchKeys.has(code)) this.pressedThisFrame.add(code);
-    for (const code of pressedKeys) this.frameKeys.add(code);
+    for (const code of pressedKeys) {
+      this.pressedThisFrame.add(code);
+      this.frameKeys.add(code);
+    }
     this.touchKeys = keys;
     this.touchMouse = mouse;
     this.touchLooking = t.looking;

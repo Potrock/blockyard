@@ -21,14 +21,15 @@ export async function studioGPU(lost: () => void) {
   rim.position.set(1, 2, -2);
   scene.add(new HemisphereLight(0xf2f7ff, 0x6b594d, 1.2), key, rim);
   return {
-    draw(canvas: HTMLCanvasElement, group: Group, camera: Camera, light: Light) {
+    draw(canvas: HTMLCanvasElement, group: Group, camera: Camera, light: Light, context = scene) {
       const { width, height } = canvas;
       if (width !== renderer.domElement.width || height !== renderer.domElement.height) renderer.setSize(width, height, false);
       key.position.set(light === 'cool' ? 2 : -2, light === 'dusk' ? 0.5 : 3, 2);
       key.color.setHex(light === 'cool' ? 0x9bccff : light === 'dusk' ? 0xffad62 : 0xfff2e0);
-      scene.add(group);
+      context.add(group);
+      renderer.shadowMap.enabled=context!==scene;
       try {
-        renderer.render(scene, camera);
+        renderer.render(context, camera);
         const ctx = canvas.getContext('2d')!;
         ctx.clearRect(0, 0, width, height);
         ctx.drawImage(renderer.domElement, 0, 0);

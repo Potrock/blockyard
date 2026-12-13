@@ -1,9 +1,11 @@
 import { h } from './dom';
 import { matchesGame, tags } from './directory';
-import { cardKeys } from './shelf';
+import { cardArt, cardKeys } from './shelf';
 import { tally, type Earned } from './profile';
 import { ago, type Played } from './recent';
 import type { DirectoryGame } from '../package/link';
+import { emptyDiscovery, ratingLabel, type Discovery } from '../discovery';
+import { recommendations } from './recommend';
 
 /** A game as the library lists it: its meta's name, pitch, colour, cover and achievements. */
 export interface LibraryGame {
@@ -28,9 +30,10 @@ export interface LibraryState {
   recent: Played[];
   /** What the signed-in player has earned (null: a guest). */
   earned: Earned | null;
+  discovery: Discovery;
 }
 
-type Tab = 'all' | 'live' | 'community';
+type Tab = 'all' | 'live' | 'community' | 'saved' | 'recommended';
 
 const SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20"/></svg>';
 const TROPHY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.4A5 5 0 0 1 13 14.9V17h3v2H8v-2h3v-2.1A5 5 0 0 1 8.4 12H8a4 4 0 0 1-4-4V5h3V3zm0 4H6v1a2 2 0 0 0 1 1.7V7zm10 0v2.7A2 2 0 0 0 18 8V7h-1zM6 20h12v2H6v-2z"/></svg>';
@@ -42,6 +45,7 @@ interface Entry {
   by?: string[];
   /** When it was last played from this browser. */
   played?: number;
+  reason?: string;
 }
 
 /**
@@ -58,7 +62,7 @@ export class LibraryPanel {
   private body = h('div.library-body');
   private count = h('span.library-count');
   private tab: Tab = 'all';
-  private state: LibraryState = { games: [], current: null, players: new Map(), recent: [], earned: null };
+  private state: LibraryState = { games: [], current: null, players: new Map(), recent: [], earned: null, discovery: emptyDiscovery() };
   /** The community's games (null: not asked yet, or it couldn't be had; `asked` says which). */
   private community: DirectoryGame[] | null = null;
   private asked: 'no' | 'asking' | 'failed' | 'yes' = 'no';
@@ -139,7 +143,7 @@ export class LibraryPanel {
     const old = this.state;
     this.state = state;
     // Keep keyboard focus and the grid still between changes to public player counts.
-    if (old.earned === state.earned && old.current === state.current && old.players?.size === state.players?.size
+    if (old.earned === state.earned && old.current === state.current && old.discovery === state.discovery && old.players?.size === state.players?.size
       && !Array.from(state.players ?? []).some(([id, n]) => old.players?.get(id) !== n)) return;
     if (this.open) this.render();
   }
@@ -182,26 +186,42 @@ export class LibraryPanel {
 
   private render() {
     const key = this.root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.padKey : undefined;
-    const { games, players, recent } = this.state;
+    const { games, players, recent, discovery } = this.state;
     const home: Entry[] = games.map((game) => ({ game }));
     const others = this.others();
     const all = [...home, ...others];
+    const index = new Map(all.map((e) => [e.game.id, e]));
+    const saved = discovery.saved.flatMap((id) => index.get(id) ?? []);
+    const picks: Entry[] = this.tab === 'recommended' ? recommendations(games, recent, discovery, players) : [];
     const live = home.filter((e) => (players?.get(e.game.id) ?? 0) > 0).sort((a, b) => (players?.get(b.game.id) ?? 0) - (players?.get(a.game.id) ?? 0));
     this.count.textContent = String(all.length);
 
     const tab = (id: Tab, label: string, n: number | null) =>
       h('button.library-tab.directory-filter', { 'data-pad-key': 'filter-' + id, 'aria-pressed': String(this.tab === id), onclick: () => ((this.tab = id), this.render(), (this.body.scrollTop = 0)) }, label, n === null ? null : h('span.library-tab-count', {}, String(n)));
-    this.tabs.replaceChildren(tab('all', 'All', null), tab('live', 'Playing now', live.length || null), tab('community', 'Community', others.length || null));
+    this.tabs.replaceChildren(tab('all', 'All', null), tab('saved', 'Saved', saved.length || null), tab('recommended', 'For you', null),
+      tab('live', 'Live', live.length || null), tab('community', 'Community', others.length || null));
 
     const query = this.search.value.trim().toLowerCase();
     const sections: (HTMLElement | null)[] = [];
     if (query) {
-      const source = this.tab === 'live' ? live : this.tab === 'community' ? others : all;
+      const source = this.tab === 'live' ? live : this.tab === 'community' ? others : this.tab === 'saved' ? saved :
+        this.tab === 'recommended' ? picks : all;
       const found = source.filter(({ game, by }) => matchesGame({ ...game, by }, query));
       // (A name that starts with what's typed comes first.)
       found.sort((a, b) => Number(b.game.title.toLowerCase().startsWith(query)) - Number(a.game.title.toLowerCase().startsWith(query)));
       this.shown = found;
       sections.push(found.length ? this.grid(found) : this.empty(`No game matches “${this.search.value.trim()}”.`, 'Clear search', () => this.clearSearch()));
+    } else if (this.tab === 'saved') {
+      this.shown = saved;
+      sections.push(this.section('Saved games', discovery.account ? 'Private to your account' : 'Saved on this browser',
+        saved.length ? this.grid(saved) : this.empty('Use the bookmark beside Play now to save a game here.')));
+    } else if (this.tab === 'recommended') {
+      const matches = picks.filter((p) => p.reason);
+      const more = picks.filter((p) => !p.reason);
+      this.shown = matches.length ? [...matches, ...more] : picks;
+      sections.push(this.section('For you', 'Based on games you play, save and rate, plus public player counts.',
+        picks.length ? this.grid(matches.length ? matches : picks) : this.empty('You’ve already saved or rated all the games on the shelf.')));
+      if (matches.length && more.length) sections.push(this.section('Try something new', null, this.grid(more)));
     } else if (this.tab === 'live') {
       this.shown = live;
       sections.push(live.length ? this.grid(live) : this.empty(players ? 'Nobody’s in a public game right now.' : 'Player counts are unavailable.', 'Show all games', () => {
@@ -246,12 +266,11 @@ export class LibraryPanel {
     return h(`div.library-grid${kind ? `.${kind}` : ''}`, {}, ...entries.map((e) => this.card(e)));
   }
 
-  private card({ game, by, played }: Entry): HTMLElement {
+  private card({ game, by, played, reason }: Entry): HTMLElement {
     const { players, current, earned } = this.state;
     const here = players?.get(game.id) ?? 0;
     const art = h('span.library-art');
-    if (game.cover) art.style.backgroundImage = `url("${game.cover}")`;
-    else art.classList.add('blank');
+    cardArt(art, game.cover);
     if (here) art.append(h('span.library-live', {}, h('span.live-dot'), `${here} playing`));
     if (game.id === current) art.append(h('span.library-onshow', {}, 'On show'));
     const { have, all } = tally(game, earned);
@@ -261,12 +280,19 @@ export class LibraryPanel {
       feats.append(earned ? `${have}/${all}` : String(all));
       feats.title = earned ? `${have} of ${all} achievements` : `${all} achievements to earn`;
     }
-    const foot = [played !== undefined ? h('span.library-played', {}, `Played ${ago(played)}`) : null, by?.length ? h('span.library-by', {}, `by ${by.join(', ')}`) : null, feats].filter((x) => x !== null);
+    const rating = this.state.discovery.ratings.find((r) => r.game === game.id);
+    const foot = [
+      reason ? h('span.library-reason', {}, reason) : null,
+      played !== undefined ? h('span.library-played', {}, `Played ${ago(played)}`) : null,
+      by?.length ? h('span.library-by', {}, `by ${by.join(', ')}`) : null,
+      rating ? h('span.library-likes', { title: rating.total + ' ratings' }, ratingLabel(rating)) : null, feats,
+    ].filter((x) => x !== null);
     const genres = tags(game).slice(0, 3).join(' · ');
     const card = h(
       'button.library-card',
       {
         'aria-current': game.id === current ? 'true' : null,
+        'data-game': game.id,
         'data-pad-key': (played === undefined ? 'game-' : 'recent-') + game.id,
         onclick: () => this.pick(game.id),
       },

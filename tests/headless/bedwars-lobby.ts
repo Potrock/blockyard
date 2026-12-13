@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { GameHost } from '../../src/platform/host/game';
 import type { HostEvent } from '../../src/platform/net/protocol';
+import { blockIdOf, loadRegistry } from '../../src/platform/world/registry';
 import { check, games } from './_harness';
 
 type Member = { player: { name: string } | null; body: unknown; out: boolean };
 type Team = { color: string; members: Member[]; bed: boolean; eliminated: boolean };
-type Entry = { label: string; detail?: string; active?: boolean; disabled?: boolean; onSelect?: { $cb: number } };
+type Entry = { label: string; icon?: { block?: string }; detail?: string; active?: boolean; disabled?: boolean; onSelect?: { $cb: number } };
 type Menu = { title?: string; subtitle?: string; sections?: { title?: string; entries: Entry[] }[] };
 type Bw = { match: { teams: Team[]; lobby: boolean; size: number; over: boolean; map: { id: string; center: { x: number; y: number; z: number }; lobby: { feet: number; spawn: { x: number; y: number; z: number }; pads: { color: string; x: number; z: number }[] } } } };
 
@@ -90,6 +91,8 @@ function ownRoom() {
   // Ann gets ready; Bob changes the bots, and Ann has to say so again.
   click(ann, 'Ready');
   check(entry(ann, 'Ready!')?.active, 'Ann is ready');
+  const icon = entry(ann, 'Ready!')?.icon?.block;
+  check(icon && blockIdOf(loadRegistry(), icon) > 0, 'the Ready button has a registered block icon');
   click(bob, 'No bots');
   check(entry(ann, 'No bots')?.active && !entry(ann, 'Ready!'), 'Bob’s setting shows on Ann’s menu, and she’s not ready any more');
   click(bob, 'Solos');

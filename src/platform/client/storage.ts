@@ -1,6 +1,7 @@
 // What this page keeps for next time (settings, auto quality): `localStorage`, or in a sandboxed
 // frame (an uploaded game's screen, which has no storage of its own: see client/frame.ts) what the
 // page around it gave, each change sent back for it to keep.
+import { FRAME_KEPT } from './frame-protocol';
 
 export interface Keeping {
   get(key: string): string | null;
@@ -35,6 +36,17 @@ export const kept: Keeping = {
 /** Keep things somewhere else (a sandboxed frame: with the page around it). */
 export function keepWith(k: Keeping) {
   keeping = k;
+}
+
+/** Use the same device preferences for a published game and a Studio playtest.
+ * Only these two keys can leave the shell. Account and editor data stay here. */
+export function frameSettings(source: Pick<Keeping, 'get'> = kept): Record<string, string> {
+  const settings: Record<string, string> = {};
+  for (const key of FRAME_KEPT) {
+    const value = source.get(key);
+    if (value !== null) settings[key] = value;
+  }
+  return settings;
 }
 
 /**

@@ -201,16 +201,22 @@ function boards() {
     white: { rgb: '#f2f4f7', rough: 0.55 },
     kick: { rgb: '#ffd23f', rough: 0.6 },
     rail: { rgb: '#1d3f73', rough: 0.45, metal: 0.2 },
-    back: { rgb: '#c9ced8', rough: 0.7 },
+    back: { rgb: '#afc6dd', rough: 0.7 },
     steel: { rgb: '#9aa3b2', rough: 0.35, metal: 0.7 },
     adRed: { rgb: '#d8262e', rough: 0.5 },
-    adBlue: { rgb: '#3fa9f5', rough: 0.5 },
+    adBlue: { rgb: '#3695c5', rough: 0.5 },
     adGold: { rgb: '#ffd23f', rough: 0.5 },
-    adInk: { rgb: '#16181f', rough: 0.5 },
+    adInk: { rgb: '#16345b', rough: 0.5 },
     adWhite: { rgb: '#ffffff', rough: 0.5 },
   });
   const T = 0.16;
   const KICK = 0.24;
+  // Cut away the near side in the broadcast view. The low rail shows the
+  // boundary without hiding the puck or skates along the camera-side wall.
+  const height = (p) => {
+    const t = Math.min(1, Math.max(0, -p.nz * 1.95));
+    return BOARDS + (0.1 - BOARDS) * (t * t * (3 - 2 * t));
+  };
   const pts = outline();
   const n = pts.length;
   // Lengths along the outline (for the ads and the stanchions).
@@ -227,50 +233,49 @@ function boards() {
     const b = pts[(i + 1) % n];
     const len = Math.hypot(b.x - a.x, b.z - a.z);
     if (len < 1e-6) continue;
-    // The inner face (toward the ice), the kick plate under it; the top; the outer face.
-    const ia = [a.x, a.z];
-    const ib = [b.x, b.z];
-    const oa = [a.x - a.nx * T, a.z - a.nz * T];
-    const ob = [b.x - b.nx * T, b.z - b.nz * T];
+    const ha = height(a), hb = height(b);
     const nIn = [(a.nx + b.nx) / 2, 0, (a.nz + b.nz) / 2];
     const nl = Math.hypot(nIn[0], nIn[2]) || 1;
     const ni = [nIn[0] / nl, 0, nIn[2] / nl];
-    m.quad([ia[0], 0, ia[1]], [ib[0], 0, ib[1]], [ib[0], KICK, ib[1]], [ia[0], KICK, ia[1]], ni, 'kick');
-    // An ad panel on the far side's and the ends' straights, every few metres.
-    const mid = (at[i] + at[i + 1]) / 2;
+    const point = (u, y, offset = 0) => [
+      a.x + (b.x - a.x) * u + ni[0] * offset,
+      y * (ha + (hb - ha) * u) / BOARDS,
+      a.z + (b.z - a.z) * u + ni[2] * offset,
+    ];
+    const outside = (p, y) => [p.x - p.nx * T, y, p.z - p.nz * T];
+    m.quad(point(0, 0), point(1, 0), point(1, KICK), point(0, KICK), ni, 'kick');
+    // Each entire straight is one edge of the outline. Split its paint into
+    // equal panels, with a faceted cube inset on the ice side of each.
     const straight = Math.abs(a.nx - b.nx) < 1e-6 && Math.abs(a.nz - b.nz) < 1e-6;
-    const camSide = a.nz < -0.5;
-    let face = 'white';
-    if (straight && !camSide) {
-      const slot = Math.floor(mid / 3.2);
-      face = ['adRed', 'white', 'adBlue', 'white', 'adGold', 'white', 'adInk', 'white'][slot % 8];
+    const panels = straight && a.nz >= -0.5 ? Math.max(1, Math.round(len / 3)) : 1;
+    for (let j = 0; j < panels; j++) {
+      const l = j / panels, r = (j + 1) / panels;
+      const k = Math.min(j, panels - j - 1) % 5;
+      const color = panels === 1 ? 'white' : ['white', 'adBlue', 'adInk', 'adBlue', 'white'][k];
+      m.quad(point(l, KICK), point(r, KICK), point(r, BOARDS), point(l, BOARDS), ni, color);
+      if (panels === 1) continue;
+      const face = (x, y) => point((l + r) / 2 + x / len, y + 0.66, 0.008);
+      const cap = color === 'white' ? 'adBlue' : 'adWhite';
+      const base = color === 'adInk' ? 'adBlue' : 'adInk';
+      const edge = k === 0 ? 'adRed' : 'adGold';
+      m.quad(face(-0.29, 0.17), face(0, 0.02), face(0.29, 0.17), face(0, 0.31), ni, cap);
+      m.quad(face(-0.29, -0.14), face(0, -0.29), face(0, 0.02), face(-0.29, 0.17), ni, base);
+      m.quad(face(0, -0.29), face(0.29, -0.14), face(0.29, 0.17), face(0, 0.02), ni, edge);
+      for (const side of [-1, 1]) {
+        const x = side * 0.88;
+        m.quad(face(x - 0.37, -0.08), face(x + 0.29, -0.08), face(x + 0.37, 0.08), face(x - 0.29, 0.08), ni, cap);
+      }
     }
-    m.quad([ia[0], KICK, ia[1]], [ib[0], KICK, ib[1]], [ib[0], BOARDS, ib[1]], [ia[0], BOARDS, ia[1]], ni, face);
-    m.quad([ia[0], BOARDS, ia[1]], [ib[0], BOARDS, ib[1]], [ob[0], BOARDS, ob[1]], [oa[0], BOARDS, oa[1]], [0, 1, 0], 'rail');
-    m.quad([oa[0], 0, oa[1]], [oa[0], BOARDS, oa[1]], [ob[0], BOARDS, ob[1]], [ob[0], 0, ob[1]], [-ni[0], 0, -ni[2]], 'back');
-    // The rail's lip over the inner face.
-    m.quad([ia[0] + ni[0] * 0.03, BOARDS - 0.07, ia[1] + ni[2] * 0.03], [ib[0] + ni[0] * 0.03, BOARDS - 0.07, ib[1] + ni[2] * 0.03], [ib[0] + ni[0] * 0.03, BOARDS, ib[1] + ni[2] * 0.03], [ia[0] + ni[0] * 0.03, BOARDS, ia[1] + ni[2] * 0.03], ni, 'rail');
-  }
-  // The ads' white bands (a stripe across each coloured panel: a logo's line).
-  for (let i = 0; i < n; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % n];
-    const straight = Math.abs(a.nx - b.nx) < 1e-6 && Math.abs(a.nz - b.nz) < 1e-6;
-    if (!straight || a.nz < -0.5) continue;
-    const mid = (at[i] + at[i + 1]) / 2;
-    const slot = Math.floor(mid / 3.2) % 8;
-    if (slot % 2 === 1) continue;
-    const off = 0.004;
-    const col = slot === 6 ? 'adGold' : 'adWhite';
-    const p = (q, y) => [q.x + q.nx * off, y, q.z + q.nz * off];
-    m.quad(p(a, 0.62), p(b, 0.62), p(b, 0.74), p(a, 0.74), [a.nx, 0, a.nz], col);
+    m.quad(point(0, BOARDS), point(1, BOARDS), outside(b, hb), outside(a, ha), [0, 1, 0], 'rail');
+    m.quad(outside(a, 0), outside(a, ha), outside(b, hb), outside(b, 0), [-ni[0], 0, -ni[2]], 'back');
+    m.quad(point(0, BOARDS - 0.07, 0.03), point(1, BOARDS - 0.07, 0.03), point(1, BOARDS, 0.03), point(0, BOARDS, 0.03), ni, 'rail');
   }
   // The glass's stanchions and the top rail: over the far side and the ends (not the camera's side).
   const GLASS = 1.75;
   let next = 0;
   for (let i = 0; i < n; i++) {
     const a = pts[i];
-    if (a.nz < -0.5) continue;
+    if (a.nz < -0.001) continue;
     if (at[i] < next) continue;
     next = at[i] + 2.4;
     const x = a.x - a.nx * T * 0.5;
@@ -280,7 +285,7 @@ function boards() {
   for (let i = 0; i < n; i++) {
     const a = pts[i];
     const b = pts[(i + 1) % n];
-    if (a.nz < -0.5 || b.nz < -0.5) continue;
+    if (a.nz < -0.001 || b.nz < -0.001) continue;
     m.strut([a.x - a.nx * T * 0.5, BOARDS + GLASS, a.z - a.nz * T * 0.5], [b.x - b.nx * T * 0.5, BOARDS + GLASS, b.z - b.nz * T * 0.5], 0.06, 'steel');
   }
   return m.glb('ice_boards');
@@ -394,6 +399,11 @@ function rink() {
   const ICE = hex('#eef5fa');
   const ICE2 = hex('#e6eff6');
   const MAT = hex('#23262f');
+  const FROST = hex('#badbee');
+  const AQUA = hex('#5fbace');
+  const INK = hex('#174277');
+  const GOLD = hex('#f5b34f');
+  const WHITE = hex('#ffffff');
   const RED = hex('#d8262e');
   const BLUE = hex('#2f6fe0');
   const CREASE_BLUE = hex('#7fc4f0');
@@ -418,6 +428,12 @@ function rink() {
       // The ice: a cool white, a little cloudy, faint skate marks.
       let c = rnd(x >> 3, y >> 3, 1) < 0.5 ? ICE : ICE2;
       if (rnd(x, y, 2) < 0.02) c = hex('#d6e4ee');
+      // Extra passes of the resurfacer catch the boards and skate grooves.
+      const ax = Math.abs(X), az = Math.abs(Z);
+      const edge = CORNER - Math.hypot(Math.max(0, ax - L + CORNER), Math.max(0, az - Wd + CORNER));
+      if (edge < 0.43) c = edge < 0.32 ? FROST : AQUA;
+      else if (edge < 0.95 && (ax + az * 0.6) % 1.4 < 0.44) c = FROST;
+      else if (ax < BLUE_LINE && az > 5.8 && (ax + az) % 2 < 0.48) c = ICE2;
       set(x, y, c);
     }
   }
@@ -437,6 +453,15 @@ function rink() {
     paint((X, Z) => s * (gx - X) >= 0 && Math.hypot(X - gx, Z) <= CREASE, CREASE_BLUE);
     paint((X, Z) => s * (gx - X) >= 0 && near(Math.hypot(X - gx, Z) - CREASE, 0.05), RED);
   }
+  // A double band of frost with glints at the ends of the centre circle.
+  paint((X, Z) => Math.hypot(X, Z) < CENTER_CIRCLE - 0.14, FROST);
+  paint((X, Z) => Math.hypot(X, Z) < CENTER_CIRCLE - 0.44, WHITE);
+  for (let i = 0; i < 3; i++) {
+    paint((X, Z) => {
+      const x = Math.abs(X), z = Math.abs(Z);
+      return x < 2.6 - i * 0.6 && Math.abs(z - 5.7 - i * 0.53 + x * 0.36) < 0.18;
+    }, i === 1 ? AQUA : FROST);
+  }
   // The centre line (red, a dotted look), the blue lines, the goal lines.
   paint((X) => near(X, 0.16), RED);
   paint((X, Z) => near(X, 0.16) && Math.floor((Z + 20) / 0.5) % 2 === 0 && near(Math.abs(X) - 0.1, 0.04), hex('#ffffff'));
@@ -445,13 +470,15 @@ function rink() {
     paint((X) => near(X - s * GOAL_X, 0.05), RED);
   }
   // The centre circle and dot (blue), the end zones' circles and dots (red), the neutral dots.
-  paint((X, Z) => near(Math.hypot(X, Z) - CENTER_CIRCLE, 0.06), BLUE);
+  paint((X, Z) => near(Math.hypot(X, Z) - CENTER_CIRCLE, 0.09), BLUE);
   paint((X, Z) => Math.hypot(X, Z) < 0.2, BLUE);
   for (const s of [-1, 1]) {
     for (const t of [-1, 1]) {
       const dx = s * DOT_X;
       const dz = t * DOT_Z;
-      paint((X, Z) => near(Math.hypot(X - dx, Z - dz) - DOT_CIRCLE, 0.05), RED);
+      paint((X, Z) => near(Math.hypot(X - dx, Z - dz) - DOT_CIRCLE + 0.24, 0.11), FROST);
+      paint((X, Z) => near(Math.hypot(X - dx, Z - dz) - DOT_CIRCLE, 0.08), RED);
+      paint((X, Z) => near(Math.hypot(X - dx, Z - dz) - 0.6, 0.09), FROST);
       paint((X, Z) => Math.hypot(X - dx, Z - dz) < 0.3, RED);
       // The hash marks off the circle's sides.
       paint((X, Z) => near(Math.abs(Z - dz) - DOT_CIRCLE - 0.3, 0.3) && near(Math.abs(X - dx) - 0.45, 0.04), RED);
@@ -459,8 +486,22 @@ function rink() {
       paint((X, Z) => Math.hypot(X - nx, Z - dz) < 0.25, RED);
     }
   }
-  // The logo at centre ice: BLOCK over ICE, under the circle's dot, a little faded into the ice.
-  const word = (text, cy, scale, col) => {
+  // An angular glacier crest, screen-printed under the ice. Keep the middle
+  // white at the face-off dot so the puck is always visible.
+  const badge = (inset, color) => paint((X, Z) => {
+    const x = Math.abs(X);
+    return x < 3.45 - inset && Z > -2.74 + x * 0.23 + inset &&
+      Z < Math.min(3.25 - x * 0.48, 7.8 - x * 2) - inset;
+  }, color);
+  badge(0, INK);
+  badge(0.14, AQUA);
+  badge(0.3, ICE);
+  paint((X, Z) => Math.abs(Z) < 0.11 && Math.abs(X) < 3.4, INK);
+  paint((X, Z) => Math.abs(X) > 2.78 && Math.abs(X) < 3.1 && Math.abs(Z) < 0.37, GOLD);
+  paint((X, Z) => Math.hypot(X, Z) < 0.43, WHITE);
+  paint((X, Z) => Math.hypot(X, Z) < 0.22, BLUE);
+  // Condensed two-line lettering, with a light offset to give the ink depth.
+  const word = (text, cy, scale, col, offset = 0) => {
     const widths = [...text].map((ch) => (FONT[ch] ?? FONT[' '])[0].length);
     const cols = widths.reduce((a, b) => a + b + 1, -1);
     let x0 = Math.round(w / 2 - (cols * scale) / 2);
@@ -471,8 +512,8 @@ function rink() {
         [...rowS].forEach((p, gx) => {
           if (p !== '#') return;
           for (let sy = 0; sy < scale; sy++) for (let sx = 0; sx < scale; sx++) {
-            const X = x0 + gx * scale + sx;
-            const Y = y0 + gy * scale + sy;
+            const Y = y0 + gy * scale + sy + offset;
+            const X = x0 + gx * scale + sx - Math.round((Y - cy) / 7);
             if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
             const under = get(X, Y);
             set(X, Y, under.map((q, k) => Math.round(q * 0.25 + col[k] * 0.75)));
@@ -482,8 +523,10 @@ function rink() {
       x0 += (widths[i] + 1) * scale;
     });
   };
-  word('BLOCK', h / 2 - 22, 5, hex('#1d3f73'));
-  word('ICE', h / 2 + 22, 6, hex('#3fa9f5'));
+  word('BLOCK', h / 2 - 19, 4, AQUA, 2);
+  word('BLOCK', h / 2 - 19, 4, INK);
+  word('ICE', h / 2 + 26, 5, AQUA, 2);
+  word('ICE', h / 2 + 26, 5, INK);
 
   const pos = [-L, 0, -Wd, L, 0, -Wd, L, 0, Wd, -L, 0, Wd];
   const nor = [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0];

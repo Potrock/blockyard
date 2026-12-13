@@ -1,8 +1,10 @@
 import type { Headless } from '../../src/platform/host/headless';
 import { CLUBS } from '../../src/games/golf/clubs';
 import { course } from '../../src/games/golf/course';
+import { holeMap } from '../../src/games/golf/client/yardage';
+import { cartVehicle, freshCart } from '../../src/games/golf/cart';
 import { simulate } from '../../src/games/golf/physics';
-import { MSG, type AddressMsg, type RoundMsg, type ShotMsg } from '../../src/games/golf/protocol';
+import { interaction, MSG, type AddressMsg, type RoundMsg, type ShotMsg } from '../../src/games/golf/protocol';
 import { S, yards, yawOf } from '../../src/games/golf/scale';
 import { Surf } from '../../src/games/golf/course/types';
 import { check, launch, lastScreen } from './_harness';
@@ -122,7 +124,28 @@ function shared(h: Headless): string {
 
 /** The course as built: every pin on its green at a whole block, tees clear, holes apart. */
 function courseSane() {
+  const start = course.holes[0].tee;
+  const driver = freshCart(start.x, start.z, start.yaw);
+  check(interaction('walk', driver, driver, driver) === 'Play', 'the ball has priority over the cart');
+  check(interaction('walk', driver, { ...driver, y: driver.y + 4 }, driver) === 'Drive', 'a ball above the golfer is out of reach');
+  check(interaction('drive', driver, null, null) === 'Exit', 'can leave the cart without a ball');
+  for (const steer of [-.6, -.15, 0, .3, .6]) {
+    driver.steer = steer;
+    const pose = cartVehicle.rider!(driver);
+    check(pose.offset?.x === -.27 && pose.yaw === Math.PI, 'rider occupies the driving seat');
+    for (const p of [pose.left!, pose.right!]) {
+      const y = p.y - .775, z = p.z - .465;
+      check(Math.abs(Math.hypot(p.x, y, z) - .176) < 1e-6 && Math.abs(y * .6 - z * .8) < 1e-6, 'both hands follow the tilted wheel rim');
+    }
+  }
   for (const h of course.holes) {
+    const plan = holeMap(h.index);
+    check(plan.sample(plan.tee.x, plan.tee.y) === Surf.Tee, 'yardage map starts on the tee');
+    check(plan.sample(plan.pin.x, plan.pin.y) === Surf.Green && plan.pin.y < plan.tee.y, 'yardage map points to the green');
+    for (let j = 0; j <= 30; j++) {
+      const { x, y } = plan.plot(course.point(h.index, h.len * j / 30, 0));
+      check(x >= 0 && x < 106 && y >= 0 && y < 168, `hole ${h.index + 1} fits on its map`);
+    }
     const pin = h.green.pin;
     const g = course.ground(pin.x, pin.z);
     check(g.surf === Surf.Green, `hole ${h.index + 1}: the pin is on the green (${g.surf})`);

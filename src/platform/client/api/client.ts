@@ -31,6 +31,7 @@ export class ClientRuntime implements Client {
   /** The kits that are item kinds' screen halves, by kind. */
   private byKind = new Map<string, ClientKit>();
   private started = false;
+  private initialized = 0;
 
   constructor(
     readonly shared: SharedDefinition,
@@ -74,7 +75,10 @@ export class ClientRuntime implements Client {
   /** Once the world is up. */
   setup(me: Me) {
     this.me = me;
-    for (const k of this.kits) k.setup?.(this);
+    for (const k of this.kits) {
+      k.setup?.(this);
+      this.initialized++;
+    }
     this.def.setup?.(this);
     this.started = true;
   }
@@ -191,7 +195,13 @@ export class ClientRuntime implements Client {
   }
 
   dispose() {
-    for (const k of this.kits) k.dispose?.();
+    // A disconnect or another card can retire this room before the first
+    // frame. Those kits never received a client or created any scene nodes.
+    const count = this.initialized;
+    this.initialized = 0;
+    this.started = false;
+    for (let i = 0; i < count; i++) this.kits[i].dispose?.();
+    this.queue.length = this.seen.length = 0;
     this.listeners.clear();
   }
 }

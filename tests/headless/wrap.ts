@@ -16,6 +16,8 @@ const SEA = 60;
 
 /** The engine's workers, here: each job done when `run` says (the generator and mesher the workers use). */
 class Jobs {
+  readonly size = 2;
+  get inflight() { return this.queue.length; }
   meshes: [number, number][] = [];
   genMs = 0;
   meshMs = 0;
@@ -60,9 +62,9 @@ function screen(cfg: WorldGenConfig) {
   const biome = { upload: (cx: number, cz: number, rgb: Uint8Array) => tints.set(`${cx},${cz}`, rgb) };
   const chunks = new ChunkManager(jobs as unknown as WorkerPool, renderer as unknown as Renderer, biome as unknown as BiomeMap, R);
   /** Frames until nothing's left to load, mesh or show around (x, z). */
-  const settle = (x: number, z: number) => {
+  const settle = (x: number, z: number, body?: { x: number; z: number }) => {
     for (let i = 0; i < 1000; i++) {
-      chunks.update(x, z, 0, -1);
+      chunks.update(x, z, 0, -1, false, body);
       const s = chunks.stats();
       if (!jobs.waiting && !s.pending && !s.generating && !s.meshing) return;
       jobs.run();
@@ -101,7 +103,7 @@ const same = (a: Uint32Array | undefined, b: Uint32Array | undefined) => !!a && 
  * whole period sees it all at once with nothing meshed, an edit shows in every copy, the seam is
  * drawn exactly as if the other end's blocks stood there, and unwrapped it's the world as it is.
  */
-export default function wrap() {
+export default async function wrap() {
   loadEngineSync(readFileSync('engine/pkg/voxel_engine_bg.wasm'));
 
   // The mapping: both ways, any distance.
@@ -114,6 +116,42 @@ export default function wrap() {
   const reg = loadRegistry();
   const stone = blockIdOf(reg, 'stone');
   const cfg: WorldGenConfig = { void: true, ground: { y: SEA, top: blockIdOf(reg, 'water'), fill: blockIdOf(reg, 'sand'), depth: 4 }, terraforms: [], blueprints: [] };
+
+  // A slow display should not strand the terrain workers between frames.
+  const first = screen(cfg);
+  first.chunks.update(8, 8, 0, -1, 'prefetch');
+  first.jobs.run();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  check(!first.jobs.waiting && !first.jobs.meshes.length, 'prefetch waits for the room before requesting any meshes');
+  first.chunks.update(8, 8, 0, -1, true);
+  first.jobs.run();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  check(first.jobs.waiting > 0 && first.jobs.meshes.length > 0, 'continue streaming the spawn independently of display frames');
+  first.jobs.run();
+  first.chunks.dispose();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  check(!first.jobs.waiting, 'a queued refill cannot keep running in a discarded world');
+
+  // A flyover over an ordinary world needs to draw a distant view without
+  // unloading collision at the player's feet, even if they keep walking.
+  const cut = screen({ ...cfg, ground: { y: SEA, top: stone, fill: stone, depth: 2 } });
+  cut.settle(8, 8);
+  const initial = cut.chunks.stats().loaded;
+  cut.settle(808, 8, { x: 8, z: 8 });
+  check(cut.drawn().has('50,0') && cut.chunks.world.has_column(0, 0), 'cinematic ground and player collision coexist');
+  check(cut.chunks.stats().loaded === initial + 25, 'a distant walker only retains 25 columns');
+  cut.settle(808, 8, { x: -168, z: 8 });
+  check(
+    !cut.chunks.world.has_column(0, 0) && cut.chunks.world.get_block(-168, SEA, 8) === stone,
+    'a walker can move while the eye is stationary',
+  );
+  cut.settle(-168, 8);
+  check(
+    cut.chunks.stats().loaded === initial && cut.drawn().has('-11,0') && !cut.chunks.world.has_column(50, 0),
+    'back to a single view after release',
+  );
+  cut.chunks.dispose();
+
   const P = 48;
   const ends: [number, number, number, number][] = [];
   for (let z = -20; z < 20; z += 3) ends.push([0, SEA + 1, z, stone], [P - 1, SEA + 1, z, stone], [P - 1, SEA + 2, z + 1, stone]);

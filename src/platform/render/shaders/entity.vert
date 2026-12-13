@@ -1,6 +1,13 @@
 in vec3 position;
+#ifdef SCENERY_INSTANCES
+in vec4 iAxisX, iAxisY, iAxisZ;
+#endif
 in vec3 normal;
 in vec2 uv;
+#ifdef VERTEX_COLOR
+in vec3 color;
+out vec3 vColor;
+#endif
 uniform mat4 modelMatrix;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
@@ -12,7 +19,7 @@ out vec3 vViewPos;
 out vec3 vRelPos;
 out vec3 vWorldPos;
 out vec3 vNormal;
-out vec2 vUv;
+centroid out vec2 vUv;
 out vec4 vShadowCoord;
 
 void main() {
@@ -20,6 +27,10 @@ void main() {
   mat4 skin = skinMatrix();
   vec3 pos = (skin * vec4(position, 1.0)).xyz;
   vec3 nrm = mat3(skin) * normal;
+#elif defined(SCENERY_INSTANCES)
+  mat3 axes = mat3(iAxisX.xyz, iAxisY.xyz, iAxisZ.xyz);
+  vec3 pos = axes * position + vec3(iAxisX.w, iAxisY.w, iAxisZ.w);
+  vec3 nrm = axes * normal;
 #else
   vec3 pos = position;
   vec3 nrm = normal;
@@ -32,5 +43,8 @@ void main() {
   vWorldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
   vNormal = normalize(mat3(modelMatrix) * nrm);
   vUv = uv;
+#ifdef VERTEX_COLOR
+  vColor = color;
+#endif
   vShadowCoord = uShadowFromView * vec4(viewPos.xyz + viewRot * vNormal * uShadowParams.z, 1.0);
 }

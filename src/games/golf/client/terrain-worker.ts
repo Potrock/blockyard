@@ -1,8 +1,9 @@
-import { chunkFile } from './terrain-mesh';
+import { chunkMesh } from './terrain-mesh';
 
-/** Makes the course's squares off the game's thread (`terrain.ts` asks; `terrain-mesh.ts` makes). */
-self.onmessage = (e: MessageEvent<{ id: string; x0: number; z0: number; shaped: boolean }>) => {
-  const { id, x0, z0, shaped } = e.data;
-  const bytes = chunkFile(x0, z0, shaped);
-  (self as unknown as Worker).postMessage({ id, bytes }, [bytes.buffer]);
+/** Hand off the actual vertex, index and pixel buffers without copying or encoding them. */
+self.onmessage = (e: MessageEvent<{ x0: number; z0: number; shaped: boolean; lean: boolean }>) => {
+  const { x0, z0, shaped, lean } = e.data;
+  const mesh = chunkMesh(x0, z0, shaped, lean);
+  const { positions, normals, uvs, indices, pixels } = mesh;
+  (self as unknown as Worker).postMessage(mesh, [positions.buffer, normals.buffer, uvs.buffer, indices.buffer, pixels.buffer]);
 };

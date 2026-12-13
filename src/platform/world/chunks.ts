@@ -6,7 +6,9 @@ import type { WorkerResponse } from '../workers/protocol';
 import { LAYER_CHUNKS, type Renderer } from '../render/pipeline';
 import type { BiomeMap } from '../render/textures';
 
-const MESH_HEADER = 80;
+// The whole starting area must be meshed before Play. Build these columns
+// (including the one-column border used for light and seams) before the horizon.
+export const START_RADIUS = 6;
 const TINT_OFFSET = 4;
 const STATE_QUEUED = 0;
 const STATE_GENERATING = 1;
@@ -102,12 +104,59 @@ export class ChunkManager {
   private batches: Batch[] = [];
   private centerX = Number.NaN;
   private centerZ = Number.NaN;
+  // An independent camera can leave a walking player outside its entire
+  // view. Keep a 5×5 collision neighbourhood for local prediction.
+  private bodyX?: number;
+  private bodyZ?: number;
   private index: THREE.BufferAttribute;
   private indexQuads = 0;
   private vpArray = new Float64Array(16);
+  private shadowArray = new Float64Array(16);
   private vp = new THREE.Matrix4();
   private dispatchNeeded = true;
   private disposing = false;
+  private transferring = false;
+  private rebuilding = new Set<Column>();
+  private uploaded = new WeakSet<THREE.BufferAttribute>();
+
+  /** WebGL normally releases the CPU copy on upload. If the renderer changes
+   * in play, ask the same workers to reconstruct the missing columns under the
+   * regular streaming budget. Continue presenting WebGL during the transition. */
+  prepareGraphics(native: boolean) {
+    if (native !== this.transferring) {
+      this.transferring = native;
+      this.rebuilding.clear();
+      for (const col of this.cols.values()) {
+        for (const mesh of col.meshes) {
+          if (!mesh) continue;
+          const data = mesh.geometry.getAttribute('aData') as THREE.BufferAttribute;
+          if (!native && this.uploaded.has(data)) releaseArray.call(data);
+          if (native && !data.array) {
+            if (col.shownVersion === col.version) col.version++;
+            this.rebuilding.add(col);
+            this.dispatchNeeded = true;
+            break;
+          }
+        }
+      }
+      if (!native) this.uploaded = new WeakSet();
+    }
+    if (!this.rebuilding.size) return true;
+    const radius = (this.renderDistance + 0.5) ** 2;
+    let ready = true;
+    for (const col of this.rebuilding) {
+      if (this.cols.get(col.key) !== col || !col.meshes.some((m) => m && !m.geometry.getAttribute('aData').array))
+        this.rebuilding.delete(col);
+      else if (col.dist2 <= radius && this.neighborsReady(col)) ready = false;
+    }
+    return ready;
+  }
+
+  private readonly glUpload = ((manager: ChunkManager) =>
+    function (this: THREE.BufferAttribute) {
+      if (manager.transferring) manager.uploaded.add(this);
+      else releaseArray.call(this);
+    })(this);
   private candidates: { col: Column; score: number; mesh: boolean }[] = [];
   private viewX = 0;
   private viewZ = -1;
@@ -137,6 +186,10 @@ export class ChunkManager {
    */
   private depth = 2;
   private lastUpdate = 0;
+  private loading = false;
+  private loadX = 0;
+  private loadZ = 0;
+  private refill: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private pool: WorkerPool,
@@ -176,12 +229,13 @@ export class ChunkManager {
   }
 
   setRenderDistance(r: number) {
+    if (this.renderDistance === r) return;
     this.renderDistance = r;
     this.centerX = Number.NaN;
   }
 
-  /** Per-frame: stream columns around the player, dispatch jobs, apply finished meshes. */
-  update(px: number, pz: number, viewX: number, viewZ: number, loading = false) {
+  /** Stream around the eye. A distant player only needs their local collision data. */
+  update(px: number, pz: number, viewX: number, viewZ: number, loading: boolean | 'prefetch' = false, body?: { x: number; z: number }) {
     // (Wrapped, round where the screen last drew from instead, if it said: `follow`.)
     if (this.wrap && this.followed) {
       px = this.followX;
@@ -195,18 +249,33 @@ export class ChunkManager {
     const jobs = this.pool.genCount + this.pool.meshCount;
     const jobMs = jobs ? Math.max(0.5, (this.pool.genMs + this.pool.meshMs) / jobs) : 2;
     this.depth = Math.min(32, Math.max(2, Math.ceil(frame / jobMs)));
+    // During prefetch the server hasn't sent the edits yet. Generate only.
+    this.loading = loading === true;
+    this.loadX = px;
+    this.loadZ = pz;
     const ccx = Math.floor(px / 16);
     const ccz = Math.floor(pz / 16);
     const vl = Math.hypot(viewX, viewZ) || 1;
     this.viewX = viewX / vl;
     this.viewZ = viewZ / vl;
-    if (ccx !== this.centerX || ccz !== this.centerZ) {
+    let bodyX: number | undefined, bodyZ: number | undefined;
+    if (body && !this.wrap) {
+      const x = Math.floor(body.x / 16),
+        z = Math.floor(body.z / 16);
+      if (Math.hypot(x - ccx, z - ccz) > this.renderDistance - 2) {
+        bodyX = x;
+        bodyZ = z;
+      }
+    }
+    if (ccx !== this.centerX || ccz !== this.centerZ || bodyX !== this.bodyX || bodyZ !== this.bodyZ) {
       this.centerX = ccx;
       this.centerZ = ccz;
+      this.bodyX = bodyX;
+      this.bodyZ = bodyZ;
       this.refreshWanted();
     }
     this.flushDamage();
-    if (this.dispatchNeeded) this.dispatch(px, pz, loading);
+    if (this.dispatchNeeded) this.dispatch(px, pz, !!loading);
     this.flushBatches(false);
     this.applyPending();
   }
@@ -230,6 +299,10 @@ export class ChunkManager {
     this.refreshWanted();
   }
 
+  private nearPlayer(col: Column) {
+    return this.bodyX !== undefined && this.bodyZ !== undefined && Math.abs(this.bodyX - col.cx) <= 2 && Math.abs(this.bodyZ - col.cz) <= 2;
+  }
+
   private refreshWanted() {
     this.dispatchNeeded = true;
     const R = this.renderDistance + 1;
@@ -243,13 +316,16 @@ export class ChunkManager {
         if (this.wrap && dx * dx + dz * dz <= shown) this.wantCopy(this.centerX + dx, this.centerZ + dz);
       }
     }
+    if (this.bodyX !== undefined && this.bodyZ !== undefined) {
+      for (let z = -2; z <= 2; z++) for (let x = -2; x <= 2; x++) this.want(this.bodyX + x, this.bodyZ + z);
+    }
     const drop = (R + 2.5) * (R + 2.5);
     for (const col of this.cols.values()) {
       // (A base column of a wrapped world is as far as its nearest copy.)
       const dx = (this.wrap && this.isBase(col.cx) ? nearestCopy(col.cx, this.centerX, this.wrap) : col.cx) - this.centerX;
       const dz = col.cz - this.centerZ;
       col.dist2 = dx * dx + dz * dz;
-      if (col.dist2 > drop) this.unload(col);
+      if (col.dist2 > drop && !this.nearPlayer(col)) this.unload(col);
     }
     for (const c of this.copies.values()) {
       const dx = c.cx - this.centerX;
@@ -333,23 +409,50 @@ export class ChunkManager {
     );
   }
 
+  /** Before Play, a fast worker can drain its queue long before the next
+   * animation frame. Refill just the spawn area, sharing one short task across
+   * all workers. Leave applying the finished meshes to the frame budget. */
+  private refillSpawn() {
+    if (!this.loading || this.disposing || !this.dispatchNeeded || this.refill !== undefined) return;
+    if (this.pool.inflight > this.pool.size * Math.max(2, this.depth >> 1)) return;
+    this.refill = setTimeout(() => {
+      this.refill = undefined;
+      if (this.loading && this.dispatchNeeded && !this.disposing) this.dispatch(this.loadX, this.loadZ, true, true);
+    }, 0);
+  }
+
   /** Queue a frame's work, keeping at least four jobs per worker while the world first loads. */
-  private dispatch(px: number, pz: number, loading: boolean) {
+  private dispatch(px: number, pz: number, loading: boolean, spawnOnly = false) {
     let capacity = this.pool.capacity(loading ? Math.max(4, this.depth) : this.depth);
     if (capacity <= 0) return;
     const cands = this.candidates;
+    const radius = Math.min(this.renderDistance, START_RADIUS);
+    const radius2 = radius * radius;
     cands.length = 0;
     for (const col of this.cols.values()) {
       if (col.state === STATE_QUEUED) {
         // (Wrapped, a column past the base columns is never drawn: its blocks are for collisions, after what's seen.)
-        cands.push({ col, score: this.score(col, px, pz) * (this.isBase(col.cx) ? 1 : 4), mesh: false });
+        let score = this.nearPlayer(col) ? 0 : this.score(col, px, pz) * (this.isBase(col.cx) ? 1 : 4);
+        if (loading && col.dist2 > radius2) {
+          // A mesh needs all eight neighbours, including diagonals.
+          const cx = this.wrap && this.isBase(col.cx) ? nearestCopy(col.cx, this.centerX, this.wrap) : col.cx;
+          const dx = Math.max(0, Math.abs(cx - this.centerX) - 1);
+          const dz = Math.max(0, Math.abs(col.cz - this.centerZ) - 1);
+          if (dx * dx + dz * dz > radius2) {
+            if (spawnOnly) continue;
+            score += 1e6;
+          }
+        }
+        cands.push({ col, score, mesh: false });
       } else if (col.state === STATE_READY && col.inflight === 0 && this.meshable(col)) {
-        cands.push({ col, score: this.score(col, px, pz) * 0.45, mesh: true });
+        if (spawnOnly && col.dist2 > radius2) continue;
+        const score = this.score(col, px, pz) * 0.45;
+        cands.push({ col, score: loading && col.dist2 > radius2 ? score + 1e6 : score, mesh: true });
       }
     }
     if (cands.length === 0) {
       // Wake on a move, an edit or a worker result. Avoid scanning the entire world at rest.
-      this.dispatchNeeded = false;
+      if (!spawnOnly) this.dispatchNeeded = false;
       return;
     }
     cands.sort((a, b) => a.score - b.score);
@@ -361,7 +464,7 @@ export class ChunkManager {
       if (c.mesh) {
         if (!meshing) continue;
         this.requestMesh(c.col);
-        meshing = performance.now() - t0 < this.budget;
+        meshing = performance.now() - t0 < (spawnOnly ? 1.5 : this.budget);
       } else {
         this.requestGen(c.col);
       }
@@ -384,6 +487,7 @@ export class ChunkManager {
 
   private onGen(res: WorkerResponse, cx: number, cz: number) {
     this.dispatchNeeded = true;
+    this.refillSpawn();
     if (res.type === 'error') {
       // Retry a few times, then leave the column empty rather than looping forever.
       const col = this.cols.get(keyOf(cx, cz));
@@ -413,6 +517,7 @@ export class ChunkManager {
       if (col.version !== version || res.type === 'error') this.dispatchNeeded = true;
       if (res.type === 'error' && col.requestedVersion === version && ++col.failures < 3) col.requestedVersion = version - 1;
       if (res.type === 'mesh' && this.cols.get(col.key) === col) this.onMesh(col, version, res.data);
+      this.refillSpawn();
     });
   }
 
@@ -478,7 +583,7 @@ export class ChunkManager {
     if (!this.isBase(col.cx)) return;
     col.shownVersion = version;
     this.disposeMeshes(col);
-    const header = data.subarray(0, MESH_HEADER);
+    const header = data.subarray(0, data[0]);
     col.header = header.slice();
     let off = data[0];
     const mats = [this.renderer.materials.opaque, this.renderer.materials.cutout, this.renderer.materials.water];
@@ -489,7 +594,7 @@ export class ChunkManager {
       off += quads * 8;
       const geo = new THREE.BufferGeometry();
       const attr = new THREE.BufferAttribute(verts, 2);
-      attr.onUpload(releaseArray);
+      attr.onUpload(this.glUpload);
       geo.setAttribute('aData', attr);
       geo.setIndex(this.indexFor(quads));
       geo.setDrawRange(0, quads * 6);
@@ -763,7 +868,8 @@ export class ChunkManager {
       }
     };
     // (Wrapped, blocks past the base columns aren't drawn.)
-    for (const [cx, cz] of columns) if (this.isBase(cx)) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) remesh(cx + dx, cz + dz);
+    for (const [cx, cz] of columns)
+      if (this.isBase(cx)) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) remesh(cx + dx, cz + dz);
     for (const [cx, cz] of only) if (this.isBase(cx)) remesh(cx, cz);
     if (batch.need.size > 0) this.batches.push(batch);
   }
@@ -780,7 +886,11 @@ export class ChunkManager {
     const vp = this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.vpArray.set(vp.elements);
     const p = camera.position;
-    this.culler.cull(this.vpArray, p.x, p.y, p.z, this.renderDistance + 1, this.occlusion);
+    // A free camera may be inside solid or unloaded terrain. Its rays are
+    // only guaranteed to meet front faces when starting in open air.
+    const openEye = this.occlusion && this.world.has_column(Math.floor(p.x / 16), Math.floor(p.z / 16))
+      && this.world.get_block(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) === 0;
+    this.culler.cull(this.vpArray, p.x, p.y, p.z, this.renderDistance + 1, this.occlusion, openEye);
     const out = new Uint32Array(wasmMemory().buffer, this.culler.out_ptr(), this.culler.capacity() * 6);
     let water = false;
     for (const col of this.wrap ? this.copiesShown : this.meshed) {
@@ -798,9 +908,11 @@ export class ChunkManager {
     return water;
   }
 
-  applyShadowVisibility(vp: THREE.Matrix4, center: THREE.Vector3, radiusBlocks: number) {
-    this.vpArray.set(vp.elements);
-    this.culler.cull_shadow(this.vpArray, center.x, center.y, center.z, Math.ceil(radiusBlocks / 16) + 2);
+  applyShadowVisibility(vp: THREE.Matrix4, camera: THREE.PerspectiveCamera, radiusBlocks: number) {
+    this.shadowArray.set(vp.elements);
+    this.vpArray.set(this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements);
+    const { x, y, z } = camera.position;
+    this.culler.cull_shadow(this.shadowArray, this.vpArray, x, y, z, Math.ceil(radiusBlocks / 16) + 2);
     const out = new Uint32Array(wasmMemory().buffer, this.culler.out_shadow_ptr(), this.culler.capacity() * 4);
     for (const col of this.wrap ? this.copiesShown : this.meshed) {
       const o = col.slot * 4;
@@ -853,6 +965,7 @@ export class ChunkManager {
 
   dispose() {
     this.disposing = true;
+    clearTimeout(this.refill);
     for (const col of [...this.cols.values()]) this.unload(col);
     this.world.free();
     this.culler.free();

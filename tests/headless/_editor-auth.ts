@@ -42,8 +42,8 @@ export async function authorizeEditor(host: string, issuer: string, cookie: stri
   check((await auth(provider, options)) === 'REDIRECT' && client && verifier, 'MCP client dynamically registered');
   const client_id = client.client_id;
   const headers = { cookie, origin: issuer };
-  const consent = async () => {
-    const response = await fetchFn(start, { headers });
+  const consent = async (url = start) => {
+    const response = await fetchFn(url, { headers });
     check(response.headers.get('referrer-policy') === 'same-origin', 'consent form sends its own Origin, with no cross-site referrer');
     const html = await response.text();
     const request = /name="request" value="([\w-]{43})"/.exec(html)?.[1];
@@ -66,6 +66,10 @@ export async function authorizeEditor(host: string, issuer: string, cookie: stri
     ['redirect_uri', 'https://external.example/callback'],
     ['resource', issuer + '/uploads'],
     ['scope', 'studio.publish'],
+    ['scope', 'studio.pack:quay:new studio.edit'],
+    ['scope', 'studio.pack:quay:new offline_access'],
+    ['scope', 'studio.pack:quay:unknown'],
+    ['scope', 'studio.pack:Bad Name:new'],
     ['client_id', client_id + 'x'],
     ['code_challenge_method', 'plain'],
   ]) {
@@ -172,5 +176,21 @@ export async function authorizeEditor(host: string, issuer: string, cookie: stri
     result.refresh_token && accounts.editorToken(result.access_token)?.publish === false && !accounts.uploadToken(result.access_token),
     'OAuth cannot publish or manage uploads',
   );
-  return { access: result.access_token, refresh: () => token({ grant_type: 'refresh_token', refresh_token: result.refresh_token! }) };
+  const packAccess = async (id: string, revision = 'new') => {
+    const scope = 'studio.pack:' + id + ':' + revision;
+    const upload = new URL(start);
+    upload.searchParams.set('scope', scope);
+    const location = (await decide(await consent(upload))).headers.get('location')!;
+    const code = new URL(location).searchParams.get('code')!;
+    const data = (await (await token({ ...exchange, code })).json()) as OAuthTokens;
+    check(data.scope === scope && data.expires_in === 300 && !data.refresh_token, 'pack grant cannot be renewed');
+    try {
+      Date.now = () => now() + 301_000;
+      check(!accounts.editorToken(data.access_token), 'unused pack grant expires in five minutes');
+    } finally {
+      Date.now = now;
+    }
+    return data.access_token;
+  };
+  return { access: result.access_token, packAccess, disconnect: (key: string) => accounts.editorGrants.disconnect(client_id, key), refresh: () => token({ grant_type: 'refresh_token', refresh_token: result.refresh_token! }) };
 }

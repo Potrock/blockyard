@@ -4,6 +4,9 @@ uniform vec3 uSunDir;
 uniform vec3 uMoonDir;
 uniform float uSunIntensity;
 uniform float uMoonIntensity;
+uniform float uOvercast;
+uniform sampler2D uBackdrop;
+uniform vec4 uBackdropLight;
 in vec2 vUv;
 layout(location = 0) out vec4 fragColor;
 
@@ -100,6 +103,16 @@ void main() {
   float facing = max(dot(rd, uSunDir), 0.0);
   painted += vec3(1.0, 0.67, 0.36) * pow(facing, 10.0) * (0.13 + warm * 0.7) * daylight;
   col = mix(painted, col / (1.0 + luma(col) * 0.45), 0.25);
+  vec3 veil = mix(vec3(0.46,0.61,0.82),vec3(0.068,0.132,0.235), elevation);
+  veil *= mix(vec3(0.052,0.06,0.095),vec3(1.0),daylight);
+  col = mix(col,veil,uOvercast);
+  // Put the foot of each ridge into the existing fog and reflection LUT.
+  // This also joins the ground to the sky from elevated cameras.
+  if (uBackdropLight.w > 0.5 && d.y < 0.12) {
+    vec4 hill = textureLod(uBackdrop, vec2(vUv.x - 0.5, d.y * 2.55 + 0.1), 0.0);
+    float weight = 0.86 * (1.0 - smoothstep(0.015, 0.12, d.y));
+    col = col * (1.0 - hill.a * weight) + hill.rgb * uBackdropLight.rgb * weight;
+  }
   col *= 1.0 + below * 0.88;
   fragColor = vec4(max(col, vec3(0.0)), 1.0);
 }

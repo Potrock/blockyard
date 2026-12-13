@@ -1,5 +1,6 @@
 import type { HoldSpec, ItemPoses } from '@platform';
 import type { FigureHeld } from '@platform/client';
+import { palmItemScale, restsOnPalm } from '@platform/client';
 import { Vec3 } from '@platform/client/math';
 import { isGun, isThrowable } from '@platform/items';
 
@@ -15,6 +16,8 @@ export interface HeldInfo {
   length: number;
   /** Its size in the hands (world units per model unit); default the figure's `heldScale` (0.5 in the fist). */
   scale?: number;
+  /** Upright object supported at its base, instead of a handle running through the fist. */
+  upright?: boolean;
   /** A gun held as a rifle or a pistol (the item's `hold.stance`); default by its length. */
   stance?: 'rifle' | 'pistol';
   /** Hands on a gun (`hold.gun.hands`): with one, the free hand takes the stance's `offHand` pose, and comes to the gun to reload. Default 2. */
@@ -52,8 +55,15 @@ export const gunHands = (hold: HoldSpec | undefined): 1 | 2 => (hold?.gun?.hands
  * Null for a sprite (it hangs in the fist at the end of the hand: `inFist`).
  */
 export function heldInfo(held: FigureHeld): HeldInfo | null {
-  if (held.form !== 'model') return null;
   const def = held.def;
+  const ordinary = def?.hold?.style ? def.hold.style === 'item' : def?.kind === 'misc' || def?.kind === 'consumable';
+  if (ordinary && restsOnPalm(def?.hold, held.form === 'model')) {
+    const grip = held.bounds.getCenter(new Vec3());
+    const scale = palmItemScale(held.bounds, def?.hold?.scale);
+    grip.y = held.bounds.min.y - .072 / Math.max(.001, scale);
+    return { kind: 'other', grip, length: held.length, scale, upright: true, poses: def?.hold?.poses };
+  }
+  if (held.form !== 'model') return null;
   const gun = isGun(def) ? gunPoints(held) : null;
   const grip2 = gun ? gun.grip2 : held.points.grip2?.clone();
   return {

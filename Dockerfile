@@ -7,6 +7,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json vite.config.ts ./
+# The build plugin bakes local maps. The editor embeds the creator guides,
+# upload client and original model example into its MCP resources.
+COPY scripts/baked-maps.ts scripts/creator-kit.ts scripts/assets.mjs scripts/orrery.mjs ./scripts/
+COPY docs/*.md ./docs/
 COPY src ./src
 COPY engine/pkg ./engine/pkg
 RUN npx vite build --ssr src/serve.ts --outDir dist-server

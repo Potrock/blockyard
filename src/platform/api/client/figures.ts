@@ -1,6 +1,20 @@
 import type * as THREE from 'three';
 import type { HumanoidJoint, ItemDefinition, ModelSpec, VehicleRider } from '../types';
 import type { Node } from './core';
+import type { ViewModel } from './view';
+
+/** A reusable look in a hand. The transform is expressed relative to the
+ * posed wrist of a standard humanoid, in blocks. */
+export interface FigureHandProp {
+  hand: 'left' | 'right';
+  model: ViewModel;
+  /** Distance in metres between palm contacts for one shared load. */
+  span?: number;
+  /** Optional wrist orientation in the avatar's local space. */
+  turn?: THREE.Quaternion;
+  pose: 'wrist' | 'palm' | 'support' | 'handle' | 'both';
+  transform: Pick<Node, 'position' | 'quaternion' | 'scale'>;
+}
 
 /**
  * Players' and creatures' figures as drawn, for kits that pose them (see `figures.humanoid()`).
@@ -14,6 +28,9 @@ import type { Node } from './core';
 export interface ClientFigures {
   /** Every figure drawn this frame, entities' and other players' (and our own in third person). */
   readonly all: readonly Figure[];
+  /** Register an accessory for player.setHandProp. Null sets a default on
+   * player avatars until a shared prop takes that hand. Returns a disposer. */
+  handProp(id: string | null, prop: FigureHandProp): () => void;
 }
 
 /** A figure's joint or part: a node, and what posing needs to ask of it (where it is in the world). */
@@ -60,6 +77,9 @@ export interface Figure {
  * these (each takes its rig joint's turn), once the kits have run.
  */
 export interface FigureRig {
+  /** Override the shared character's fingers for one frame. 0 closes around a
+   * handle and 1 opens the palm. Imported rigs can omit this feature. */
+  fingers?(side: 'L' | 'R', openness: number): void;
   /** The model's own space (the skeleton is in it): +y up, facing +z, the ground at y 0. */
   readonly body: FigureNode;
   /** The skeleton's root, in the body (the hips hang from it). */
@@ -94,6 +114,17 @@ export interface FigureHeld {
 
 /** What a figure is doing, as the engine keeps it from the frames (players' figures: from their players'). */
 export interface FigureState {
+  /** Optional one-frame overrides from FigureRig.fingers. */
+  fingersL?: number;
+  fingersR?: number;
+  /** The visual holds that currently need a pose, once their models are loaded. */
+  carried?: {
+    left?: FigureHandProp['pose'];
+    right?: FigureHandProp['pose'];
+    span?: number;
+    leftTurn?: THREE.Quaternion;
+    rightTurn?: THREE.Quaternion;
+  };
   /** Seconds on its clock (it stops while the game does). */
   time: number;
   /** A walk cycle's phase (radians) and how much it shows (0..1). */

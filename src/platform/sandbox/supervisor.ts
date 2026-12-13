@@ -134,7 +134,7 @@ export function supervise(o: SupervisorOptions): Promise<Supervisor> {
         rmSync(dir, { recursive: true, force: true });
         answer({ ok: false, errors: [`its process ended (${code})`], summary: 'the smoke test failed' });
       });
-      child.send({ t: 'smoke', dir, publicUrl: m.publicUrl } satisfies ToRoomProcess);
+      child.send({ t: 'smoke', dir, publicUrl: m.publicUrl, plan: m.plan } satisfies ToRoomProcess);
     }
   }
 

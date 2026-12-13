@@ -27,7 +27,7 @@ export function exhibits() {
   for (const s of [-1, 1]) {
     const at = { x: start.x + 4, y: start.y, z: start.z + s * 4 };
     all.push(
-      { name: 'lantern', ...at, make: Micro.lantern },
+      { name: 'lantern', ...at, make: Micro.lantern, distant: () => Micro.lantern(false) },
       { name: 'pennant', ...at, yaw: s * east, make: pennant },
       { name: 'verge ' + s, ...start, yaw: east, make: () => verge(s), range: 48 },
     );
@@ -98,6 +98,6 @@ export function exhibits() {
   const goal = course.finish;
   all.push({ ...goal, yaw: course.finishYaw, name: 'finish', make: finish, castShadow: false });
   for (const i of [-5, 5])
-    for (const j of [-5, 5]) all.push({ name: 'lantern', x: goal.x + i, y: goal.y + 1, z: goal.z + j, make: Micro.lantern });
+    for (const j of [-5, 5]) all.push({ name: 'lantern', x: goal.x + i, y: goal.y + 1, z: goal.z + j, make: Micro.lantern, distant: () => Micro.lantern(false) });
   return all;
 }

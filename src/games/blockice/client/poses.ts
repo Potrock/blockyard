@@ -89,23 +89,24 @@ function body(j: Joints, rest: Rest, drop: number, lean: number, twist = 0, tilt
   j.neck.quaternion.copy(rest.neck.quaternion).multiply(rot(-lean * 0.7, 0, 0));
 }
 
+/** Offset each stride consistently across screens without using simulation randomness. */
+function strideOffset(id: string) {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 0x9e3779b1);
+  return (hash >>> 0) / 0x100000000;
+}
+
 export function posesKit(view: IceView): ClientKit {
-  /** Each figure's stride (0..1 a cycle of both legs), its speed last frame and how it's changing, how far into a hockey stop. */
-  const phase = new Map<string, number>();
-  const lastSpeed = new Map<string, number>();
-  const accel = new Map<string, number>();
-  const stopping = new Map<string, number>();
-  /** Who checked, poked or scored lately (this screen's clock). */
-  const checked = new Map<string, number>();
-  const poked = new Map<string, number>();
-  const scored = new Map<string, number>();
   return {
     name: 'ice.poses',
     frame(client, dt) {
       for (const m of view.moments) {
-        if (m.k === 'hit') checked.set(m.by, client.time);
-        else if (m.k === 'poke') poked.set(m.by, client.time);
-        else if (m.k === 'goal' && m.by) scored.set(m.by, client.time);
+        if (m.k !== 'hit' && m.k !== 'poke' && m.k !== 'goal') continue;
+        const skater = m.by && view.skaters.get(m.by);
+        if (!skater) continue;
+        if (m.k === 'hit') skater.checkedAt = client.time;
+        else if (m.k === 'poke') skater.pokedAt = client.time;
+        else skater.scoredAt = client.time;
       }
       for (const fig of client.figures.all) {
         const rig = fig.rig;
@@ -116,6 +117,7 @@ export function posesKit(view: IceView): ClientKit {
         j.head.scale.setScalar(HEAD);
         const s = view.skaters.get(id);
         if (!s) continue;
+        s.freeHand = false;
 
         // Flattened: sprawled on the ice, arms out; up again as it wears off.
         if (s.stun > 0) {
@@ -139,16 +141,16 @@ export function posesKit(view: IceView): ClientKit {
         // other pushes out and back, then comes back in lifted, and they swap: quicker and longer
         // strides the faster they go; both feet under them coasting (slowing with no push).
         const speed = fig.state.speed ?? 0;
-        const was = lastSpeed.get(id) ?? speed;
-        lastSpeed.set(id, speed);
-        const acc = (accel.get(id) ?? 0) + ((speed - was) / Math.max(dt, 1e-3) - (accel.get(id) ?? 0)) * Math.min(1, dt * 6);
-        accel.set(id, acc);
+        const was = s.lastSpeed ?? speed;
+        s.lastSpeed = speed;
+        const acc = (s.accel ?? 0) + ((speed - was) / Math.max(dt, 1e-3) - (s.accel ?? 0)) * Math.min(1, dt * 6);
+        s.accel = acc;
         const coasting = acc < -2.2 && speed > 2 ? 0.25 : 1;
         const amount = Math.min(1, Math.max(0, (speed - 0.8) / 4.5)) * coasting;
-        const p = ((phase.get(id) ?? Math.random()) + dt * (0.6 + speed * 0.07) * (amount > 0.02 ? 1 : 0)) % 1;
-        phase.set(id, p);
-        const stop = (stopping.get(id) ?? 0) + ((s.stop ? 1 : 0) - (stopping.get(id) ?? 0)) * Math.min(1, dt * 14);
-        stopping.set(id, stop);
+        const p = ((s.phase ?? strideOffset(id)) + dt * (0.6 + speed * 0.07) * (amount > 0.02 ? 1 : 0)) % 1;
+        s.phase = p;
+        const stop = (s.stopping ?? 0) + ((s.stop ? 1 : 0) - (s.stopping ?? 0)) * Math.min(1, dt * 14);
+        s.stopping = stop;
         const legL = lerpLeg(COAST, strideLeg(p), amount);
         const legR = lerpLeg(COAST, strideLeg((p + 0.5) % 1), amount);
         // The weight over the gliding leg (the left glides the first half), the hips turning with the push.
@@ -168,15 +170,17 @@ export function posesKit(view: IceView): ClientKit {
         legFlat(j, rest, 'R', R);
 
         // The arms: both hands on the stick, low and ahead (the top hand, the left, across the body).
-        const sinceGoal = client.time - (scored.get(id) ?? -9);
+        const sinceGoal = client.time - (s.scoredAt ?? -9);
         if (sinceGoal < 2.6) {
+          s.freeHand = true;
           const k = smooth(sinceGoal / 0.3);
           arm(j, rest, 'L', -0.7 - 1.9 * k, 0.2, 0.3);
           arm(j, rest, 'R', -0.8 - 2.0 * k, 0.15, 0.2);
           continue;
         }
-        const ch = client.time - (checked.get(id) ?? -9);
+        const ch = client.time - (s.checkedAt ?? -9);
         if (ch < 0.4) {
+          s.freeHand = true;
           // A check: the shoulder dropped into them, the arms in.
           const k = Math.sin((ch / 0.4) * Math.PI);
           body(j, rest, 0.12, 0.55 + 0.3 * k, -0.5 * k);
@@ -184,7 +188,7 @@ export function posesKit(view: IceView): ClientKit {
           arm(j, rest, 'R', -0.5, 0.1, 1.4);
           continue;
         }
-        const po = client.time - (poked.get(id) ?? -9);
+        const po = client.time - (s.pokedAt ?? -9);
         if (s.wind > 0.02) {
           // A wind-up: the stick back over the right shoulder, the shoulders turned away, the weight
           // sinking onto the back leg.
@@ -192,28 +196,19 @@ export function posesKit(view: IceView): ClientKit {
           body(j, rest, 0.1 + 0.06 * k, 0.3 + 0.1 * k, -0.7 * k);
           leg(j, rest, 'L', 0.55 + 0.15 * k, 0.07 + 0.2 * k, 1.0 + 0.15 * k);
           leg(j, rest, 'R', 0.55 - 0.15 * k, 0.07 + 0.25 * k, 1.0 - 0.3 * k);
-          arm(j, rest, 'L', -0.75 - 1.4 * k, -0.2 + 0.2 * k, 0.6 + 0.4 * k);
-          arm(j, rest, 'R', -0.9 - 1.7 * k, 0.15 + 0.35 * k, 0.4 + 0.6 * k);
         } else if (s.shot > 0 && s.shot < 0.45) {
           // The follow-through: swept through, the stick up ahead, the shoulders round.
           const k = Math.sin((s.shot / 0.45) * Math.PI);
           body(j, rest, 0.1, 0.35, 0.6 * k);
-          arm(j, rest, 'L', -0.9 - 0.7 * k, -0.3, 0.4);
-          arm(j, rest, 'R', -1.0 - 0.9 * k, -0.1, 0.2);
         } else if (po < 0.3) {
+          s.freeHand = true;
           // A poke: both hands thrust ahead.
           const k = Math.sin((po / 0.3) * Math.PI);
           arm(j, rest, 'L', -0.9 - 0.5 * k, -0.25, 0.6 - 0.5 * k);
           arm(j, rest, 'R', -1.0 - 0.5 * k, 0.1, 0.3 - 0.2 * k);
-        } else if (view.holder === id) {
-          // Stickhandling: both hands on it, the puck worked side to side (as the puck's drawn).
-          const sway = Math.sin(client.time * 7.5);
-          arm(j, rest, 'L', -0.8, -0.3 + 0.14 * sway, 0.7);
-          arm(j, rest, 'R', -0.95, 0.1 + 0.2 * sway, 0.4 - 0.1 * sway);
-        } else {
+        } else if (view.holder !== id) {
           // The stick in the top hand, low and ahead; the other arm pumping with the stride.
           const pump = Math.sin(p * Math.PI * 2) * amount;
-          arm(j, rest, 'L', -0.72, -0.2, 0.55);
           arm(j, rest, 'R', -0.7 + 0.8 * pump - 0.25 * amount, 0.2 + 0.45 * Math.max(0, -pump), 0.45 + 0.35 * amount);
         }
       }

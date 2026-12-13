@@ -1,0 +1,216 @@
+{
+  "players": 2,
+  "steps": [
+    {
+      "label": "Meet Clover",
+      "ticks": 15,
+      "inputs": [
+        {
+          "keys": [],
+          "yaw": 0
+        },
+        {
+          "keys": [],
+          "yaw": 0
+        }
+      ]
+    },
+    {
+      "label": "Ask about the lighthouse",
+      "ticks": 5,
+      "inputs": [
+        {
+          "keys": [
+            "KeyG"
+          ],
+          "yaw": 0
+        },
+        {
+          "keys": [
+            "KeyG"
+          ],
+          "yaw": 0
+        }
+      ]
+    },
+    {
+      "label": "One courier, one visitor",
+      "ticks": 10,
+      "inputs": [
+        {
+          "answer": "yes"
+        },
+        {
+          "answer": "no"
+        }
+      ]
+    },
+    {
+      "label": "Walk to the beacon",
+      "ticks": 45,
+      "inputs": [
+        {
+          "keys": [
+            "KeyW"
+          ],
+          "yaw": -20
+        },
+        {
+          "keys": [
+            "KeyW"
+          ],
+          "yaw": -20
+        }
+      ]
+    },
+    {
+      "label": "Check the post",
+      "ticks": 9,
+      "inputs": [
+        {
+          "keys": [],
+          "yaw": 0
+        },
+        {
+          "keys": [],
+          "yaw": 0
+        }
+      ]
+    },
+    {
+      "label": "Return to Clover",
+      "ticks": 45,
+      "inputs": [
+        {
+          "keys": [
+            "KeyS"
+          ],
+          "yaw": -20
+        },
+        {
+          "keys": [
+            "KeyS"
+          ],
+          "yaw": -20
+        }
+      ]
+    },
+    {
+      "label": "Wait by the owl",
+      "ticks": 20,
+      "inputs": [
+        {
+          "keys": [],
+          "yaw": 0
+        },
+        {
+          "keys": [],
+          "yaw": 0
+        }
+      ]
+    },
+    {
+      "label": "Check each reply",
+      "ticks": 5,
+      "inputs": [
+        {
+          "keys": [
+            "KeyG"
+          ],
+          "yaw": 0
+        },
+        {
+          "keys": [
+            "KeyG"
+          ],
+          "yaw": 0
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "metric": "rightProp",
+      "player": 1,
+      "step": 3,
+      "contains": "receive",
+      "min": 1
+    },
+    {
+      "metric": "rightProp",
+      "player": 2,
+      "step": 3,
+      "max": 0
+    },
+    {
+      "metric": "rightProp",
+      "player": 1,
+      "step": 5,
+      "max": 0
+    },
+    {
+      "metric": "dialogue",
+      "step": 2,
+      "contains": "lighthouse",
+      "min": 1,
+      "player": 1
+    },
+    {
+      "metric": "dialogue",
+      "step": 2,
+      "contains": "lighthouse",
+      "min": 1,
+      "player": 2
+    },
+    {
+      "metric": "messages",
+      "player": 1,
+      "step": 3,
+      "contains": "striped beacon",
+      "min": 1
+    },
+    {
+      "metric": "messages",
+      "player": 2,
+      "step": 3,
+      "contains": "keep the letter",
+      "min": 1
+    },
+    {
+      "metric": "messages",
+      "player": 1,
+      "step": 5,
+      "contains": "delivery",
+      "min": 1
+    },
+    {
+      "metric": "messages",
+      "player": 2,
+      "step": 5,
+      "contains": "delivery",
+      "min": 0,
+      "max": 0
+    },
+    {
+      "metric": "messages",
+      "player": 2,
+      "step": 5,
+      "contains": "empty",
+      "min": 1
+    },
+    {
+      "metric": "messages",
+      "player": 1,
+      "step": 8,
+      "contains": "heard back",
+      "min": 1
+    },
+    {
+      "metric": "dialogue",
+      "step": 8,
+      "contains": "lighthouse",
+      "min": 1,
+      "player": 2
+    }
+  ]
+}

@@ -141,6 +141,9 @@ export default function blockjamTest() {
     press(first.c.id, 'level', 'rookie');
     steps(2);
     check(before.level === 'rookie', 'the level is set');
+    press(first.c.id, 'level', 'constructor');
+    steps(2);
+    check(before.level === 'rookie', 'only a listed level can change the difficulty');
     press(first.c.id, 'team', 'gators');
     const meter1 = steps(20, first.c.id, 'jam-turbo');
     const m1 = matchNow();
@@ -190,6 +193,7 @@ export default function blockjamTest() {
     press(fifth.c.id, 'team', m1.teams[0].def.id);
     steps(3);
     check(team('Kim') === m1.teams[0] && m1.teams[0].ballers.every((b) => !b.player.bot), 'Kim joins Lee: two people, no bots');
+    check(m1.teams[0].ballers.map((b) => b.jerseyNumber).sort().join(',') === '07,23', 'teammates wear different numbers after the swaps');
     // A fourth onto that full side: refused, they stay on the screen.
     const sixth = arrive('Ash');
     press(sixth.c.id, 'team', m1.teams[0].def.id);

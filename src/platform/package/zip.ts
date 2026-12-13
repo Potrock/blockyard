@@ -53,15 +53,15 @@ export function writeTree(files: ReadonlyMap<string, Uint8Array>, dest: string) 
 }
 
 /** Validate and normalize once for both builds and the remote editor, including folder-wrapped ZIPs. */
-export function readGameZip(zip: Uint8Array) {
+export function readGameZip(zip: Uint8Array, limits = ZIP_LIMITS) {
   let count = 0;
   let declared = 0;
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(zip, {
       filter: (f) => {
-        if (++count > ZIP_LIMITS.files) throw new Error(`more than ${ZIP_LIMITS.files} files`);
-        if ((declared += f.originalSize) > ZIP_LIMITS.bytes) throw new Error(`more than ${ZIP_LIMITS.bytes / 1024 / 1024} MB unpacked`);
+        if (++count > limits.files) throw new Error(`more than ${limits.files} files`);
+        if ((declared += f.originalSize) > limits.bytes) throw new Error(`more than ${limits.bytes / 1024 / 1024} MB unpacked`);
         return !f.name.endsWith('/');
       },
     });
@@ -74,7 +74,7 @@ export function readGameZip(zip: Uint8Array) {
     const path = raw.replace(/\\/g, '/');
     if (path.startsWith('/') || /^[a-zA-Z]:/.test(path) || path.split('/').some((p) => p === '..' || p === '')) throw new Error(`"${raw}" isn't a path inside the zip`);
     if (skipped(path)) continue;
-    if ((total += bytes.length) > ZIP_LIMITS.bytes) throw new Error(`more than ${ZIP_LIMITS.bytes / 1024 / 1024} MB unpacked`);
+    if ((total += bytes.length) > limits.bytes) throw new Error(`more than ${limits.bytes / 1024 / 1024} MB unpacked`);
     if (kept.has(path)) throw new Error('duplicate file in the zip');
     kept.set(path, bytes);
   }

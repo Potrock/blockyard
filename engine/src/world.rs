@@ -210,6 +210,35 @@ impl World {
         self.get_or(x, y, z, AIR)
     }
 
+    /// First open Y above solid blocks or water in each column (X fastest).
+    /// Precipitation uses a small map around the camera. Skip empty sections
+    /// and touch only resident columns, even at the edge of the loaded world.
+    pub fn surface_patch(&self, x: i32, z: i32, size: usize) -> Vec<u16> {
+        if !(1..=64).contains(&size) {
+            return Vec::new();
+        }
+        let mut out = vec![0; size * size];
+        for j in 0..size {
+            let z = z.saturating_add(j as i32);
+            for i in 0..size {
+                let x = x.saturating_add(i as i32);
+                let Some(col) = self.cols.get(&key(x >> 4, z >> 4)) else { continue };
+                let slot = (((z & 15) << 4) | (x & 15)) as usize;
+                'section: for (s, section) in col.sections.iter().enumerate().rev() {
+                    let Some(blocks) = section else { continue };
+                    for h in (0..16).rev() {
+                        let b = blocks[h * 256 + slot];
+                        if b == WATER_B || SOLID[b as usize] != 0 {
+                            out[j * size + i] = (s * 16 + h + 1) as u16;
+                            break 'section;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// `get_or`, and whether the cell's section has damaged blocks (then `damage_at` says).
     #[inline]
     fn cell(&self, x: i32, y: i32, z: i32, unloaded: u8) -> (u8, bool) {
@@ -1799,6 +1828,23 @@ mod tests {
         }
         let top = (0..256).find(|&y| w.get(8, y, 8) == AIR).unwrap();
         (w, top)
+    }
+
+    #[test]
+    fn surface_patch_follows_builds_water_and_column_edges() {
+        let (mut w, top) = flat();
+        let y = top as u16;
+        assert_eq!(w.surface_patch(-1, -1, 2), vec![y; 4]);
+        w.set(-1, top, -1, SHORT_GRASS_B);
+        w.set(0, 125, -1, GLASS_B);
+        w.set(-1, 84, 0, WATER_B);
+        w.set(0, 255, 0, STONE);
+        assert_eq!(w.surface_patch(-1, -1, 2), vec![y, 126, 85, 256]);
+        w.set(0, 125, -1, AIR);
+        assert_eq!(w.surface_patch(0, -1, 1), vec![y]);
+        assert_eq!(w.surface_patch(301, 12, 2), vec![0; 4]);
+        assert!(w.surface_patch(0, 0, usize::MAX).is_empty());
+        assert_eq!(w.surface_patch(i32::MAX, i32::MAX, 2).len(), 4);
     }
 
     fn walk(w: &World, p: &mut Player, wish_x: f64, secs: f64) {

@@ -22,6 +22,11 @@ type Listener<T> = (v: T) => void;
  */
 export class GolfState {
   round: RoundMsg | null = null;
+  /** Negative for the backswing, zero at the ball, positive through impact. */
+  stroke = 0;
+  /** The current estimate from the swing simulation, for the yardage map. */
+  landing: { x: number; z: number } | null = null;
+  flyover = false;
   address: AddressMsg | null = null;
   readonly balls = new Map<string, BallMsg>();
   readonly flights = new Map<string, Flight>();
@@ -75,6 +80,12 @@ export class GolfState {
       dispose: () => {
         this.balls.clear();
         this.flights.clear();
+        this.round = null;
+        this.address = null;
+        this.flyover = false;
+        this.stroke = 0;
+        this.landing = null;
+        for (const listeners of Object.values(this.on)) listeners.length = 0;
       },
     };
   }

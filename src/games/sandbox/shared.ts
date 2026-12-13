@@ -13,7 +13,7 @@ const LADDER: BlockTexture = {
 /** The endless world, building in it, and the blocks of its own (the server and every screen read these). */
 export const shared = defineShared({
   ...meta,
-  world: { spawn: 'auto', persist: true },
+  world: { spawn: 'auto', persist: true, lighting: { backdrop: 'hills' } },
   player: { build: true, fly: true, health: false, hotbar: 'blocks' },
   // A few blocks of its own, in the block picker with the built-in ones: a crate painted as a
   // PNG, marble mottled from a colour (and its slab), a paper lantern that lights the dark, and

@@ -32,7 +32,7 @@ export interface BlockDef {
   hardness?: number;
   /** A game's own block: the sounds it makes broken and placed. */
   sounds?: { break?: SoundName; place?: SoundName };
-  /** Plants and torches: break at a touch, and show as flat items. */
+  /** Plants and torches break at a touch. */
   small: boolean;
   /** A slab: the block its two halves make together (else 0). */
   double: number;

@@ -9,6 +9,7 @@
 
 import type { Quaternion as MathQuaternion, Vector3 as MathVector3 } from 'three';
 import type { Blueprint } from './blueprint';
+import type { OutfitPortrait } from './actors';
 import type { CharacterLook, Uniform } from '../character/look';
 import type { ItemKind, ItemKit } from './items';
 
@@ -85,8 +86,9 @@ export interface GameMeta {
   cosmetics?: Record<string, CosmeticDef>;
   /** Dress shared avatars on entry. A player's setUniform overrides individual pieces. */
   uniform?: Uniform;
-  /** Outfits to try on in the locker. Previews grant no items or progression. */
-  wardrobe?: readonly { name: string; uniform: Uniform }[];
+  /** Outfits to try on in the locker. Optional portrait settings pose data-outfit cards.
+   * Previews grant no items or progression. */
+  wardrobe?: readonly { name: string; uniform: Uniform; portrait?: OutfitPortrait }[];
   /**
    * Which cosmetics show in this game (default: all of them). A game can leave some out (`['title',
    * 'tag']`: no hats in the way of its own headgear), or all (`[]`).
@@ -124,6 +126,8 @@ export interface CosmeticDef {
    * back between the shoulders (+z out behind them). Keep hats within 12 texels across and 10 tall.
    */
   model?: CosmeticModel;
+  /** Hats tuck the hair above the brim. Use 'keep' for a narrow band or ear pieces. */
+  hair?: 'keep' | 'tuck';
   /** A title's words, under the name. */
   text?: string;
   /** A tag's colour (CSS). */
@@ -217,9 +221,10 @@ export interface HudOptions {
   healthBars?: boolean;
   /**
    * Other players' names over their heads: always (default), only while nothing blocks the view
-   * of them (shooters: no seeing names through walls), or never.
+   * of them (shooters: no seeing names through walls), or never. Compact uses short bot names,
+   * team colours and collision-aware labels for crowded open play.
    */
-  nameTags?: 'always' | 'sight' | 'never';
+  nameTags?: 'always' | 'sight' | 'never' | 'compact';
   /** Fonts and colours for the whole HUD, the menus and the result screens. */
   theme?: HudTheme;
 }
@@ -250,6 +255,13 @@ export interface HudTheme {
   css?: string;
 }
 
+/** Weather on a player's screen. Supply intensity in 0..1 and wind in blocks per second. */
+export interface Weather {
+  kind:'rain'|'snow'|'petals'|'fireflies';
+  intensity?:number;
+  wind?:{x:number;z:number};
+}
+
 /** Fine adjustments to the existing day/night cycle. A white tint leaves a light unchanged. */
 export interface WorldLighting {
   /** Warm or cool the main light and its rays with a #rrggbb colour. */
@@ -262,6 +274,8 @@ export interface WorldLighting {
   cloudCover?: number;
   /** For floating worlds, place the cloud bank below the islands and keep a bright sky underneath. */
   aboveClouds?: boolean;
+  /** A fixed distant landscape, lit by the world clock. Purely visual. Omit for an open horizon. */
+  backdrop?: 'alpine' | 'hills' | 'mesa';
   /** Distance in metres where the view fades completely into the sky. Capped by the player's draw distance. */
   visibility?: number;
   /** Water colour in deep areas, as #rrggbb. Affects surface reflections and underwater fog. */
@@ -301,6 +315,8 @@ export interface WorldOptions {
   spawn?: Vec3 | 'auto';
   /** Initial look direction in radians (0 = looking toward -Z). */
   spawnYaw?: number;
+  /** Initial vertical look, in radians. Negative looks down. Defaults to level. */
+  spawnPitch?: number;
   /** Optional establishing shot behind the home page. Both points are in world coordinates.
    * Keep them near spawn so low-distance clients also see a complete scene. Use the optional
    * portrait framing for tall windows with the game title below the subject. */
@@ -483,6 +499,9 @@ export interface PlayerOptions {
   model?: ModelSpec;
   /** Keep the player's avatar and use the game's own pose and first-person settings. */
   avatarStyle?: Pick<GltfSpec, 'firstPerson' | 'poses'>;
+  /** Permit the platform's social gestures on walking avatars. Default true.
+   * Set false for a game with its own gesture controls. Does not affect player.animate. */
+  emotes?: boolean;
   /**
    * Players can hurt each other: melee hits and shots land on other players (never the shooter).
    * Off by default, so co-op games have no friendly fire.
@@ -759,6 +778,9 @@ export interface OrbitOptions {
   /** How close and how far the wheel takes it. Default 0 and 30. */
   min?: number;
   max?: number;
+  /** Distance of the first zoom step out of first person. For a large prop,
+   * leave enough room to see its hull. Subsequent steps are proportional. */
+  firstStep?: number;
   /**
    * Over the shoulder (a third-person shooter's camera): the camera this far to the side and up from
    * straight behind the point it circles, across and up the view, in blocks (`{ right: 0.65, up:
@@ -783,6 +805,8 @@ export type PadButton = 'A' | 'B' | 'X' | 'Y' | 'LB' | 'RB' | 'LT' | 'RT' | 'Bac
 export type PadAction = string | null;
 
 export interface InputApi {
+  /** Controller or touch stick, [right, forward] in -1..1. Null on keyboard or at rest. */
+  readonly move: readonly [number, number] | null;
   /** Key held (KeyboardEvent.code: 'KeyW', 'Space', 'ShiftLeft'…). */
   isDown(code: string): boolean;
   /**
@@ -1084,7 +1108,7 @@ export interface WorldApi {
    * maps of one world) moves it to the one in play, so the home page shows where the action is to
    * whoever opens it; anyone already watching keeps the view they came in with.
    */
-  spawn: { x: number; y: number; z: number; yaw: number };
+  spawn: { x: number; y: number; z: number; yaw: number; pitch?: number };
   /**
    * Blow a ragged sphere out of the world (bedrock and liquids survive) with debris and an
    * explosion. `filter` decides which blocks go (e.g. only ones placed this match); `by` is
@@ -1122,9 +1146,10 @@ export interface WorldApi {
   /**
    * Whether a player's body (0.6 x 1.8 x 0.6) fits with its feet at `p`: no block, slab, what's
    * left of a carved block, or solid prop in its way (unloaded chunks count as in the way). Where
-   * a hole goes through a wall, for one.
+   * a hole goes through a wall, for one. For a different body, give its full width and
+   * height in blocks, including scale (0.01 to 16 each). Invalid dimensions return false.
    */
-  fits(p: Vec3): boolean;
+  fits(p: Vec3, body?: { width: number; height: number }): boolean;
   /**
    * Break a block with debris and a sound (and the plant on top), and fire `blockBreak`.
    * Bedrock and liquids don't break. Returns false if nothing was broken. (`setBlock` is the
@@ -1524,6 +1549,10 @@ export interface PlayerApi {
    * outfit. A custom model or skin temporarily takes precedence over this avatar.
    */
   setUniform(uniform: Uniform | null): void;
+  /** Show a registered visual accessory on this avatar's hand, including on
+   * other screens. Clients register the artwork with figures.handProp. Pass
+   * null to clear the slot. Has no inventory or gameplay effect. */
+  setHandProp(hand: 'left' | 'right', key: string | null): void;
   /** Their original avatar, before game-specific clothing. A copy suitable for a portrait or a podium. */
   readonly avatarLook: Readonly<CharacterLook>;
   /**
@@ -1615,6 +1644,8 @@ export type HoldStyle = 'sword' | 'axe' | 'bow' | 'item' | 'block' | 'polearm' |
  * The item's length runs along +z (the tip end) and +y is up.
  */
 export interface HeldModelSpec {
+  /** An upright, painted model in character texels. `HeldModels.painted` bakes it once per game. */
+  painted?: CosmeticModel;
   /** Atlas the UVs refer to. Default `builtin`. */
   atlas?: string;
   parts: {
@@ -1657,6 +1688,10 @@ export interface HeldModelSpec {
 export interface HoldSpec {
   /** Base pose. Default: melee `sword`, bow `bow`, otherwise `item`. */
   style?: HoldStyle;
+  /** For the `item` style, rest an upright item on the open palm, or use the usual grip.
+   * Plain sprites and painted collectibles default to support. Authored grips, left-hand
+   * poses, box models and imports keep their own fit unless support is requested. */
+  carry?: 'support' | 'grip';
   /** Which hand. Default right. */
   hand?: 'right' | 'left';
   /** Sprite pixel `[x, y]` (0..16 from the top left) that sits in the fist. Swords: `[3, 12.5]`. */
@@ -2013,6 +2048,18 @@ export interface AtlasPixels {
   emissive?: Uint8Array;
 }
 
+export interface PickupOptions {
+  count?: number;
+  velocity?: Vec3;
+  beam?: string;
+  despawn?: number;
+  for?: Player;
+  delay?: number;
+  from?: Player;
+  /** Radius in metres for pulling the pickup towards a player's chest. Default 3.2. */
+  reach?: number;
+}
+
 export interface ItemApi {
   /** An item of the game's (`ItemDefinition`: what every item has, its `kind`, and that kind's own fields: type it with its kit's, `satisfies GunItem`). */
   define<D extends ItemDefinition>(id: string, def: D): void;
@@ -2025,7 +2072,7 @@ export interface ItemApi {
    * before anyone can take it (default 0.5). `from`: who threw it (a drop): it isn't pulled back
    * to them until they've once been out of its reach.
    */
-  spawnPickup(item: string, at: Vec3, opts?: { count?: number; velocity?: Vec3; beam?: string; despawn?: number; for?: Player; delay?: number; from?: Player }): Pickup;
+  spawnPickup(item: string, at: Vec3, opts?: PickupOptions): Pickup;
   clearPickups(): void;
   /** Register a custom sprite / skin atlas from any canvas (e.g. drawn with Canvas 2D). */
   atlas(name: string, source: HTMLCanvasElement | OffscreenCanvas | AtlasPixels): void;
@@ -2546,6 +2593,9 @@ export interface WidgetDefinition {
    * D-pad moves between them, A presses), and Esc, B or a click outside closes it.
    */
   modal?: boolean;
+  /** Modal layout. A dialogue keeps the game in view and docks the widget
+   * near the lower edge. The default menu centres it over a dim backdrop. */
+  layout?: 'menu' | 'dialogue';
   /**
    * What its buttons do: `<button data-action="buy" data-value="{{id}}">` calls `buy(player,
    * value)`, with the player who pressed it (only while it's on their screen). The value comes
@@ -2580,11 +2630,16 @@ export interface MarkerOptions {
   /** Offset from what it follows: in a prop's own space (`{ z: -30 }` is 30 ahead of a ship's nose), else in the world. */
   offset?: Vec3;
   color?: string;
-  /** `box` (target brackets), `diamond`, `ring`, `reticle` (aiming sight), `dot`. */
-  shape?: 'box' | 'diamond' | 'ring' | 'reticle' | 'dot';
+  /** `halo` draws outlined arcs on both sides, keeping the centre unobstructed. */
+  shape?: 'box' | 'diamond' | 'ring' | 'halo' | 'reticle' | 'dot';
   /** Size in pixels, or `{ world: n }` to scale with distance like an object n blocks wide. */
   size?: number | { world: number; min?: number; max?: number };
   label?: string;
+  /** Place the text and optional bar above the point, clear of a character's head. */
+  labelAbove?: boolean;
+  /** A single-line name badge at a character's head. The focus badge gets first
+   * choice of space, including while it displays a bar. Use one focus per screen. */
+  badge?: 'player' | 'focus';
   /** A second, smaller line under the label (a player's title, on their name tag). */
   sub?: string;
   /** Arrow on the screen edge when off-screen. */
@@ -2893,6 +2948,12 @@ export interface GameEvents {
  * `client.on(name, fn)` there, in order with the presentation calls. Bots have no screen.
  */
 export interface ClientsApi {
+  /**
+   * Hide a decorative prop for just one player. Pass true to restore its
+   * normal visibility. This is visual only. Collision and the shared scene
+   * are unchanged. Overrides expire when the round or visit ends.
+   */
+  setPropVisible(player: Player, prop: Prop, visible: boolean): void;
   /**
    * To one player's screen, several players', or everyone's (`'all'`). `name`: a letter, then
    * letters, digits, `_`, `-`, `.` or `:` (at most 64). `data`: plain data (strings, numbers,

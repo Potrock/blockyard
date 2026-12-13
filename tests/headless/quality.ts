@@ -1,5 +1,5 @@
-import { AutoQuality, canvasRatio } from '../../src/platform/quality';
-import { preferPerformance, terrainWorkers, toRenderSettings, type Settings } from '../../src/platform/settings';
+import { AutoQuality, canvasRatio, detailScale } from '../../src/platform/quality';
+import { preferPerformance, restoreSettings, terrainWorkers, toRenderSettings, type Settings } from '../../src/platform/settings';
 import { Particles } from '../../src/platform/render/particles';
 import { check } from './_harness';
 
@@ -24,10 +24,21 @@ function run(q: AutoQuality, seconds: number, ms: (level: number) => number): nu
  * the most it shows; at the bottom a retina screen is drawn at one pixel per point.
  */
 export default function quality() {
+  check(detailScale(1080,75,false)===1 && detailScale(720,75,true)===.4,'authored and performance detail distances');
+  check(detailScale(312,75,true)<.3 && detailScale(312,35,true)>.4,'lower resolution reduces detail distance and zoom restores detail');
+  check(detailScale(0,180,true)>0&&detailScale(2160,1,false)<=1.55,'bounded during a resize or camera cut');
+  const old = restoreSettings({ ...MAX,performanceMode:true },{ shadows:true,autoQuality:false,volume:.33,renderScale:9,fov:null,renderDistance:0 });
+  check(toRenderSettings(old).shadowRes === 4096 && !old.performanceMode && old.volume === .33 && old.fov === 75 &&
+    old.renderScale === 1 && old.renderDistance === 4, 'salvage valid settings without crashing on an older shadow preference');
+  for (const shadows of [null,'constructor','invalid',{},[]]) {
+    const saved = restoreSettings(MAX,{ shadows,msaa:'no',renderScale:NaN,volume:Infinity });
+    check(toRenderSettings(saved).shadowRes === 4096 && saved.msaa && saved.renderScale === 1 && saved.volume === 1,'ignore malformed preferences');
+  }
+  check(toRenderSettings(restoreSettings(MAX,{shadows:false})).shadowRes === 0,'legacy disabled shadows stay disabled');
   check(preferPerformance(4, 8, false) && preferPerformance(8, 4, false) && preferPerformance(6, undefined, true), 'modest and handheld device hints');
   check(!preferPerformance(8, 8, false) && !preferPerformance(undefined, undefined, false), 'desktop and unknown hints keep full controls');
   check(terrainWorkers(2, false, true) === 1 && terrainWorkers(8, true, true) === 2 && terrainWorkers(12, false, false) === 8, 'bounded terrain workers');
-  check(!toRenderSettings({...MAX,webgpu:true,performanceMode:true}).webgpu && toRenderSettings({...MAX,webgpu:true}).webgpu, 'optional detail pass never runs in performance mode');
+  check(!toRenderSettings({...MAX,webgpu:true,performanceMode:true}).webgpu && toRenderSettings({...MAX,webgpu:true}).webgpu, 'performance mode stays on the lightweight WebGL path');
   const light = new AutoQuality();
   const modest = { ...MAX, performanceMode: true };
   const first = light.apply(modest, 2);
@@ -47,6 +58,29 @@ export default function quality() {
   check(light.apply(modest, 2).settings.renderScale < 0.8, 'persistent extreme slowness gets help');
   light.enabled = false;
   check(light.apply(modest, 2).settings.renderScale === 0.8 && light.apply(MAX, 2).settings.shadows === 'ultra', 'performance mode works independently of automatic quality');
+
+  // Low starting settings can leave several consecutive options already off.
+  // The first slow window must still reduce the load and the first recovery
+  // window must restore the chosen cap. Mirror the runtime's reapply on change.
+  for (const [performanceMode, scale, reduced] of [[true, 0.7, 0.6], [true, 0.5, 0.4], [false, 0.7, 0.6]] as const) {
+    const settings = { ...MAX, performanceMode, renderScale: scale, shadows: 'off' as const, msaa: false,
+      godrays: false, ssr: false, bloom: false, clouds: false };
+    const auto = new AutoQuality();
+    let rendered = auto.apply(settings, 1);
+    for (let i = 0; i < 150; i++) if (auto.frame(32)) rendered = auto.apply(settings, 1);
+    check(rendered.settings.renderScale === reduced, `first adjustment skips disabled options at ${scale}`);
+    const saved = auto.level;
+    const restored = new AutoQuality();
+    restored.reset(saved);
+    check(restored.apply(settings, 1).settings.renderScale === reduced && restored.level === saved, 'saved level restores the exact picture');
+    for (let i = 0; i < 1000; i++) if (auto.frame(16)) rendered = auto.apply(settings, 1);
+    check(rendered.settings.renderScale === scale && auto.level === 0, 'recovery skips redundant settings too');
+    const capped = run(auto, 45, () => 33.4);
+    check(auto.level === 0 && capped.includes(saved), 'a capped browser undoes the real changes and keeps the selected quality');
+  }
+  const minimum = new AutoQuality();
+  minimum.apply({ ...modest, renderScale: 0.4 }, 1);
+  check(run(minimum, 60, () => 160).length === 1, 'no repeated adjustments when already at the performance floor');
 
   const particles = new Particles(() => false);
   const geom = particles.points.geometry;

@@ -93,12 +93,7 @@ export function loadSettings(): Settings {
   const d = defaultSettings();
   try {
     const raw = kept.get(KEY);
-    if (raw) {
-      const saved = JSON.parse(raw);
-      // Preserve hand-tuned settings saved before the performance switch existed.
-      if (saved?.autoQuality === false && saved.performanceMode === undefined) d.performanceMode = false;
-      return { ...d, ...saved, keys: sanitize(saved?.keys) };
-    }
+    if (raw) return restoreSettings(d, JSON.parse(raw));
   } catch {
     // Storage unavailable: use defaults.
   }
@@ -119,6 +114,32 @@ const SHADOW: Record<ShadowQuality, [number, number]> = {
   high: [3072, 96],
   ultra: [4096, 128],
 };
+
+/** Browser storage can outlive several editions of the settings menu. Read
+ * each preference independently so one obsolete value cannot prevent startup. */
+export function restoreSettings(defaults: Settings, data: unknown): Settings {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return defaults;
+  const saved = data as Record<string,unknown>;
+  const next = { ...defaults, keys: sanitize(saved.keys) };
+  for (const key of Object.keys(defaults) as (keyof Settings)[]) {
+    if (typeof defaults[key] === 'boolean' && typeof saved[key] === 'boolean')
+      Object.assign(next, { [key]:saved[key] });
+  }
+  if (typeof saved.shadows === 'string' && Object.hasOwn(SHADOW, saved.shadows)) next.shadows = saved.shadows as ShadowQuality;
+  if (saved.shadows === false) next.shadows = 'off';
+  // Preserve hand-tuned settings saved before the performance switch existed.
+  if (saved.autoQuality === false && saved.performanceMode === undefined) next.performanceMode = false;
+  const ranges = {
+    renderScale:[0.4,1], renderDistance:[4,24], fov:[55,110], sensitivity:[0.2,3],
+    stickSensitivity:[0.3,2.5], touchSensitivity:[0.3,3], dayMinutes:[2,60], volume:[0,1], music:[0,1],
+  };
+  for (const key of Object.keys(ranges) as (keyof typeof ranges)[]) {
+    const value = saved[key], [lo,hi] = ranges[key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+    next[key] = Math.max(lo,Math.min(hi,key === 'renderDistance' ? Math.round(value) : value));
+  }
+  return next;
+}
 
 export function toRenderSettings(s: Settings): RenderSettings {
   const [res, dist] = SHADOW[s.shadows];

@@ -340,8 +340,10 @@ export class GameHost {
     const { fixed, ...sp } = startSpawn(def, seed, cfg);
     gw.update([sp], CORE, Infinity);
     const ground = fixed ? null : groundSpawn(w, registry, (x, z) => this.sim.surfaceY(x, z), sp.x, sp.z);
-    this.sim.spawn = { ...sp, ...ground };
-    me.place(this.sim.spawn.x, this.sim.spawn.y, this.sim.spawn.z, sp.yaw);
+    const pitch = def.world?.spawnPitch;
+    this.sim.spawn = { ...sp, ...ground, ...(pitch !== undefined && Number.isFinite(pitch) ?
+      { pitch: Math.min(Math.PI * .5, Math.max(-Math.PI * .5, pitch)) } : {}) };
+    me.place(this.sim.spawn.x, this.sim.spawn.y, this.sim.spawn.z, sp.yaw, this.sim.spawn.pitch);
     if (o.fov) me.cam.fov = o.fov;
     w.set_frozen(me.slot, true);
     this.events.push({ t: 'ready' });

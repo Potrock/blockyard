@@ -183,7 +183,11 @@ export default async function accounts() {
     await until('his connection closes', () => z.closed?.code === 4003);
     check(store.data().get(`$player:${zedId}:hearts`) === undefined && accounts.get(zedId) === null, 'and everything kept for him is gone');
     check(!accounts.nameHeld('Zed'), 'his name is free again');
-    for (const c of [n, g, e]) c.close();
+    // Keep the signed-in public socket open as the server shuts down. Its
+    // activity cleanup needs a live database even after the HTTP server stops.
+    for (const c of [g, e]) c.close();
+    await Promise.all([srv.close(), srv.close()]);
+    await until('the server closes the signed-in player', () => !!n.closed);
     console.log('  Discord sign-in (stood in for) · sessions · /me for the site only · playing as the account from the site only · guests off account names · renaming · signing out · deleting');
   } catch (err) {
     console.log(logs.slice(-20).join('\n'));

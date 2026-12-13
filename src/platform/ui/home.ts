@@ -1,17 +1,20 @@
 import { ChevronLeft, ChevronRight, createElement, LockKeyhole, Play, Plus, Search, UsersRound, X, type IconNode } from 'lucide';
 import { h } from './dom';
 import { AccountCorner } from './account';
+import { FriendFeed } from './friend-feed';
+import { GamePicks } from './game-picks';
+import type { Destination, SocialSummary } from '../community';
 import { Profile, tally, type Earned } from './profile';
-import { Locker, setGameNames, type Look } from './locker';
-import { characterView } from './characterview';
+import type { Locker, Look } from './locker';
 import { avatarCode, avatarLook, parseAvatar, presetAvatar } from '../avatar';
 import { WearCatalog, cosmeticGame } from '../client/wear';
 import type { GameMeta } from '../api/types';
 import { hintChips, keyHints, type GameControls } from './controls';
-import { MyGamesPanel } from './mygames';
+import type { MyGamesPanel } from './mygames';
 import { LibraryPanel, type LibraryState } from './library';
 import { notePlayed, recentGames } from './recent';
-import { GameShelf, genres } from './shelf';
+import { GameShelf, cardSource, genres } from './shelf';
+import { hintGames } from './game-hints';
 import { PREVIEW_ID, type PackageEntry } from '../package/link';
 
 /** Playing on a game server: the home page asks for a name, and says who's on. */
@@ -24,6 +27,7 @@ export interface OnlineOptions {
   room: string | null;
   /** A game with rooms of players' own: start one (`true`), or go back to the public game. */
   onRoom?: (own: boolean) => void;
+  onVisit?: (destination: Destination) => void;
 }
 
 const icon = (shape: IconNode) => createElement(shape, { 'aria-hidden': 'true' });
@@ -86,7 +90,16 @@ export class TitleScreen implements HomeScreen {
   private launch: HTMLButtonElement;
   private privateRoom: HTMLButtonElement;
   private friends: HTMLButtonElement;
+  private friendCount = h('b.home-friend-count', { hidden: true, 'aria-hidden': 'true' });
+  private invitation = h('div.home-invitation', { hidden: true, role: 'status' });
+  private feed = new FriendFeed((s) => this.social(s), () => this.community?.refreshSoon());
+  private arriving?: Destination;
+  private picks = new GamePicks((choices) => {
+    this.shelf.mark(choices.saved);
+    if (this.library.open) this.library.update(this.libraryState());
+  }, (label) => { this.notice.textContent = label; });
   private cover: HTMLElement;
+  private upgradeCover = '';
   private kicker: HTMLElement;
   private heading: HTMLElement;
   private tagline: HTMLElement;
@@ -104,20 +117,19 @@ export class TitleScreen implements HomeScreen {
   /** The game on show's achievements (how many, how many earned): opens the profile. */
   private feats: HTMLElement;
   private profile: Profile;
-  private locker: Locker;
+  private locker?: Locker;
   private community?: import('./community').CommunityPanel;
   private studio?: import('../studio/editor').Studio;
   /** An uploaded game needs the final Play button's position to receive its own click. */
   onPlayBounds?: () => void;
   readonly covered = true;
   /** An uploader's games (the account menu's "Your games"). */
-  private mygames = new MyGamesPanel();
+  private mygames?: MyGamesPanel;
   private library = new LibraryPanel();
   private players: ReadonlyMap<string, number> | null = null;
   /** Under an uploaded game: report it. */
   private report = h('div.home-report');
   private createButton: HTMLButtonElement;
-  private studioTarget = new URL(location.href).searchParams.get('studio') ?? '';
   private askedDirectory = new URL(location.href).searchParams.has('directory');
   /**
    * Games the server hosts built (uploaded) and lists, which the page wasn't built with: they've
@@ -132,6 +144,7 @@ export class TitleScreen implements HomeScreen {
   private owned: string[] = [];
   /** Their face, beside the name: opens the locker. */
   private face = h('canvas.home-face') as HTMLCanvasElement;
+  private faceQueued = false;
   /** What the player has earned, as last asked (null: a guest, or not asked yet). */
   private earned: Earned | null = null;
   private fill: HTMLElement;
@@ -142,7 +155,9 @@ export class TitleScreen implements HomeScreen {
   private poll?: AbortController;
   private game: HomeGame | null = null;
   private selected = '';
-  /** A game picked while the last one's connection is still opening. */
+  /** A fresh choice can stop a slow connection before it starts generating the old world. */
+  onOpeningPick: ((id: string) => void) | null = null;
+  /** A game picked during a step that has to finish before we can hand over the renderer. */
   private pending: string | null = null;
   /** Who's in the room on show (a room of a player's own), as last said. */
   private here: string | null = null;
@@ -152,6 +167,7 @@ export class TitleScreen implements HomeScreen {
     private games: GameMeta[],
     /** A preview can use a community game's details without adding it to the shelf. */
     private lookup: (id: string) => GameMeta | undefined,
+    private openingServer?: string,
   ) {
     this.cover = h('div.home-cover');
     this.kicker = h('div.home-kicker');
@@ -169,42 +185,38 @@ export class TitleScreen implements HomeScreen {
     this.account = new AccountCorner(() => this.nameInput.value.trim());
     this.account.onSay = (text) => { this.notice.textContent = text; };
     this.account.onChange = (me) => {
+      if (this.community && this.community.account !== me?.id) {
+        this.community.dispose();
+        this.community = undefined;
+      }
+      // A direct Studio visit needs the creator's look and permissions.
+      // The hub starts the social feed and discovery when it becomes visible.
+      if (this.selected) {
+        this.feed.watch(this.account.server, me?.id, !this.root.classList.contains('hidden'));
+        if (this.account.server) this.picks.use(this.account.server, me?.id);
+        void this.refreshEarned();
+      }
       this.friends.disabled = false;
       if (me) this.nameInput.value = me.name;
       this.guest.classList.toggle('hidden', !!me || !this.game?.online);
-      void this.refreshEarned();
       void this.refreshLook();
+    };
+    this.account.onUploader = http => {
+      if (this.studio?.root.open) this.studio.setUpload((zip, name) => void this.openMyGames(http, { zip, name }));
     };
     this.profile = new Profile(games);
     this.profile.onSignIn = () => this.account.signIn();
-    this.account.onCommunity = async () => {
-      if (!this.account.server) return;
-      if (!this.account.me) return this.account.showSignIn();
-      const { CommunityPanel } = await import('./community');
-      this.community ??= new CommunityPanel(this.account.server);
-      if (!this.root.classList.contains('hidden')) this.community.show(this.selected);
-    };
+    this.account.onCommunity = () => void this.openCommunity();
     this.account.onProfile = () => this.openProfile();
     this.feats = h('button.home-feats.hidden', { onclick: () => this.openProfile(this.game?.current) });
     this.catalog = new WearCatalog(games, async (id) => {
       const meta = this.lookup(id) ?? (this.http ? await cosmeticGame(this.http, id) : null);
-      if (meta) {
-        this.earnedGames.set(id, meta);
-        setGameNames([...this.earnedGames.values(), ...this.games]);
-      }
+      if (meta) this.earnedGames.set(id, meta);
       return meta;
     });
-    setGameNames(games);
     this.look = localLook();
-    this.locker = new Locker(this.catalog.items, () => {
-      const current = this.game && this.lookup(this.game.current);
-      return current && !this.games.some((g) => g.id === current.id) ? [current, ...this.games] : this.games;
-    });
-    this.locker.onSignIn = () => this.account.signIn();
-    this.locker.onSave = (look) => void this.saveLook(look);
-    this.account.onLocker = () => this.openLocker();
-    this.account.onGames = () => this.account.server && this.mygames.show(this.account.server);
-    this.mygames.onOpen = (id) => this.game?.onPick(id);
+    this.account.onLocker = () => void this.openLocker();
+    this.account.onGames = () => this.account.server && void this.openMyGames(this.account.server);
     this.library.onPick = (id, publicGame) => {
       const online = this.game?.online;
       if (publicGame && online?.room && online.game === id) online.onRoom?.(false);
@@ -214,36 +226,13 @@ export class TitleScreen implements HomeScreen {
     this.guest = h('div.home-guest.hidden', {}, 'Guest rewards last this visit. ', signIn, ' to keep them. ', h('a.home-guest-privacy', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy'));
     const faceButton = h('button.home-face-button', { onclick: () => this.openLocker(), title: 'Your look', 'aria-label': 'Your look' }, this.face);
     this.actions = h('div.home-actions', {}, faceButton, h('label.home-name', {}, h('span', {}, 'Playing as'), this.nameInput));
-    // The face once the page is up: its renderer (a WebGL context of its own, a room's light, its
-    // shaders) takes a moment to make, which the page and the game loading behind it don't wait for.
-    const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 80));
-    idle(() => this.drawFace(), { timeout: 2000 });
     this.rooms = h('div.home-rooms');
     this.hints = h('div.home-hints');
     this.shelf = new GameShelf((id) => this.pick(id), () => this.openDirectory());
     this.online = h('button.home-online', { onclick: () => this.openDirectory('live'), 'aria-haspopup': 'dialog' });
     const create = h<'button'>('button.home-create', {
       'aria-label': 'Create a game', title: 'Create a game', 'aria-haspopup': 'dialog',
-      onclick: async () => {
-        create.disabled = true;
-        try {
-          if (!this.studio) {
-            const { Studio } = await import('../studio/editor');
-            this.studio = new Studio(() => this.account.signIn());
-            this.root.append(this.studio.root);
-          }
-          const http = this.account.server;
-          if (!this.root.classList.contains('hidden')) {
-            this.studio.show(this.look.avatar, http && this.account.uploader
-              ? (zip, name) => this.mygames.show(http, { zip, name }) : undefined, http ?? undefined, this.studioTarget || undefined);
-            this.studioTarget = '';
-          }
-        } catch {
-          this.notice.textContent = 'Studio could not open. Please try again.';
-        } finally {
-          create.disabled = false;
-        }
-      },
+      onclick: () => void this.openStudio(),
     }, icon(Plus), h('span', {}, 'Create'));
     this.createButton = create;
     const browse = h('button.home-browse', {
@@ -252,7 +241,7 @@ export class TitleScreen implements HomeScreen {
     }, icon(Search), h('span', {}, 'Find a game'), h('kbd', {}, '/'));
     this.friends = h<'button'>('button.home-friends', {
       disabled: true, title: 'Friends', 'aria-label': 'Friends', onclick: () => this.account.onCommunity?.(),
-    }, icon(UsersRound), h('span', {}, 'Friends'));
+    }, icon(UsersRound), h('span', {}, 'Friends'), this.friendCount);
     const top = h('header.home-top', {}, h('img.home-brand', { src: '/blockyard.svg', alt: 'Blockyard' }),
       browse, create, this.friends, this.account.root);
 
@@ -275,17 +264,17 @@ export class TitleScreen implements HomeScreen {
       },
     }, icon(step < 0 ? ChevronLeft : ChevronRight));
     this.hero = h('div.home-about', {}, this.kicker, this.heading, this.tagline,
-      h('div.home-buttons', {}, this.launch, this.privateRoom), this.notice);
+      h('div.home-buttons', {}, this.launch, this.privateRoom, this.picks.save), this.notice);
     const feature = h('section.home-hero', { 'aria-label': 'Featured game' }, this.cover, this.hero,
       h('div.home-arrows', {}, arrow(-1, 'Previous game'), arrow(1, 'Next game')));
-    this.page.append(h('div.home-content', {}, top, h('main', {}, feature, this.shelf.root),
+    this.page.append(h('div.home-content', {}, top, this.invitation, h('main', {}, feature, this.shelf.root),
       h('footer.home-footer', {}, this.online, h('button', { onclick: () => this.openDirectory('community') }, 'Community games'),
         h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy'), homeScreenTip())));
 
     const close = h('button.home-close', { 'aria-label': 'Close', autofocus: true, onclick: () => this.join.close() }, icon(X));
     const panel = h('div.home-join-panel', {},
       h('header', {}, this.joinTitle, close), this.poster, this.actions, this.rooms, this.status,
-      this.button, this.guest, this.feats, this.hints, this.report);
+      this.button, this.guest, this.picks.rating, this.feats, this.hints, this.report);
     this.join.append(panel);
     this.join.addEventListener('click', (e) => { if (e.target === this.join) this.join.close(); });
     this.join.addEventListener('keydown', (e) => {
@@ -305,22 +294,119 @@ export class TitleScreen implements HomeScreen {
       this.page,
       this.join,
       this.profile.root,
-      this.locker.root,
-      this.mygames.root,
       this.library.root,
     );
     window.addEventListener('keydown', (e) => {
-      if (e.key !== '/' || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (this.root.classList.contains('hidden') || this.profile.open || this.community?.root.open || this.locker.open || this.mygames.open || this.studio?.root.open || this.join.open || this.library.root.open) return;
+      if (!this.selected || e.key !== '/' || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.root.classList.contains('hidden') || this.profile.open || this.community?.root.open || this.locker?.open || this.mygames?.open || this.studio?.root.open || this.join.open || this.library.root.open) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       e.preventDefault();
       this.openDirectory();
     });
-    this.shelf.listGames(this.games);
+    hintGames(this.root, () => this.ready ? this.selected : null);
     parent.append(this.root);
   }
 
+  private async openStudio(target?: string) {
+    if (this.createButton.disabled) return;
+    this.createButton.disabled = true;
+    if (this.openingServer && !this.account.server) this.account.use(this.openingServer);
+    try {
+      if (!this.studio) {
+        const { Studio } = await import('../studio/editor');
+        this.studio = new Studio(() => this.account.signIn());
+        this.root.append(this.studio.root);
+      }
+      const http = this.account.server;
+      if (!this.root.classList.contains('hidden')) {
+        this.studio.show(this.look.avatar, http && this.account.uploader
+          ? (zip, name) => void this.openMyGames(http, { zip, name }) : undefined, http ?? undefined, target);
+      }
+    } catch {
+      this.notice.textContent = 'Studio could not open. Please try again.';
+    } finally {
+      this.createButton.disabled = false;
+    }
+  }
+
+  async startInStudio(target: string) {
+    const loading = h('div.home-studio-start', { role: 'status' }, 'Opening Studio…');
+    this.root.append(loading);
+    this.page.inert = true;
+    this.page.style.display = 'none';
+    try {
+      await this.openStudio(target === 'local' ? undefined : target);
+      const dialog = this.studio?.root;
+      if (dialog?.open) await new Promise<void>(done => dialog.addEventListener('close', () => done(), { once: true }));
+    } finally {
+      loading.remove();
+      this.page.style.removeProperty('display');
+      this.page.inert = false;
+      const url = new URL(location.href);
+      url.searchParams.delete('studio');
+      history.replaceState(history.state, '', url);
+    }
+  }
+
+  /** A static build without an attached game server still supports local
+   * projects, model editing, imports and downloads. */
+  local(id: string) {
+    this.root.classList.add('local');
+    this.feature(id);
+    this.launch.replaceChildren(icon(Plus), 'Open Studio');
+    this.privateRoom.hidden = this.friends.hidden = this.account.root.hidden = true;
+    this.online.hidden = true;
+    this.onOpeningPick = next => this.local(next);
+    this.notice.textContent = 'Local Studio is available. Connect a game server to play or host a game.';
+  }
+
+  private async openCommunity(tab: 'Friends' | 'Party' = 'Friends') {
+    const server = this.account.server;
+    if (!server) return;
+    const id = this.account.me?.id;
+    if (!id) return this.account.showSignIn();
+    const { CommunityPanel } = await import('./community');
+    if (id !== this.account.me?.id || server !== this.account.server || this.root.classList.contains('hidden')) return;
+    this.community ??= new CommunityPanel(server, id, (to) => this.visit(to), (key) => this.lookup(key)?.title ?? key);
+    this.community.show(this.selected, tab);
+  }
+
+  private social(s?: SocialSummary) {
+    const requests = (s?.requests ?? 0) + Number(!!s?.invitation);
+    const count = requests || s?.online || 0;
+    this.friendCount.hidden = !count;
+    this.friendCount.textContent = count > 99 ? '99+' : String(count);
+    this.friendCount.classList.toggle('waiting', !!requests);
+    const hint = !s ? 'Friends' : requests ? `${requests} friend requests and invites` :
+      `${s.online} friends online · ${s.playing} playing`;
+    this.friends.title = hint;
+    this.friends.setAttribute('aria-description', hint);
+    this.invitation.hidden = !s?.invitation && !s?.party;
+    this.invitation.replaceChildren();
+    if (!s || this.invitation.hidden) return;
+    const party = s.party;
+    const title = party && !s.invitation ?
+      `Your party · ${party.members}/${party.matched ? 2 : 4} · ${this.lookup(party.game)?.title ?? party.game}` :
+      s.invitation + ' invited you to a party';
+    this.invitation.append(icon(UsersRound), h('strong', {}, title),
+      h('button', { onclick: () => void this.openCommunity('Party') }, s.invitation ? 'View invite' : 'Open party'));
+  }
+
+  private visit(to: Destination) {
+    const online = this.game?.online;
+    if (!online?.onVisit) return false;
+    const current = Number(new URL(location.href).searchParams.get('shard')) || 1;
+    if (online.game === to.game && online.room === (to.room ?? null) && (!to.shard || to.shard === current)) {
+      this.openJoin();
+    } else {
+      this.arriving = to;
+      online.onVisit(to);
+    }
+    return true;
+  }
+
   private openJoin() {
+    if (this.root.classList.contains('local')) return this.createButton.click();
     if (this.game?.current === '') return this.pick(this.selected);
     if (this.join.open) return;
     // A native modal would block the trusted pointer event that must reach an uploaded game's frame.
@@ -330,12 +416,14 @@ export class TitleScreen implements HomeScreen {
     } else this.join.showModal();
     this.join.scrollTop = 0;
     this.onPlayBounds?.();
+    this.drawFace();
   }
 
   private pick(id: string) {
     this.page.scrollTop = 0;
     if (this.shelf.root.contains(document.activeElement)) this.launch.focus({ preventScroll: true });
     if (!this.game) {
+      if (this.onOpeningPick) return this.onOpeningPick(id);
       this.pending = id;
       this.feature(id);
     } else if (id !== this.game.current) this.game.onPick(id);
@@ -351,6 +439,8 @@ export class TitleScreen implements HomeScreen {
     this.actions.querySelector('.home-name')?.classList.toggle('hidden', !g.online);
     if (this.http) {
       this.account.use(this.http);
+      if (this.account.loaded && !g.quiet) this.picks.use(this.http, this.account.me?.id);
+      this.feed.watch(this.http, this.account.me?.id, !g.quiet);
       this.friends.disabled = !this.account.loaded;
       this.library.connected(this.http);
     }
@@ -364,10 +454,16 @@ export class TitleScreen implements HomeScreen {
     this.poll?.abort();
     if (g.online) this.watchCounts(g.online);
     this.renderReport(g);
-    if (this.studioTarget !== 'connect' && !PREVIEW_ID.test(this.studioTarget)) this.studioTarget = '';
-    if (!g.quiet && g.online && this.studioTarget) {
-      this.createButton.click();
-    } else if (!g.quiet && this.askedDirectory && g.online) {
+    if (this.arriving) {
+      const to = this.arriving;
+      this.arriving = undefined;
+      if (g.current === to.game && !g.quiet && g.online?.room === (to.room ?? null)) {
+        this.openJoin();
+        if (to.shard && to.shard !== (Number(new URL(location.href).searchParams.get('shard')) || 1))
+          this.notice.textContent = 'Your friend’s room filled up. You’re in another public room.';
+      }
+    }
+    if (!g.quiet && this.askedDirectory && g.online) {
       this.askedDirectory = false;
       // A link shared after choosing a game should open that game directly.
       const url = new URL(location.href);
@@ -383,7 +479,7 @@ export class TitleScreen implements HomeScreen {
   }
 
   private libraryState(): LibraryState {
-    return { games: this.games, current: this.selected, players: this.players, recent: recentGames(), earned: this.earned };
+    return { games: this.games, current: this.selected, players: this.players, recent: recentGames(), earned: this.earned, discovery: this.picks.data };
   }
 
   private openDirectory(view: 'all' | 'live' | 'community' = 'all') {
@@ -419,6 +515,25 @@ export class TitleScreen implements HomeScreen {
       text.addEventListener('keydown', (e) => e.stopPropagation());
     };
     this.report.append(open);
+    if (PREVIEW_ID.test(id) || !this.http) return;
+    void fetch(this.http + '/g/' + id + '/remix', { signal: AbortSignal.timeout(6000) }).then(async (response) => {
+      if (!response.ok) return;
+      const data: { shared?: import('../remix').RemixListing; origin?: import('../remix').RemixCredit } = await response.json();
+      if (!this.report.contains(open)) return;
+      if (data.shared?.game === id) {
+        const snapshot = data.shared.snapshot;
+        this.report.prepend(h('button.home-remix', { type:'button', onclick: () => {
+          const url = new URL(location.href);
+          url.searchParams.set('studio','remix');
+          url.searchParams.set('from',id);
+          url.searchParams.set('snapshot',snapshot);
+          history.replaceState(history.state,'',url);
+          this.join.close();
+          void this.openStudio('remix');
+        } },'Remix in Studio'));
+      }
+      if (data.origin) this.report.append(h('span.home-credit', {}, 'Remixed from ' + data.origin.title + ' by ' + data.origin.creator));
+    }).catch(() => {});
   }
 
   /** Ask again what the player has earned (signed in), and show it. */
@@ -451,14 +566,46 @@ export class TitleScreen implements HomeScreen {
     if (!kept || ticket !== this.lookRequest) return;
     this.owned = Object.keys(kept.owned);
     this.look = { avatar: parseAvatar(kept.avatar) ?? this.look.avatar, wear: kept.wear };
+    if (this.studio?.root.open) this.studio.setAvatar(this.look.avatar);
     this.drawFace();
     await this.catalog.include(this.owned);
     if (ticket !== this.lookRequest) return;
-    this.locker.updateOwned(this.owned);
+    this.locker?.updateOwned(this.owned);
     this.drawFace();
   }
 
-  private openLocker() {
+  private async openMyGames(server: string, draft?: { zip: Uint8Array; name: string }) {
+    const id = this.account.me?.id;
+    const panel = await import('./mygames').catch(() => null);
+    if (id !== this.account.me?.id || server !== this.account.server || this.root.classList.contains('hidden')) return;
+    if (!panel) {
+      this.notice.textContent = 'Could not load Your games. Please try again.';
+      return;
+    }
+    if (!this.mygames) {
+      this.mygames = new panel.MyGamesPanel();
+      this.mygames.onOpen = (key) => this.game?.onPick(key);
+      this.root.append(this.mygames.root);
+    }
+    this.mygames.show(server, draft);
+  }
+
+  private async openLocker() {
+    const panel = await import('./locker').catch(() => null);
+    if (this.root.classList.contains('hidden')) return;
+    if (!panel) {
+      this.notice.textContent = 'Could not load the Locker. Please try again.';
+      return;
+    }
+    if (!this.locker) {
+      this.locker = new panel.Locker(this.catalog.items, () => {
+        const current = this.game && this.lookup(this.game.current);
+        return current && !this.games.some((g) => g.id === current.id) ? [current, ...this.games] : this.games;
+      }, (id) => this.lookup(id)?.title ?? this.earnedGames.get(id)?.title ?? id);
+      this.locker.onSignIn = () => this.account.signIn();
+      this.locker.onSave = (look) => void this.saveLook(look);
+      this.root.append(this.locker.root);
+    }
     this.join.close();
     this.locker.show(this.look, { signedIn: !!this.account.me, owned: this.owned, name: this.nameInput.value.trim() || this.account.me?.name || 'You' });
   }
@@ -474,9 +621,21 @@ export class TitleScreen implements HomeScreen {
   }
 
   private drawFace() {
-    const hat = this.look.wear.map((id) => this.catalog.get(id)).find((c) => c?.slot === 'hat');
-    this.face.width = this.face.height = 96;
-    characterView().draw(this.face, avatarLook(this.look.avatar), hat ? [hat] : [], { face: true });
+    // The portrait has its own WebGL context. Only open it for a visible
+    // dialog and read the latest look after the dialog itself has painted.
+    if (!this.join.open || this.faceQueued) return;
+    this.faceQueued = true;
+    const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 80));
+    idle(async () => {
+      const portrait = this.join.open ? await import('./characterview').catch(() => null) : null;
+      this.faceQueued = false;
+      if (!portrait || !this.join.open || this.root.classList.contains('hidden')) return;
+      const game = this.lookup(this.selected);
+      const canWearHat = game?.cosmeticSlots?.includes('hat') ?? true;
+      const hat = canWearHat && this.look.wear.map((id) => this.catalog.get(id)).find((c) => c?.slot === 'hat');
+      this.face.width = this.face.height = 96;
+      portrait.characterView().draw(this.face, avatarLook(this.look.avatar, game?.uniform), hat ? [hat] : [], { face: true });
+    }, { timeout: 1000 });
   }
 
   /** Their avatar's code, to play in (a signed-in player's account's is used anyway). */
@@ -502,8 +661,11 @@ export class TitleScreen implements HomeScreen {
 
   /** The game on show, loading: its name, pitch, colour and cover, and its card picked on the shelf. */
   private feature(id: string, title?: string, quiet = false) {
+    if (!this.selected) this.shelf.listGames(this.games);
     const changed = this.selected !== id;
+    const switching = changed && !!this.selected;
     this.selected = id;
+    this.picks.select(id);
     const entry = this.lookup(id);
     this.title = entry?.title ?? title ?? 'the game';
     this.root.style.setProperty('--game', entry?.accent ?? '#7fd46b');
@@ -513,15 +675,21 @@ export class TitleScreen implements HomeScreen {
     if (changed) this.join.close();
     if (!quiet) this.root.classList.remove('hidden');
     this.root.classList.remove('ready');
-    if (changed && !quiet) {
-      this.hero.classList.remove('swap');
-      void this.hero.offsetWidth;
-      this.hero.classList.add('swap');
+    if (changed && !quiet && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // Restart the entrance without forcing layout of the whole library.
+      this.hero.animate([{ opacity: 0.55, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
+        duration: 220, easing: 'ease-out',
+      });
     }
     this.ready = false;
-    this.cover.style.backgroundImage = entry?.cover ? `url("${entry.cover}")` : '';
-    this.poster.hidden = !entry?.cover;
-    this.poster.style.backgroundImage = this.cover.style.backgroundImage;
+    // On a switch, show the picture the player just clicked. Leave bandwidth
+    // for the new game before requesting a larger copy. A room welcome may
+    // feature the same game again while it's still loading.
+    const full = entry?.cover;
+    const image = full && (switching || (!changed && this.upgradeCover)) ? cardSource(full) : full;
+    this.upgradeCover = full && image !== full ? full : '';
+    this.poster.hidden = !image;
+    this.poster.style.backgroundImage = this.cover.style.backgroundImage = image ? `url("${image}")` : '';
     this.heading.textContent = this.joinTitle.textContent = this.title;
     this.tagline.textContent = entry?.tagline ?? '';
     this.renderFeats(id);
@@ -537,8 +705,8 @@ export class TitleScreen implements HomeScreen {
     this.games.push(...more);
     // What may be worn and the games' names include theirs (the same map the locker has).
     this.catalog.add(more);
-    setGameNames([...this.earnedGames.values(), ...this.games]);
     this.shelf.listGames(this.games);
+    this.shelf.mark(this.picks.data.saved);
   }
 
   /**
@@ -712,6 +880,13 @@ export class TitleScreen implements HomeScreen {
     this.fill.style.width = '100%';
     this.label.textContent = 'Play';
     this.root.classList.add('ready');
+    if (this.upgradeCover) {
+      // Keep the preview underneath while the larger cover downloads.
+      this.poster.style.backgroundImage = this.cover.style.backgroundImage =
+        `url("${this.upgradeCover}"), ${this.cover.style.backgroundImage}`;
+      this.upgradeCover = '';
+    }
+    this.drawFace();
   }
 
   /** The game couldn't start (say, its server is down): say so; another can still be picked. */
@@ -722,6 +897,9 @@ export class TitleScreen implements HomeScreen {
       return onPick(next);
     }
     // Any game may be picked again, this one included (its public game).
+    this.ready = false;
+    this.button.disabled = true;
+    this.root.classList.remove('ready');
     this.game = { current: '', onPlay: () => {}, onPick };
     this.root.classList.remove('hidden');
     this.join.close();
@@ -775,6 +953,8 @@ export class TitleScreen implements HomeScreen {
   /** Playing: the page fades away (it comes back with `show`). */
   hide() {
     this.poll?.abort();
+    this.feed.watch(this.account.server, this.account.me?.id, false);
+    this.picks.played();
     this.library.close();
     this.join.close();
     this.root.classList.add('hidden');

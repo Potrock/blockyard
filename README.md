@@ -30,13 +30,18 @@
 
 ## What it is
 
-- **Fourteen built-in games, free in the browser.** Pick up a game of basketball or hockey, build a world, or take on a co-op arena. Play alone with bots or with friends, in public matches or a room of your own.
+- **Thirteen built-in games, free in the browser.** Pick up a game of basketball or hockey, build a world, or take on a co-op arena. Play alone with bots or with friends, in public matches or a room of your own.
 - **A platform, not just a game.** The engine already has the world: endless procedural terrain, lighting, physics, entities, items, guns, vehicles, combat, audio, HUD and menus. A game only describes its rules and content, and imports nothing but `@platform`.
 - **Multiplayer built in.** Every game runs on an authoritative game server. Each screen predicts its own movement, and shots are lag-compensated, so what you aim at is what you hit.
 - **One character across games.** Make an avatar in the Locker, try it in different games' outfits and wear the rewards you earn. Guests keep an avatar in this browser. Signing in saves it, progress, achievements and cosmetics to your account.
 - **Create on the website.** [Blockyard Studio](docs/STUDIO.md) has game templates, an interactive 3D scene editor, an outfit designer and a TypeScript editor. [Open Lantern Square](docs/CREATORS.md) to try a working puzzle with the shared characters, or [edit a live draft](docs/REMOTE.md) from another device.
 - **Play together.** Open **Community** from your account to add friends, make a party, join voice, find a match or browse creator listings for virtual credits.
-- **Art made in code.** Block textures, characters, item sprites and sounds are generated in code. Games can also bring their own GLB models.
+- **Share a playable scene.** Try [Tidekeeper crossing](docs/ASSETS.md#share-a-playable-prefab) in Studio or through MCP. Edit the character, conversation and timed gate, then export them as one reusable pack.
+- **Animate a character.** [Clover’s air mail](docs/ASSETS.md#try-a-delivery-quest) includes an owl, a lighthouse and a two-player delivery quest. [Model Studio](docs/MODELS.md#animate-a-character) lets you sculpt a new character, animate its parts and export it as a GLB.
+- **Make a Locker reward.** [Fit a wearable](docs/REWARDS.md) from an installed design in Studio or through MCP. Preview it on different builds, check its distant mesh and let players keep it across games.
+- **Bring your own art.** Import original GLB models, design voxel props and share [asset packs](docs/ASSETS.md) with your coding assistant through MCP. The optional [art guide](docs/ART.md) covers avatar scale, silhouettes, lighting and materials.
+
+- **Start from a shared release.** [Remix a game](docs/REMIX.md) in Studio or over MCP. You get an independent draft with credit for the original creator. Authors can also share [model packs](docs/ASSETS.md#share-or-acquire-a-pack) and check [release analytics](docs/CREATORS.md#game-analytics).
 
 ## Games
 
@@ -61,11 +66,10 @@ Choose **Browse games** on the home page or press `/`. Search for a title, sport
   <tr>
     <td align="center"><a href="https://blockyard.gg/?game=blockjam"><img src="src/games/blockjam/cover.webp" alt="Block Jam"></a><br><b>Block Jam</b></td>
     <td align="center"><a href="https://blockyard.gg/?game=blockice"><img src="src/games/blockice/cover.webp" alt="Block Ice"></a><br><b>Block Ice</b></td>
-    <td align="center"><a href="https://blockyard.gg/?game=blocktaceous"><img src="src/games/blocktaceous/cover.webp" alt="Blocktaceous"></a><br><b>Blocktaceous</b></td>
+    <td align="center"><a href="https://blockyard.gg/?game=heart-hunt"><img src="src/games/heart-hunt/cover.webp" alt="Heart Hunt"></a><br><b>Heart Hunt</b></td>
   </tr>
   <tr>
-    <td align="center"><a href="https://blockyard.gg/?game=sunwake"><img src="src/games/sunwake/cover.webp" alt="Sunwake Isles"></a><br><b>Sunwake Isles</b></td>
-    <td align="center"><a href="https://blockyard.gg/?game=heart-hunt"><img src="src/games/heart-hunt/cover.webp" alt="Heart Hunt"></a><br><b>Heart Hunt</b></td>
+    <td align="center" colspan="3"><a href="docs/VOYAGE.md"><img src="src/games/sunwake/cover.webp" alt="Sunwake Isles" width="60%"></a><br><b>Sunwake Isles</b></td>
   </tr>
 </table>
 
@@ -82,8 +86,7 @@ Choose **Browse games** on the home page or press `/`. Search for a title, sport
 | **[Blockyard Links](https://blockyard.gg/?game=golf)** | Eighteen holes of parkland golf, par 72, with a cart to drive round them. Swing with the mouse: pull back for power, then swing up through the ball, and the stroke's line pushes, pulls, hooks or slices it. The ball flies with real drag, lift and wind, digs into soft turf and rolls down sloping greens into a real cup (lip-outs included). Everyone plays their own round on the same course. |
 | **[Sky Obby](https://blockyard.gg/?game=obby)** | Ten stages of parkour in the sky, with lava, crumbling sand, launch pads, blinking platforms and cannons. Each player runs on their own clock, and best times go on a leaderboard. |
 | **[Sandbox](https://blockyard.gg/?game=sandbox)** | Creative building in an endless world, which the server keeps. |
-| **[Blocktaceous](https://blockyard.gg/?game=blocktaceous)** | Dinosaur survival on an island 6.6 km across: beaches, jungle, giant redwoods, swamp, red mesas, a snowy range and a volcano. Wash up with nothing, gather and craft, build a base that's yours, and mind your hunger, thirst and the weather. Sixteen prehistoric animals roam it, from dodos to a tyrannosaurus; knock one out or win its trust to tame it, then saddle it and ride (or fly a pteranodon). The server keeps the island, your survivor and your tames. |
-| **[Sunwake Isles](https://blockyard.gg/?game=sunwake)** | Set sail from the harbour with friends to restore six island beacons. Fish, salvage supplies, trade at the market and upgrade your boat. |
+| **[Sunwake Isles](docs/VOYAGE.md)** | A co-op sailing adventure with six beacons to restore, a harbour town, fishing, trading and ship upgrades. Create your own version from the Island Voyage starter. |
 | **[Heart Hunt](https://blockyard.gg/?game=heart-hunt)** | A gentle hunt for ten hidden hearts. At about 70 lines, it's the [tutorial game](docs/PLATFORM.md#hello-game). |
 
 Each game's controls are on the home page and in its pause menu (Escape), along with the settings and an invite link.
@@ -116,6 +119,8 @@ Each game's controls are on the home page and in its pause menu (Escape), along 
 </p>
 
 ## Make a game
+
+**Chat while you build.** In a saved **Live** project, open **Assistant**, copy the pairing prompt and paste it into your connected MCP client. You can [ask about selected code or scene objects](docs/REMOTE.md#chat-inside-studio), watch a playtest and compare changes in the same workspace.
 
 **Start in Codex or Claude Code.** Open **+ Create → Connect MCP**, copy the command for your editor and approve the connection in your browser. Ask your assistant to build a game and give you its Play and Studio links. Blockyard hosts passing builds automatically. Keep the preview open while you iterate. You decide when to publish. [Set up your editor](docs/REMOTE.md#connect-a-coding-assistant).
 
@@ -182,7 +187,7 @@ import { shared } from './shared';
 export default defineClient(shared);
 ```
 
-Then list it in `src/games/browser.ts` (its meta, and its client loaded on demand) and in `src/games/server.ts` (its server part), and open `?game=my-game`.
+Then list it in `src/games/browser.ts` (its meta, and its client loaded on demand) and in `src/games/rooms.ts` (its ID and server loader), and open `?game=my-game`.
 
 **[docs/PLATFORM.md](docs/PLATFORM.md) is the full guide.** It covers the world and custom blocks, players and multiplayer, items, guns, throwables, bots, vehicles, moving ships, glTF models, a game's own art and sound, saved data, achievements, cosmetics, the HUD, replays and headless testing. Ready-made systems such as survival building and shooter bots come as kits (`src/platform/kits`), which use the same public API as any game.
 
@@ -196,7 +201,7 @@ npm install
 npm run dev        # builds the wasm engine, then runs a local game server and Vite on http://localhost:5173
 ```
 
-`npm run dev` runs a game server in development mode on port 8787 (`--server-port` changes it, `--port` changes Vite's), and the page connects to it. In development mode:
+`npm run dev` runs a game server on localhost port 8787 (`--server-port` changes it, `--port` changes Vite's). The game server accepts `--bind` to select a listening address, for example `--bind 127.0.0.1`. Keep development tools on a trusted machine. Development mode includes the following features.
 
 - Cheats are on: press `/` or T for the command bar (`/give pike`, `/spawn zombie 3`, `/tp ~ ~10 ~`, `/time noon`, `/help`).
 - The development-only games and previews open by id (`?game=gallery`).
@@ -213,6 +218,12 @@ See [Running and debugging](docs/PLATFORM.md#running-and-debugging).
 | `npm run preview` | Serve the production bundle |
 | `npm run wasm` | Rebuild only the Rust engine (`engine/pkg`) |
 | `npm run typecheck` | TypeScript and the boundary check (games, kits and each side of the client/server split keep to their imports) |
+| `npm run bench:games` | [Measure hub switches, touch input and game frames](docs/PERFORMANCE.md) in Chrome after building the site and server |
+| `npm run test:studio` | Check creation, remote editing, guest play, invitations and a local release in Chrome. Add `-- --mobile` to exercise touch controls. |
+| `npm run test:studio -- --connect` | Check editable prompts, MCP browser consent, unsaved art previews and automatic hosting with a disposable account. Add `--mobile` for touch controls. |
+| `npm run test:load` | Run simultaneous guest sessions against compiled rooms on a disposable local server |
+| `npm run test:visibility` | Compare terrain and shadow rendering across 32 views on two graphics settings in Chrome |
+| `npm run bench:characters` | Measure the avatar builder and export appearance fingerprints |
 | `npm run test:engine` | Rust unit tests: generation, blueprints, meshing, lighting, culling, physics, entities, path-finding, textures |
 | `npm run test:headless` | Games in Node with no browser (`tests/headless`). Every game runs 30 s, a bot beats the Arena, bots play out a Bed Wars match, and several players share a real server |
 | `npm run server -- [games…]` | Host games (all by default, each at `ws://localhost:8787/<game>`). Options: `--port`, `--dev` (development mode), `--cheats`, `--seed 1234`, `--rooms 8` (local room limit, including public rooms, with one worker thread per room), `--room-size 16`, `--data dir` (worlds and players' data, in `data/<game>.sqlite`) and `--new` (fresh worlds) |
@@ -259,7 +270,7 @@ On a slower computer, open **Esc → Settings → Graphics → Performance mode*
 │ src/platform/runtime.ts the client: game loop, server link  │
 │ client/                   camera, entity/pickup/prop views, │
 │                           presenter (HUD/FX/audio calls)    │
-│ render/                   WebGL2 pipeline, first-person arm │
+│ render/                   WebGL2, WebGPU, first-person rig │
 │ audio/ fx/ ui/            synth SFX, effects, HUD, menus    │
 │ world/ workers/           chunk streaming, worker pool      │
 └─────────────── flat buffers / wasm-bindgen ─────────────────┘
@@ -293,14 +304,17 @@ On a slower computer, open **Esc → Settings → Graphics → Performance mode*
 
 **Entities.** Up to 160 bodies and 320 projectiles live in flat buffers in wasm memory. Each tick Rust steps all of them at once: substepped AABB physics against the voxel world, auto-step, knockback, separation, line of sight, and ballistic projectiles with hit detection. A 97×28×97 flow field toward the player is rebuilt four times a second. It handles walls, steps and drops, and every chasing mob steers down it. TypeScript runs the behaviours (state machines on the public `Entity` API).
 
-**Rendering (WebGL2 via three.js):**
+**Rendering with WebGL2 or WebGPU**
+
+The two renderers share the three.js scene, character rig and materials. WebGL2 is the default and is required at startup. Try the experimental native WebGPU path in **Settings → Graphics** with Performance mode off. See [renderer checks](docs/PERFORMANCE.md#native-webgpu) to compare them.
+
 - Physically based sky: Rayleigh, Mie and ozone single scattering with a multiple-scattering term, rendered into a small LUT that the sky, fog and reflections all sample.
 - Sun and moon, rotating stars, a Milky Way band, and procedural clouds that cast moving shadows.
 - Cascade-free stable shadow map (texel-snapped, rotated Poisson PCF) with normal-offset bias. Mobs, items and arrows cast shadows too.
 - Smooth lighting and AO, normal maps and specular from generated material textures, and emissive blocks. Entities sample the voxel light field through a Rust light probe, so a zombie in a tunnel is dark and one next to a torch is lit.
 - Waving leaves and grass. Foliage lets light through, and alpha-to-coverage keeps it sharp.
 - Water: screen-space reflections, refraction with Beer-Lambert absorption, a sun glint, shoreline foam, a Snell's-window view from below, and caustics plus softened shadows on underwater floors.
-- A first-person view with a skinned arm, real 3D held models with their own swings and poses, walk bob, look sway, a landing dip and recoil. Games can add their own held models, grips and keyframe animations.
+- First-person hands share your character's appearance. Games can add their own held models, grips and keyframe animations.
 - Movable block builds ("props", like the Starfighter ships and the Skyship): a Blueprint meshed once with the world's block textures, AO, shadows and glowing blocks, then moved freely every frame. glTF and GLB models (Blockbench, Blender) as props, animated figures and voxel characters, lit and shadowed like everything else.
 - Destructible micro-voxel blocks that guns carve, explosions and craters, glowing laser bolts, a particle system, floating damage numbers and screen shake.
 - HDR with MSAA, bloom (13-tap down / tent up), screen-space god rays, ACES tone mapping and underwater fog.

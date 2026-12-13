@@ -11,6 +11,8 @@ import type { GameDefinition, GameMeta } from '../api/types';
 import type { PlayerInput } from '../net/protocol';
 import { GLOBAL, nativeImport, packagePath, type PackageManifest, type PlatformLink } from '../package/link';
 import { RoomCore } from './room';
+import type { TestPlan, TestReport } from '../studio/playtest-model';
+import { runPlaytest } from './playtest';
 
 /**
  * Hand built games this thread's platform (once per thread; a room's worker, the server's main
@@ -69,6 +71,7 @@ export interface SmokeResult {
   summary: string;
   /** The game's meta, as its server code defines it (once it has loaded). */
   meta?: GameMeta;
+  report?: TestReport;
 }
 
 /**
@@ -76,13 +79,25 @@ export interface SmokeResult {
  * (walks, looks round, clicks) for `seconds` of game time, and nothing throws. It imports the
  * game afresh (a module of its own), though in this thread.
  */
-export async function smokeTest(dir: string, wasm: BufferSource | WebAssembly.Module, { seconds = 10, publicUrl = 'http://localhost' } = {}): Promise<SmokeResult> {
+export async function smokeTest(dir: string, wasm: BufferSource | WebAssembly.Module, { seconds = 10, publicUrl = 'http://localhost', plan }: { seconds?: number; publicUrl?: string; plan?: TestPlan } = {}): Promise<SmokeResult> {
   const errors: string[] = [];
   let def: GameDefinition;
   try {
     def = await loadPackaged(dir, publicUrl, { fresh: true });
   } catch (err) {
     return { ok: false, errors: [describe(err)], summary: 'its server code failed to load' };
+  }
+  if (plan) {
+    try {
+      const report = runPlaytest(def, wasm, plan, (e) => {
+        if (errors.length < 5) errors.push(describe(e).slice(0, 2000));
+      });
+      report.passed &&= !errors.length;
+      const summary = `${plan.players} test player${plan.players === 1 ? '' : 's'} · ${report.ticks} ticks · ${report.passed ? 'passed' : 'failed'}`;
+      return { ok: report.passed, errors, summary, report };
+    } catch (err) {
+      return { ok: false, errors: [describe(err).slice(0, 2000)], summary: 'Playtest stopped' };
+    }
   }
   let sent = 0;
   let core: RoomCore | undefined;

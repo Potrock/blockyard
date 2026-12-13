@@ -1,0 +1,95 @@
+.studio .hand-fit {
+  width: min(1120px, 96vw); max-width: 100vw; max-height: 96dvh; padding: 0; margin: auto;
+  border: 1px solid #424246; border-radius: 11px; box-shadow: 0 24px 80px #0008;
+  background: var(--ed-bg); color: #dfdfe4; font: inherit; overflow: hidden;
+}
+.hand-fit[open] { display: flex; flex-direction: column; }
+.hand-fit::backdrop { background: #08080bc9; }
+.hand-fit header, .hand-fit footer, .fit-row, .fit-toolbar, .fit-label, .fit-tabs, .fit-number {
+  display: flex; align-items: center; gap: 8px;
+}
+.hand-fit header, .hand-fit footer { flex: none; background: var(--ed-panel); padding: 11px 17px; }
+.hand-fit header { border-bottom: 1px solid var(--ed-line); }
+.hand-fit .studio-tool[aria-pressed=true] { color: #a8caff; background: #283958; }
+.hand-fit select[aria-label="Hand asset"]:disabled { appearance: none; opacity: 1; color: #c9c9d2; }
+.hand-fit .fit-share { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
+.hand-fit .fit-share input { width: 15px; height: 15px; margin: 0; accent-color: #86affe; }
+.hand-fit footer { border-top: 1px solid var(--ed-line); }
+.studio .hand-fit h2 { font-size: 15px; margin: 0 auto 0 0; }
+.fit-layout { min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) 308px; }
+.fit-view { background: #121214; display: flex; flex-direction: column; }
+.fit-toolbar { padding: 10px 15px; flex-wrap: wrap; border-bottom: 1px solid var(--ed-line); background: var(--ed-bg); }
+.studio .fit-toolbar select { margin-left: auto; width: auto; padding-block: 5px; }
+.fit-frame { min-height: 0; min-width: 0; display: grid; place-items: center; flex: 1; padding: 16px; }
+.fit-frame canvas {
+  display: block; width: 100%; height: 100%; min-height: 0; min-width: 0; border-radius: 6px;
+  object-fit: contain; background: linear-gradient(#73c0f9,#bcecf9 50%,#269fab 50%);
+}
+.hand-fit .fit-view { min-width: 0; min-height: 0; }
+/* The panel sets the desktop height. A portrait drawing buffer must never
+   expand the grid to 960px and push the hands below the footer. */
+.hand-fit .fit-frame { position: relative; contain: size; grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.hand-fit .fit-frame canvas { width: auto; height: auto; max-height: 100%; max-width: 100%; }
+.hand-fit canvas.turntable { cursor: grab; touch-action: none; background: radial-gradient(ellipse at 50% 66%, #476383, #232f46 65%, #182136); }
+.hand-fit canvas.turntable:active { cursor: grabbing; }
+.hand-fit .fit-focus { display: none; }
+.hand-fit canvas.turntable + .fit-focus {
+  display: inline-flex; position: absolute; right: 12px; top: 12px; background: #11151fee; color: #eff4ff;
+  border-radius: 6px; border: 1px solid #ffffff35; padding: 7px 9px; font-size: 12px; gap: 6px;
+}
+.hand-fit canvas.turntable + .fit-focus:hover { background: #33435f; }
+.fit-panel {
+  min-width: 0; display: flex; flex-direction: column; gap: 16px; padding: 16px; height: min(516px, 96dvh - 110px);
+  overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--ed-line);
+}
+.fit-tabs { background: #101012; border-radius: 6px; padding: 3px; gap: 1px; }
+.studio .fit-tabs button { flex: 1; padding: 5px 12px; font-size: 12px; border-radius: 4px; color: var(--ed-muted); white-space: nowrap; }
+.studio .fit-tabs button[aria-pressed=true] { color: #fff; background: #36363a; box-shadow: 0 1px 3px #0003; }
+.studio .fit-tabs button:hover { color: white; }
+.fit-fields { display: grid; grid-template-columns: minmax(0,1fr); gap: 13px; }
+.fit-fields .studio-button { justify-content: center; }
+.fit-advice:empty { display: none; }
+.fit-advice { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.4; color: #f3cc8b; }
+.fit-advice button { flex-shrink: 0; }
+.fit-fields .studio-twins:has(:only-child.studio-field) { grid-template-columns: minmax(0,1fr); }
+.fit-vector { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.fit-label, .fit-row { justify-content: space-between; }
+.fit-label span { color: #94949c; font-size: 11px; }
+.fit-row .fit-number { flex: 1; }
+.fit-number { min-width: 0; gap: 0; position: relative; font-size: 12px; }
+.fit-number span { color: var(--ed-muted); cursor: ew-resize; touch-action: none; user-select: none; padding: 7px; position: absolute; }
+.fit-number span:hover { color: white; }
+.studio .fit-number input { appearance: textfield; padding-left: 23px; padding-right: 3px; font: 12px var(--ed-mono); }
+.studio .fit-row .fit-number input { padding-left: 52px; }
+.studio .fit-row .fit-number:only-child input { padding-left: 88px; }
+.fit-number input::-webkit-inner-spin-button { display: none; }
+.fit-vector .fit-number:nth-child(1) span { color: #fb9592; }
+.fit-vector .fit-number:nth-child(2) span { color: #9fd4a7; }
+.fit-vector .fit-number:nth-child(3) span { color: #9ec6ff; }
+.fit-status { flex: 1; color: #acacb6; font-size: 12px; max-height: 52px; overflow-y: auto; overflow-wrap: anywhere; }
+.fit-status.error { color: #ffa97b; }
+@media (max-width: 780px) and (orientation: portrait) {
+  .fit-layout { display: flex; flex-direction: column; }
+  .fit-view { flex: none; }
+  .fit-toolbar { padding: 7px 9px; gap: 4px; }
+  .studio .fit-toolbar select { max-width: 38%; min-width: 0; }
+  .studio .fit-toolbar .fit-tabs button { padding-inline: 7px; }
+  .fit-frame { padding: 0; }
+  .fit-frame canvas { aspect-ratio: 16/9; height: auto; width: 100%; border-radius: 0; max-height: 32dvh; }
+  .fit-panel { height: auto; padding: 13px; border: 0; }
+  .hand-fit footer { padding: 9px 11px; }
+  .hand-fit .fit-frame { flex-basis: min(54vw,32dvh); }
+  .hand-fit .fit-frame:has(.portrait) { flex-basis: 32dvh; }
+  .hand-fit .fit-frame canvas.portrait { aspect-ratio: 9/16; }
+  .hand-fit footer { flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .hand-fit footer button { font-size: 12px; padding-inline: 8px; }
+  .hand-fit .fit-status { flex-basis: 100%; }
+}
+@media (max-height: 556px) {
+  .studio .hand-fit { border-radius: 4px; max-height: 100dvh; }
+  .hand-fit header, .hand-fit footer { padding: 5px 10px; }
+  .fit-toolbar { padding: 6px; gap: 2px; }
+  .fit-frame { padding: 0; }
+  .fit-panel { height: calc(100dvh - 83px); }
+  .fit-layout { grid-template-columns: minmax(0,1fr) min(282px,46vw); }
+}

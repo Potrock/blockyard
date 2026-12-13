@@ -4,9 +4,11 @@
 // development mode: `__game.dev` is refused and the development games aren't hosted.
 import { isMainThread, Worker } from 'node:worker_threads';
 import { serveRoomWorker } from './platform/host/room-worker';
-import { findGame, main } from './server';
+import { loadRoom } from './games/rooms';
 
 if (isMainThread) {
+  // Keep the catalog, account service and upload tools out of every room's startup.
+  const { main } = await import('./server');
   // A room's thread: a small young generation (a room allocates little, and each spare megabyte
   // is paid per room), and a ceiling, so a runaway room fails alone.
   const resourceLimits = { maxYoungGenerationSizeMb: 8, maxOldGenerationSizeMb: 256 };
@@ -19,5 +21,5 @@ if (isMainThread) {
   process.on('SIGTERM', stop);
 } else {
   // (Never a development game: a production server's rooms are never in development mode.)
-  await serveRoomWorker((id) => findGame(id, false));
+  await serveRoomWorker(loadRoom);
 }

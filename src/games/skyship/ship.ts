@@ -1,4 +1,5 @@
 import { Blueprint, type BlockRef, type Vec3 } from '@platform';
+import { station } from './flight';
 
 /*
  * The airship, in its own space: the origin is the middle of the main deck's top, the bow points
@@ -13,11 +14,19 @@ import { Blueprint, type BlockRef, type Vec3 } from '@platform';
  */
 
 /** Where the helmsman stands (behind the wheel on the roof deck), and where the crew comes aboard. */
-export const HELM: Vec3 = { x: 0.5, y: 4, z: 12.5 };
+export const HELM: Vec3 = station;
 export const WHEEL: Vec3 = { x: 0.5, y: 5.3, z: 11.5 };
 export const DECK_SPAWN: Vec3 = { x: 0.5, y: 0, z: 2.5 };
 /** Where the propeller spins, behind the stern. */
 export const PROPELLER: Vec3 = { x: 0.5, y: -1.5, z: 14.6 };
+
+/** A tiny fallback while the local wheel is being sculpted. The wheel's
+ * pivot is just above the steering post and turns separately from the deck. */
+export function helmWheel(): Blueprint {
+  const bp = new Blueprint({ x: -1, y: -1, z: 0 }, { x: 3, y: 3, z: 1 });
+  for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) if (!x || !y) bp.set(x, y, 0, x || y ? 'spruce_planks' : 'yellow_concrete');
+  return bp;
+}
 
 const BOW = -17;
 const STERN = 13;

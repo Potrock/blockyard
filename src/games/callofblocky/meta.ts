@@ -17,11 +17,11 @@ export const OUTFITS: { id: string; name: string; uniform: Uniform }[] = [
   }},
   { id: 'wife', name: 'The Wife', uniform: {
     top: 'shirt', topColor: '#fff8ea', accent: '#30272f', bottom: 'trousers', bottomColor: '#292535',
-    shoes: 'flats', shoeColor: '#212032', neckwear: 'scarf', trim: '#d03943',
+    shoes: 'flats', shoeColor: '#212032', neckwear: 'scarf', trim: '#d03943', gloves: 'leather', gloveColor: '#362634',
   }},
   { id: 'bowler', name: 'The Bowler', uniform: {
     top: 'camp', topColor: '#d33847', accent: '#ffe4b0', bottom: 'jeans', bottomColor: '#314873',
-    shoes: 'sneakers', shoeColor: '#901c2f', hat: 'cap', hatColor: '#aa2137', trim: '#ffd377',
+    shoes: 'sneakers', shoeColor: '#901c2f', hat: 'cap', hatColor: '#aa2137', trim: '#ffd377', gloves: 'fingerless', gloveColor: '#672533',
   }},
   { id: 'crooner', name: 'The Crooner', uniform: {
     top: 'suit', topColor: '#3967a0', accent: '#112748', bottom: 'trousers', bottomColor: '#1c3559',
@@ -33,11 +33,11 @@ export const OUTFITS: { id: string; name: string; uniform: Uniform }[] = [
   }},
   { id: 'kahuna', name: 'The Kahuna', uniform: {
     top: 'aloha', topColor: '#099d9e', accent: '#ffe070', bottom: 'shorts', bottomColor: '#d49e6a',
-    shoes: 'sneakers', shoeColor: '#e88f32', trim: '#f87250',
+    shoes: 'sneakers', shoeColor: '#e88f32', trim: '#f87250', gloves: 'fingerless', gloveColor: '#195462',
   }},
   { id: 'waitress', name: 'The Waitress', uniform: {
     top: 'apron', topColor: '#f4759e', accent: '#fffaed', bottom: 'skirt', bottomColor: '#c6426a',
-    shoes: 'flats', shoeColor: '#f8e1c8', neckwear: 'bowtie', trim: '#52b6b1',
+    shoes: 'flats', shoeColor: '#f8e1c8', neckwear: 'bowtie', trim: '#52b6b1', gloves: 'leather', gloveColor: '#fff0df',
   }},
   { id: 'boss', name: 'The Boss', uniform: {
     top: 'suit', topColor: '#372c45', accent: '#e5ad45', bottom: 'trousers', bottomColor: '#242234',

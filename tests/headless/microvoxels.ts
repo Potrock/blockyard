@@ -53,7 +53,8 @@ function flyover() {
     .filter((a) => a.name.startsWith('balloon '))
     .sort((a, b) => a.z - b.z)[0];
   const position = new THREE.Vector3(balloon.x, balloon.y + balloon.focus!, balloon.z - 56);
-  const client = { camera: { position, fogEnd: 62 }, scene: api } as unknown as Client;
+  const camera = { position, fogEnd: 62, detailScale:1 };
+  const client = { camera, scene: api } as unknown as Client;
   const frame = () => kit.late!(client, 1 / 60);
   const find = (name: string) =>
     scene.getObjectByName('regatta/' + name) as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial> | undefined;
@@ -75,9 +76,16 @@ function flyover() {
   check(glow.format === THREE.RedFormat && glow.image.data?.some(Boolean), 'lamp uses the model glow map');
   let freed = 0;
   glow.addEventListener('dispose', () => freed++);
+  camera.detailScale=.35;
+  frame();
+  check(!near.parent&&find(balloon.name+'/far')?.geometry===far.geometry,'same distant buffers on a lower-end device');
+  camera.detailScale=1;
+  frame();
+  const back=find(balloon.name)!;
+  check(back?.geometry===near.geometry&&back.material===near.material,'restore the near model without rebuilding or reuploading');
   position.z = balloon.z - 80;
   frame();
-  check(!near.visible, 'hide scenery beyond the fog');
+  check(!back.visible, 'hide scenery beyond the fog');
   kit.dispose!();
   check(!scene.children.length && freed === 1, 'leave the game without retaining meshes or glow maps');
   graphics.dispose();

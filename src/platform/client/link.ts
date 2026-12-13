@@ -1,5 +1,6 @@
 import { decode, encode } from '../net/codec';
 import { FrameReader } from '../net/delta';
+import { initialEvents } from '../net/initial';
 import { CLOSE_UNKNOWN, type ClientCommand, type HostBatch, type ServerWelcome, type TimedBatch, type WireBatch } from '../net/protocol';
 import type { SimFrame } from '../sim/sim';
 
@@ -26,8 +27,8 @@ export class Refused extends Error {
  * host's time for smooth playback.
  */
 export class SocketLink {
-  /** The connection dropped (the server stopped, the network went) or the server closed it: the close code, and its reason if it gave one. */
-  onClose: ((code: number, reason: string) => void) | null = null;
+  private lost: CloseEvent | null = null;
+  private closeHandler: ((code: number, reason: string) => void) | null = null;
   private handler: ((b: HostBatch) => void) | null = null;
   private waiting: TimedBatch[] = [];
   /** Frames arrive as patches on the one before. */
@@ -41,21 +42,53 @@ export class SocketLink {
   ) {}
 
   /** Connect and wait for the welcome: which game, which world (the player comes with `start`). */
-  static connect(url: string): Promise<SocketLink> {
+  static connect(url: string, signal?: AbortSignal): Promise<SocketLink> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url);
+      signal?.throwIfAborted();
+      // Older servers ignore the hint and send the same events uncompressed.
+      const address = new URL(url);
+      address.searchParams.set('content', '1');
+      const ws = new WebSocket(address.href);
+      const cancel = () => {
+        reject(signal!.reason);
+        ws.close();
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
       let link: SocketLink | null = null;
       ws.onmessage = (e: MessageEvent<string>) => {
         const m = decode<ServerWelcome | WireBatch>(e.data);
         if (link) link.deliver(m as WireBatch);
-        else if ('t' in m && m.t === 'welcome') resolve((link = new SocketLink(ws, m, url)));
+        else if ('t' in m && m.t === 'welcome') {
+          signal?.removeEventListener('abort', cancel);
+          resolve((link = new SocketLink(ws, m, url)));
+        }
       };
       // Turned away (full, too many connections) or unreachable: the server's reason, if it gave one.
       ws.onclose = (e: CloseEvent) => {
-        if (link) link.onClose?.(e.code, e.reason);
+        signal?.removeEventListener('abort', cancel);
+        if (link) {
+          link.lost = e;
+          link.reportLoss();
+        }
         else reject(new Refused(e.reason || `Can't reach the game server at ${url}`, e.code));
       };
     });
+  }
+
+  /** A room can disappear between welcome and the end of asynchronous setup.
+   * Let the runtime finish wiring its HUD before reporting a buffered close. */
+  set onClose(fn: ((code: number, reason: string) => void) | null) {
+    this.closeHandler = fn;
+    if (fn && this.lost) queueMicrotask(() => this.reportLoss());
+  }
+
+  get onClose() { return this.closeHandler; }
+
+  private reportLoss() {
+    const event = this.lost;
+    if (!event || !this.closeHandler) return;
+    this.lost = null;
+    this.closeHandler(event.code, event.reason);
   }
 
   /** Batches from the host, in order. */
@@ -76,13 +109,27 @@ export class SocketLink {
 
   /** Leaving on purpose: not a lost connection. */
   close() {
+    this.ws.onclose = this.ws.onmessage = null;
+    this.lost = null;
+    this.waiting.length = 0;
     this.onClose = null;
     this.handler = null;
     this.ws.close();
   }
 
+  private first = true;
   private deliver(w: WireBatch) {
-    const b: TimedBatch = { events: w.events, frame: w.f === undefined ? null : this.frames.read(w.f), time: w.time };
+    let events = w.events;
+    if (this.first && w.content) {
+      try { events = initialEvents(w); }
+      catch {
+        this.ws.onmessage = null;
+        this.ws.close(4002, 'Incomplete room content');
+        return;
+      }
+    }
+    this.first = false;
+    const b: TimedBatch = { events, frame: w.f === undefined ? null : this.frames.read(w.f), time: w.time };
     if (this.handler) this.handler(b);
     else this.waiting.push(b);
   }

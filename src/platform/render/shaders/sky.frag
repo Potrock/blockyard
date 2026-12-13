@@ -7,6 +7,8 @@ uniform mat3 uStarRot;
 uniform vec3 uCameraPos;
 uniform float uTime;
 uniform sampler2D uCloudBank;
+uniform sampler2D uBackdrop;
+uniform vec4 uBackdropLight;
 
 in vec2 vNdc;
 layout(location = 0) out vec4 fragColor;
@@ -38,7 +40,7 @@ void main() {
   vec3 dir = normalize(p.xyz / p.w);
   vec3 col = skyRadiance(dir);
 
-  float horizon = smoothstep(-0.08, 0.06, dir.y);
+  float horizon = smoothstep(uBackdropLight.w > 0.5 ? 0.018 : -0.08, 0.06, dir.y);
   if (uNight > 0.01) col += stars(dir) * uNight * horizon;
 
   // Sun disk with limb darkening.
@@ -93,11 +95,20 @@ void main() {
     vec2 bank = texture(uCloudBank, uv).rg;
     float veil = 1.0 - smoothstep(0.52, 0.65, abs(bankY));
     if (uVoid > 1.5) veil *= 0.86 - 0.50 * smoothstep(-0.2, 0.48, bankY);
-    if (uVoid < 0.5) veil *= smoothstep(-0.025, 0.06, dir.y);
+    if (uBackdropLight.w > 0.5) veil *= smoothstep(0.035, 0.11, dir.y);
+    else if (uVoid < 0.5) veil *= smoothstep(-0.025, 0.06, dir.y);
     vec3 shade = uAmbientSky * vec3(1.06, 1.23, 1.68);
     vec3 cream = uAmbientSky * 1.27 + uLightColor * vec3(1.34, 1.30, 1.16);
     vec3 rim = max(cream - shade, vec3(0.0));
     col = col * (1.0 - bank.r * veil) + (shade * bank.r + rim * bank.g) * veil;
+  }
+  // A fixed azimuth, independent of the moving cloud bank. Fade into
+  // the same mist as terrain at the draw limit.
+  if (uBackdropLight.w > 0.5 && dir.y > 0.0 && dir.y < 0.35) {
+    vec2 uv = vec2(atan(dir.z, dir.x) / TAU, dir.y * 2.55 + 0.1);
+    vec4 range = textureLod(uBackdrop, uv, 0.0);
+    float veil = smoothstep(0.0, 0.06, dir.y);
+    col = col * (1.0 - range.a * veil) + range.rgb * uBackdropLight.rgb * veil;
   }
   fragColor = vec4(col, 1.0);
 }

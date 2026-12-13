@@ -5,6 +5,17 @@
 // bundler of its own. Started bare (no port), it starts a Vite of its own instead.
 import { workerData } from 'node:worker_threads';
 
+async function serve(load) {
+  const { loadRoom } = await load('/src/games/rooms.ts');
+  const { serveRoomWorker } = await load('/src/platform/host/room-worker.ts');
+  await serveRoomWorker(async (id, dev) => {
+    const game = await loadRoom(id);
+    if (game || !dev) return game;
+    const { devGames } = await load('/src/games/server.ts');
+    return (await devGames()).find((g) => g.id === id);
+  });
+}
+
 if (workerData?.vite) {
   const { ModuleRunner, ESModulesEvaluator } = await import('vite/module-runner');
   const port = workerData.vite;
@@ -22,9 +33,7 @@ if (workerData?.vite) {
     },
     new ESModulesEvaluator(),
   );
-  const { findGame } = await runner.import('/src/server.ts');
-  const { serveRoomWorker } = await runner.import('/src/platform/host/room-worker.ts');
-  await serveRoomWorker(findGame);
+  await serve((id) => runner.import(id));
   port.close();
 } else {
   const { createServer } = await import('vite');
@@ -34,8 +43,6 @@ if (workerData?.vite) {
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  const { findGame } = await vite.ssrLoadModule('/src/server.ts');
-  const { serveRoomWorker } = await vite.ssrLoadModule('/src/platform/host/room-worker.ts');
-  await serveRoomWorker(findGame);
+  await serve((id) => vite.ssrLoadModule(id));
   await vite.close();
 }

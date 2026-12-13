@@ -16,6 +16,7 @@ use crate::blocks::*;
 use crate::noise::*;
 
 mod map;
+mod stamps;
 pub use map::TerrainMap;
 
 pub const SEA: i32 = 62;
@@ -109,6 +110,7 @@ struct Ground {
 pub struct Generator {
     seed: u32,
     blueprints: Vec<Blueprint>,
+    stamps: stamps::Stamps,
     terraforms: Vec<Terraform>,
     flat: Option<f32>,
     /// No terrain at all: only game structures (sky islands over the void).
@@ -166,6 +168,7 @@ impl Generator {
         Generator {
             seed,
             blueprints: Vec::new(),
+            stamps: stamps::Stamps::default(),
             terraforms: Vec::new(),
             flat: None,
             void_world: false,
@@ -201,6 +204,14 @@ impl Generator {
     pub fn add_blueprint(&mut self, bp: Blueprint) {
         assert_eq!(bp.data.len(), (bp.size[0] * bp.size[1] * bp.size[2]) as usize, "blueprint data size");
         self.blueprints.push(bp);
+    }
+
+    pub fn set_packed_blueprints(&mut self, data: &[u8]) -> Result<(), &'static str> {
+        if !self.blueprints.is_empty() {
+            return Err("Packed structures must precede regular blueprints");
+        }
+        self.stamps = stamps::Stamps::read(data)?;
+        Ok(())
     }
 
     pub fn add_terraform(&mut self, t: Terraform) {
@@ -254,11 +265,13 @@ impl Generator {
     }
 
     fn in_blueprint(&self, x: i32, z: i32) -> bool {
-        self.blueprints.iter().any(|bp| x >= bp.origin[0] && x < bp.origin[0] + bp.size[0] && z >= bp.origin[2] && z < bp.origin[2] + bp.size[2])
+        self.stamps.contains(x, z, 0) ||
+            self.blueprints.iter().any(|bp| x >= bp.origin[0] && x < bp.origin[0] + bp.size[0] && z >= bp.origin[2] && z < bp.origin[2] + bp.size[2])
     }
 
     /// Stamp every blueprint that overlaps this chunk.
     fn stamp_blueprints(&mut self, x0: i32, z0: i32) {
+        self.stamps.apply(x0, z0, &mut self.blocks);
         for bp in &self.blueprints {
             let (bx0, by0, bz0) = (bp.origin[0], bp.origin[1], bp.origin[2]);
             let (sx, sy, sz) = (bp.size[0], bp.size[1], bp.size[2]);
@@ -290,6 +303,9 @@ impl Generator {
 
     /// Columns reserved for game structures: no caves, trees or plants.
     fn protected(&self, x: i32, z: i32, margin: i32) -> bool {
+        if self.stamps.contains(x, z, margin) {
+            return true;
+        }
         for bp in &self.blueprints {
             if x >= bp.origin[0] - margin && x < bp.origin[0] + bp.size[0] + margin && z >= bp.origin[2] - margin && z < bp.origin[2] + bp.size[2] + margin {
                 return true;
@@ -681,7 +697,7 @@ impl Generator {
         self.lay_bedrock(x0, z0);
 
         // 10. Game structures.
-        if !self.blueprints.is_empty() {
+        if !self.blueprints.is_empty() || !self.stamps.is_empty() {
             self.stamp_blueprints(x0, z0);
         }
 

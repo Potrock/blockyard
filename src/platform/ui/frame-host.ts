@@ -9,9 +9,10 @@
 import { isHandheld } from '../settings';
 import { TouchControls } from './touch';
 import { FRAME_KEPT, type FrameToShell, type ShellToFrame } from '../client/frame-protocol';
+import { frameSettings } from '../client/storage';
 import { PREVIEW_ID } from '../package/link';
-import { webOrigin } from '../client/packaged';
-import { Runtime, type FrameOpen } from '../runtime';
+import { packageInfo, webOrigin } from '../client/packaged';
+import type { FrameOpen } from '../runtime';
 import type { TitleScreen } from './home';
 
 /**
@@ -30,8 +31,9 @@ export class FrameHost {
   private changes?: EventSource;
   private fault?: HTMLElement;
   private playing = false;
+  private firstTicket?: { at: number; request: Promise<string | null> };
 
-  constructor() {
+  constructor(private readonly restart: (o: FrameOpen) => Promise<void>) {
     window.addEventListener('message', (e) => {
       if (this.frame && e.source === this.frame.contentWindow) this.receive(e.data as FrameToShell);
     });
@@ -42,9 +44,15 @@ export class FrameHost {
   start(o: FrameOpen, resume = false) {
     this.close();
     this.open = o;
+    this.title.onOpeningPick = (id) => {
+      if (id !== o.id) this.pick(id);
+    };
     const url = framePage(o.server);
     url.searchParams.set('game', o.id);
     url.searchParams.set('server', o.server);
+    // Ask the host while the frame loads. The normal ticket request from
+    // this specific frame consumes the result once. Previews stay guests.
+    if (!PREVIEW_ID.test(o.id)) this.firstTicket = { at: performance.now(), request: this.ticket(o.id) };
     if (PREVIEW_ID.test(o.id)) {
       this.playing = resume;
       if (resume) url.searchParams.set('resumePreview', '1');
@@ -69,7 +77,7 @@ export class FrameHost {
     this.loads = 0;
     // A frame that goes to another page (the game navigated it) is closed: only ours runs there.
     frame.addEventListener('load', () => {
-      if (++this.loads > 1) this.leave('The game left its page');
+      if (this.frame === frame && ++this.loads > 1) this.leave('The game left its page');
     });
     frame.src = url.href;
     o.canvas.classList.add('framed-away');
@@ -102,16 +110,10 @@ export class FrameHost {
         return;
       }
       case 'ready': {
-        const kept: Record<string, string> = {};
-        for (const key of FRAME_KEPT) {
-          try {
-            const v = localStorage.getItem(key);
-            if (v !== null) kept[key] = v;
-          } catch {
-            // (no storage: nothing kept)
-          }
-        }
-        this.post({ t: 'init', kept, name: title.name(), avatar: title.avatar() });
+        const current = packageInfo([...o.games, ...o.hidden].find(game => game.meta.id === o.id));
+        // A new live preview may have replaced the version in the catalog.
+        const entry = current?.version === o.version ? current : undefined;
+        this.post({ t: 'init', kept: frameSettings(), name: title.name(), avatar: title.avatar(), entry });
         title.onPlayBounds = () => this.arm();
         this.post({ t: 'cover', covered: title.covered });
         return;
@@ -120,7 +122,11 @@ export class FrameHost {
         const g = m.game;
         title.show({
           ...g,
-          online: g.online ? { server: g.online.server, game: g.online.game, room: g.online.room, onRoom: g.online.rooms ? (own) => this.post({ t: 'room', own }) : undefined } : null,
+          online: g.online ? {
+            server: g.online.server, game: g.online.game, room: g.online.room,
+            onRoom: g.online.rooms ? (own) => this.post({ t: 'room', own }) : undefined,
+            onVisit: (to) => this.pick(to.game, to.room, to.shard),
+          } : null,
           onPlay: () => this.post({ t: 'play', name: title.name(), avatar: title.avatar() }),
           onPick: (id) => this.pick(id),
         });
@@ -176,9 +182,17 @@ export class FrameHost {
           }
         }
         return;
-      case 'ticket':
-        void this.ticket(m.game).then((value) => this.post({ t: 'reply', id: m.id, value }));
+      case 'ticket': {
+        const frame = this.frame;
+        const ready = m.game === o.id ? this.firstTicket : undefined;
+        if (ready) this.firstTicket = undefined;
+        // Tickets expire in one minute. Leave time for a slow connection.
+        const request = ready && performance.now() - ready.at < 30000 ? ready.request : this.ticket(m.game);
+        void request.then((value) => {
+          if (this.frame === frame) this.post({ t: 'reply', id: m.id, value });
+        });
         return;
+      }
       case 'invite':
         return this.post({ t: 'reply', id: m.id, value: location.href });
     }
@@ -189,7 +203,8 @@ export class FrameHost {
     if (!this.open || game !== this.open.id || PREVIEW_ID.test(game)) return null;
     const r = await fetch(`${webOrigin(this.open.server)}/tickets`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ game }) }).catch(() => null);
     if (!r?.ok) return null;
-    return ((await r.json()) as { ticket?: string }).ticket ?? null;
+    const body = await r.json().catch(() => null);
+    return typeof body?.ticket === 'string' ? body.ticket : null;
   }
 
   /**
@@ -204,18 +219,23 @@ export class FrameHost {
   }
 
   /** Another game picked: this frame goes; the game runs in this page (built in) or a frame of its own (uploaded). */
-  private pick(id: string) {
+  private pick(id: string, room?: string, shard?: number) {
     const o = this.open;
     if (!o) return;
     this.close();
     const url = new URL(location.href);
     url.searchParams.set('game', id);
     for (const p of ['room', 'shard']) url.searchParams.delete(p);
+    if (room) url.searchParams.set('room', room);
+    else if (shard && shard > 1) url.searchParams.set('shard', String(shard));
     history.replaceState(null, '', url);
     o.carry.title.select(id);
-    Runtime.start(o.canvas, o.ui, o.games, o.hidden, o.carry).catch((err: unknown) => {
+    this.restart(o).catch((err: unknown) => {
       console.error(err);
-      o.carry.title.failed(err instanceof Error ? err.message : String(err), (next) => this.pick(next));
+      o.carry.title.failed(err instanceof Error ? err.message : String(err), (next) => {
+        this.open = o;
+        this.pick(next);
+      });
     });
   }
 
@@ -229,10 +249,12 @@ export class FrameHost {
   close() {
     if (!this.frame || !this.open) return;
     this.title.onPlayBounds = undefined;
+    this.title.onOpeningPick = null;
     this.fault?.remove();
     this.fault = undefined;
     this.changes?.close();
     this.changes = undefined;
+    this.firstTicket = undefined;
     this.playing = false;
     this.frame.remove();
     this.frame = null;

@@ -1,18 +1,18 @@
 import { defineShared } from '@platform';
+import { artDirection } from '@platform/art';
 import { BLOCKS } from './blocks';
 import { cartVehicle } from './cart';
 import { course } from './course';
-import { buildCourse } from './course/build';
+import footingTiles from './course/footing.baked';
 import meta from './meta';
 import { BASE, GROUND_DEPTH } from './scale';
 
 const first = course.holes[0];
 
 /**
- * The course's footing, built the first time a world needs it (a golf room, a screen playing
- * golf), not whenever a server lists the game: it's half a second's work and 4,000 tiles.
+ * Keep the 4,000 tiles out of the catalog process. Decode only inside a room or its screen.
  */
-let footing: ReturnType<typeof buildCourse> | undefined;
+let footing: ReturnType<typeof footingTiles> | undefined;
 
 /**
  * The course (every screen builds its blocks, and the ball and the cart run on its ground), the
@@ -22,9 +22,11 @@ export const shared = defineShared({
   ...meta,
   world: {
     terrain: 'void',
-    ground: { y: BASE - 1, top: 'rough', fill: 'dirt', depth: GROUND_DEPTH },
+    // The mesh supplies the visible surface and pond beds. A visible
+    // subsurface added one buried draw per column across the entire course.
+    ground: { y: BASE - 1, top: 'rough', fill: 'turf', depth: GROUND_DEPTH },
     get structures() {
-      return (footing ??= buildCourse(course));
+      return (footing ??= footingTiles());
     },
     spawn: { x: first.cartTee.x, y: first.tee.y + 1, z: first.cartTee.z + 2 },
     spawnYaw: first.tee.yaw,
@@ -37,7 +39,8 @@ export const shared = defineShared({
         target: { x: first.tee.x + 4, y: first.tee.y - 4, z: first.tee.z - 49 },
       },
     },
-    time: 0.36,
+    time: 0.368,
+    lighting: { ...artDirection('Orchard').lighting, backdrop: 'alpine', haze: 0.72, water: '#12768f', shallows: '#31bebb' },
     freezeTime: true,
     viewDistance: 12,
   },

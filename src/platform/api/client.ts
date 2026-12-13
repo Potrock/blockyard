@@ -14,8 +14,9 @@ import type { ClientDefinition, ClientGame } from './client/core';
 export type { Node, MeshData, SceneMesh, Scenery, ClientKit, ClientDefinition, ClientGame, Client, ClientServices, ClientCamera, ClientFx, ClientAudio, ClientItems, ClientInput, ClientWorld, ClientTrace, ClientScene, ClientReplay, ClientRooms, Me, MeHeld, ClientEvent, ClientEvents, KitControls, FigureSignals } from './client/core';
 export type { ItemLook, ItemIcon, IconRef, ItemSounds, HoldSpec, GunHold, SynthVoice, SynthKit, LoopKit, LoopVoice, ClientLoop, Acoustics } from './types';
 export type { ViewLayer, ViewCamera, ViewSpriteOptions, HeldItem, ViewArms, HumanoidViewArms, ViewArm, PalmPose, ViewModel, ViewLine } from './client/view';
-export type { ClientFigures, Figure, FigureBone, FigureHeld, FigureNode, FigureRig, FigureState, HeldPoint } from './client/figures';
+export type { ClientFigures, Figure, FigureBone, FigureHandProp, FigureHeld, FigureNode, FigureRig, FigureState, HeldPoint } from './client/figures';
 export type { ClientHud, HudPlace, HudCrosshair, MenuView, RadarBackground } from './client/hud';
+export { restsOnPalm, palmItemScale } from './client/view';
 
 /** The game on each player's screen (`client.ts`). */
 export function defineClient(shared: SharedDefinition, client: ClientDefinition = {}): ClientGame {
@@ -30,3 +31,4 @@ export interface GameEntry {
   readonly meta: GameMeta;
   load(): Promise<ClientGame>;
 }
+export * as handMotion from '../character/hand-motion';

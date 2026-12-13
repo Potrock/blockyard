@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import type { HeldModelSpec, ItemDefinition, ItemIcon, ModelPart, ModelSpec, SpriteRef } from '../api/types';
 import { PLACEHOLDER_ATLAS, PLACEHOLDER_ICON } from '../looks';
 import { Shaders } from './shaders';
+import { cosmeticLook, type CosmeticLook } from './cosmetics';
 import type { SharedUniforms } from './pipeline';
 import { GltfLibrary, surfaceUniforms, type ItemMesh, type Surface } from '../client/gltf';
-import type { ClipPlay } from '../client/clips';
+import type { ClipPlay } from '../character/clips';
 import { HumanoidRig, wearAnchor } from '../client/humanoid';
 import type { FigureState } from '../api/client/figures';
 
@@ -73,6 +74,7 @@ export class EntityGraphics {
   private spriteCache = new Map<string, THREE.BufferGeometry>();
   private iconCache = new Map<string, string>();
   private heldCache = new WeakMap<HeldModelSpec, THREE.BufferGeometry>();
+  private painted = new Map<NonNullable<HeldModelSpec['painted']>, CosmeticLook>();
 
   /** glTF and GLB model files, fetched once each. */
   readonly gltf: GltfLibrary;
@@ -97,6 +99,12 @@ export class EntityGraphics {
     }
     for (const m of this.shadowMaterials.values()) m.dispose();
     for (const g of this.spriteCache.values()) g.dispose();
+    for (const look of this.painted.values()) {
+      look.geometry.dispose();
+      look.albedo.dispose();
+      look.emissive.dispose();
+    }
+    this.painted.clear();
     this.atlases.clear();
     this.shadowMaterials.clear();
     this.spriteCache.clear();
@@ -151,6 +159,14 @@ export class EntityGraphics {
         const m = this.gltf.item(model);
         return m && { ...m, model };
       }
+      if (model.painted) {
+        let look = this.painted.get(model.painted);
+        if (!look) {
+          look = cosmeticLook(model.painted);
+          this.painted.set(model.painted, look);
+        }
+        return { ...look, model };
+      }
       const { geometry, atlas } = this.heldModelGeometry(model);
       const a = this.atlas(atlas);
       return { geometry, albedo: a.albedo, emissive: a.emissive, model };
@@ -179,8 +195,9 @@ export class EntityGraphics {
   }
 
   /** The same, for any texture (a glTF item's). */
-  materialFor(albedo: THREE.Texture, emissive: THREE.Texture, surface?: Surface): THREE.RawShaderMaterial {
+  materialFor(albedo: THREE.Texture, emissive: THREE.Texture, surface?: Surface, painted = false): THREE.RawShaderMaterial {
     return new THREE.RawShaderMaterial({
+      defines: painted ? { VERTEX_COLOR: 1 } : {},
       vertexShader: Shaders.entity.vertex,
       fragmentShader: Shaders.entity.fragment,
       glslVersion: THREE.GLSL3,
@@ -473,19 +490,16 @@ function extrudeSprite(a: Atlas, sx: number, sy: number): THREE.BufferGeometry {
   // Sprite space: x right, y up; texel (tx, ty) row 0 at the top.
   const X = (tx: number) => tx / 16 - 0.5;
   const Y = (ty: number) => 0.5 - ty / 16;
-  quad(
-    [[X(0), Y(16), t], [X(16), Y(16), t], [X(16), Y(0), t], [X(0), Y(0), t]],
-    [0, 0, 1],
-    [[U(0), V(16)], [U(16), V(16)], [U(16), V(0)], [U(0), V(0)]],
-  );
-  quad(
-    [[X(16), Y(16), -t], [X(0), Y(16), -t], [X(0), Y(0), -t], [X(16), Y(0), -t]],
-    [0, 0, -1],
-    [[U(16), V(16)], [U(0), V(16)], [U(0), V(0)], [U(16), V(0)]],
-  );
+  // Bound both faces to the ink. Keep the original texel coordinates for authored
+  // grips, but fit an open palm to the visible base, even on a padded sprite.
+  let l = 16, r = 0, top = 16, b = 0;
   for (let ty = 0; ty < 16; ty++) {
     for (let tx = 0; tx < 16; tx++) {
       if (!opaque(tx, ty)) continue;
+      l = Math.min(l, tx);
+      r = Math.max(r, tx + 1);
+      top = Math.min(top, ty);
+      b = ty + 1;
       const cu = U(tx + 0.5);
       const cv = V(ty + 0.5);
       const c = [[cu, cv], [cu, cv], [cu, cv], [cu, cv]];
@@ -496,6 +510,17 @@ function extrudeSprite(a: Atlas, sx: number, sy: number): THREE.BufferGeometry {
       if (!opaque(tx, ty + 1)) quad([[x0, y0, -t], [x1, y0, -t], [x1, y0, t], [x0, y0, t]], [0, -1, 0], c);
     }
   }
+  if (!b) { l = top = 0; r = b = 16; }
+  quad(
+    [[X(l), Y(b), t], [X(r), Y(b), t], [X(r), Y(top), t], [X(l), Y(top), t]],
+    [0, 0, 1],
+    [[U(l), V(b)], [U(r), V(b)], [U(r), V(top)], [U(l), V(top)]],
+  );
+  quad(
+    [[X(r), Y(b), -t], [X(l), Y(b), -t], [X(l), Y(top), -t], [X(r), Y(top), -t]],
+    [0, 0, -1],
+    [[U(r), V(b)], [U(l), V(b)], [U(l), V(top)], [U(r), V(top)]],
+  );
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));

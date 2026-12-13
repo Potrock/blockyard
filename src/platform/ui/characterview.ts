@@ -1,17 +1,20 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { CosmeticDef } from '../api/types';
-import { buildCharacter } from '../character/build';
-import { characterUrl, type CharacterLook } from '../character/look';
-import { animateDetails, characterScene, distantGeometry } from '../client/character';
+import type { CosmeticDef, CosmeticModel } from '../api/types';
+import { buildCharacter, type CharacterMesh } from '../character/build';
+import { characterUrl, underHat, type CharacterLook } from '../character/look';
+import {characterPortrait} from '../character/pose';
+import { characterScene, distantGeometry } from '../client/character';
 import { HumanoidRig, wearAnchor } from '../client/humanoid';
 import { cosmeticLook } from '../render/cosmetics';
 import { loadSettings } from '../settings';
 
 export interface ViewOptions {
+  /** The same look already built by a character worker. */
+  body?: CharacterMesh;
   yaw?: number;
   face?: boolean;
-  focus?: 'body' | 'face' | 'hands';
+  focus?: 'body' | 'face' | 'hands' | 'reward';
   pose?: string;
   time?: number;
   light?: 'day' | 'dusk' | 'cool';
@@ -19,10 +22,40 @@ export interface ViewOptions {
   inspect?: boolean;
 }
 
+function accessory(model: CosmeticModel, distant = false) {
+  const { geometry, albedo, emissive } = cosmeticLook(model, distant);
+  const glow = (emissive as THREE.DataTexture).image.data as Uint8Array;
+  const image = (albedo as THREE.DataTexture).image;
+  const pixels = image.data as Uint8Array;
+  // Use the same mask allocation for the preview's full colour glow.
+  let lit = false;
+  for (let i = 0; i < glow.length; i += 4) if (glow[i]) {
+    glow[i] = pixels[i];
+    glow[i + 1] = pixels[i + 1];
+    glow[i + 2] = pixels[i + 2];
+    glow[i + 3] = 255;
+    lit = true;
+  }
+  if (lit) emissive.colorSpace = THREE.SRGBColorSpace;
+  else emissive.dispose();
+  const material = new THREE.MeshStandardMaterial({ map: albedo, emissiveMap: lit ? emissive : null, emissive: lit ? 0xffffff : 0, roughness: .8 });
+  return new THREE.Mesh(geometry, material);
+}
+
+function releaseAccessory(item: ReturnType<typeof accessory>) {
+  item.removeFromParent();
+  item.geometry.dispose();
+  item.material.map?.dispose();
+  item.material.emissiveMap?.dispose();
+  item.material.dispose();
+}
+
 /** A figure made for the view, and how to let it go. */
 interface Shown {
   key: string;
   holder: THREE.Group;
+  items: THREE.Mesh[];
+  wear(hat?: CosmeticModel, back?: CosmeticModel, distant?: boolean): void;
   pose(opts: ViewOptions): THREE.Object3D;
   inspect: boolean;
   dispose(): void;
@@ -76,82 +109,83 @@ export class CharacterView {
   }
 
   /** The figure for a look in what it wears (built again only when either changes). */
-  private dress(look: CharacterLook, wear: readonly CosmeticDef[], inspect: boolean): Shown {
+  private dress(look: CharacterLook, wear: readonly CosmeticDef[], inspect: boolean, distant = false, body?: CharacterMesh): Shown {
     const hat = wear.find((w) => w.slot === 'hat' && w.model);
     const back = wear.find((w) => w.slot === 'back' && w.model);
-    const full: CharacterLook = { ...look, ...(hat ? { hatHair: true, hat: 'none' } : {}) };
-    const key = `${characterUrl(full)}|${JSON.stringify(hat?.model ?? null)}|${JSON.stringify(back?.model ?? null)}`;
-    if (this.shown?.key === key && (!inspect || this.shown.inspect)) return this.shown;
+    const full = underHat(look, hat);
+    const key = characterUrl(full);
+    if (this.shown?.key === key && (!inspect || this.shown.inspect)) {
+      this.shown.wear(hat?.model, back?.model, distant);
+      return this.shown;
+    }
     this.shown?.dispose();
-    const { root, mesh, nodes, gltf } = characterScene(buildCharacter(full, inspect));
+    const { root, mesh, nodes } = characterScene(body ?? buildCharacter(full, inspect));
     const near = mesh.geometry;
     const far = distantGeometry.get(near);
     const details = mesh.skeleton.bones.filter((b) => b.userData.motion);
-    const mixer = new THREE.AnimationMixer(root);
-    let action: THREE.AnimationAction | null = null;
+    const portrait=characterPortrait(root,nodes,details);
     const rig = new HumanoidRig(root);
     const frame = rig.wearFrame();
     const worn: THREE.Mesh[] = [];
-    for (const [def, point] of [[hat, 'hat'], [back, 'back']] as const) {
-      if (!def?.model) continue;
-      const l = cosmeticLook(def.model);
-      // (Its glowing boxes glow their own colour.)
-      const glow = (l.emissive as THREE.DataTexture).image.data as Uint8Array;
-      const albedo = (l.albedo as THREE.DataTexture).image.data as Uint8Array;
-      const lit = new Uint8Array(glow.length);
-      for (let i = 0; i < glow.length; i += 4) if (glow[i]) lit.set([albedo[i], albedo[i + 1], albedo[i + 2], 255], i);
-      const image = (l.albedo as THREE.DataTexture).image;
-      const emissive = new THREE.DataTexture(lit, image.width, image.height);
-      emissive.colorSpace = THREE.SRGBColorSpace;
-      emissive.needsUpdate = true;
-      const m = new THREE.Mesh(l.geometry, new THREE.MeshStandardMaterial({ map: l.albedo, emissiveMap: emissive, emissive: 0xffffff, roughness: 0.8 }));
-      const anchor = point === 'hat' ? wearAnchor(rig, 'head', frame.top, frame.headWidth, false, root) : wearAnchor(rig, 'chest', frame.back, frame.bodyWidth, true, root);
-      anchor.add(m);
-      worn.push(m);
-    }
+    // Keep the expensive skinned body when just one accessory changes.
+    // The anchors can be reused throughout gestures and body rotations.
+    const slot = (point: 'hat' | 'back') => {
+      let anchor: THREE.Object3D | undefined;
+      let current: CosmeticModel | undefined;
+      let item: ReturnType<typeof accessory> | undefined;
+      let stamp: string | undefined;
+      let wasDistant = false;
+      return (model?: CosmeticModel, reduced = false) => {
+        if (current === model && reduced === wasDistant) return;
+        current = model;
+        wasDistant = reduced;
+        const next = model && JSON.stringify([reduced, model]);
+        if (next === stamp) return;
+        stamp = next;
+        if (item) {
+          worn.splice(worn.indexOf(item), 1);
+          releaseAccessory(item);
+          item = undefined;
+        }
+        if (!model) return;
+        anchor ??= point === 'hat'
+          ? wearAnchor(rig, 'head', frame.top, frame.headWidth, false, root)
+          : wearAnchor(rig, 'chest', frame.back, frame.bodyWidth, true, root);
+        item = accessory(model, reduced);
+        anchor.add(item);
+        worn.push(item);
+      };
+    };
+    const cap = slot('hat'), bag = slot('back');
+    const wearItems = (hat?: CosmeticModel, back?: CosmeticModel, reduced = false) => {
+      cap(hat, reduced);
+      bag(back, reduced);
+    };
+    wearItems(hat?.model, back?.model, distant);
     const holder = new THREE.Group();
     holder.add(root);
     this.scene.add(holder);
     this.shown = {
       key,
       holder,
+      items: worn,
+      wear: wearItems,
       inspect,
       pose: ({ time = 0, pose, distant }) => {
         mesh.geometry = distant && far ? far : near;
-        const clip = gltf.animations.find((a) => a.name === pose);
-        if (action?.getClip() !== clip) {
-          action?.stop();
-          action = clip ? mixer.clipAction(clip).play() : null;
-        }
-        // Keep the same breathing and relaxed wrists between poses.
-        nodes.chest.rotation.set(0.015 * Math.sin(time * 2.6), 0, 0);
-        nodes.upperArmR.rotation.set(-0.09, 0.14, -0.17);
-        nodes.upperArmL.rotation.set(0.13, -0.13, 0.16);
-        nodes.lowerArmR.rotation.set(-0.31, 0, 0.09);
-        nodes.lowerArmL.rotation.set(-0.24, 0, -0.09);
-        nodes.upperLegL.rotation.set(0.03, 0.12, 0.045);
-        nodes.upperLegR.rotation.set(-0.03, -0.15, -0.045);
-        nodes.head.rotation.set(0, 0.053 * Math.sin(time * 1.3), 0.035);
-        if (action && clip) {
-          const t = time % (clip.duration + .6);
-          mixer.setTime(t < clip.duration ? t : 0);
-        }
-        animateDetails(details,time,0,0,false,pose==='victory'||pose==='wave'?1:pose==='standoff'?-1:0);
+        portrait.sample(time,pose);
         return nodes.handR;
       },
       dispose: () => {
-        mixer.stopAllAction();
-        mixer.uncacheRoot(root);
+        portrait.dispose();
         holder.removeFromParent();
         mesh.skeleton.dispose();
         near.dispose();
         far?.dispose();
-        for (const m of [mesh, ...worn]) {
-          const mat = m.material as THREE.MeshStandardMaterial;
-          for (const t of new Set([mat.map, mat.emissiveMap, mat.roughnessMap, mat.metalnessMap])) t?.dispose();
-          mat.dispose();
-        }
-        for (const m of worn) m.geometry.dispose();
+        wearItems();
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        for (const t of new Set([mat.map, mat.emissiveMap, mat.roughnessMap, mat.metalnessMap])) t?.dispose();
+        mat.dispose();
       },
     };
     return this.shown;
@@ -165,7 +199,7 @@ export class CharacterView {
     const r = this.gl();
     const ctx = canvas.getContext('2d');
     if (!r || !ctx) return;
-    const shown = this.dress(look, wear, !!(opts.inspect || opts.distant));
+    const shown = this.dress(look, wear, !!(opts.inspect || opts.distant), opts.distant, opts.body);
     shown.holder.rotation.y = opts.yaw ?? 0;
     const hand = shown.pose(opts);
     this.light(opts.light);
@@ -179,14 +213,27 @@ export class CharacterView {
     const hands = opts.focus === 'hands';
     const centre = hands ? hand.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, face ? 1.64 : 1.04, 0);
     if (hands) centre.y -= .025;
-    const half = hands ? .28 : face ? .48 : 1.13;
+    let half = hands ? .28 : face ? .48 : 1.13;
+    const item = opts.focus === 'reward' && shown.items[0];
+    if (item) {
+      const bounds = new THREE.Box3().setFromObject(item);
+      bounds.getCenter(centre);
+      const size = bounds.getSize(new THREE.Vector3());
+      half = Math.max(.42, .76 * size.y, .76 * size.x / cam.aspect);
+    } else if (!face && !hands && shown.items.length) {
+      const top = new THREE.Box3().setFromObject(shown.items[0]).max.y;
+      if (top > 2.02) {
+        half += (top - 2.02) * .5;
+        centre.y += (top - 2.02) * .5;
+      }
+    }
     const d = half / Math.tan((cam.fov * Math.PI) / 360);
     cam.position.copy(centre).add(new THREE.Vector3(0, d * (face ? .08 : .12), d));
     cam.lookAt(centre);
     cam.updateProjectionMatrix();
     r.render(this.scene, cam);
     ctx.clearRect(0, 0, w, h);
-    if (!face && !hands) {
+    if (!face && !hands && !item) {
       // Soft contact on the turntable, projected to the feet. Keep the avatar a single WebGL draw.
       const origin = new THREE.Vector3().project(cam);
       ctx.save();
@@ -200,7 +247,9 @@ export class CharacterView {
       ctx.restore();
     }
     ctx.drawImage(r.domElement, 0, 0);
-    return { triangles: r.info.render.triangles, draws: r.info.render.calls };
+    let itemTriangles = 0;
+    for (const item of shown.items) itemTriangles += (item.geometry.index?.count ?? 0) / 3;
+    return { triangles: r.info.render.triangles, draws: r.info.render.calls, itemTriangles };
   }
 
   private light(mode: ViewOptions['light']) {
@@ -209,23 +258,49 @@ export class CharacterView {
     sun.position.set(mode === 'cool' ? 2.4 : -2.4, mode === 'dusk' ? .45 : 2.75, 1.95);
   }
 
+  /** A transparent picture on the same WebGL context as the turntable. */
+  drawItem(canvas: HTMLCanvasElement, model: CosmeticModel) {
+    const item = accessory(model);
+    const group = new THREE.Group();
+    group.add(item);
+    try {
+      const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, 12);
+      camera.position.z = 5;
+      item.rotation.set(.32, -.47, 0);
+      const box = new THREE.Box3().setFromObject(item, true);
+      const size = box.getSize(new THREE.Vector3());
+      item.position.copy(box.getCenter(new THREE.Vector3())).negate();
+      const aspect = canvas.width / canvas.height;
+      camera.left = -aspect;
+      camera.right = aspect;
+      camera.zoom = 1.78 / Math.max(size.x / aspect, size.y, .001);
+      camera.updateProjectionMatrix();
+      return this.drawObject(canvas, group, camera);
+    } finally {
+      releaseAccessory(item);
+    }
+  }
+
   /** Share the preview context, studio lighting and reflections with model and map inspections. */
-  drawObject(canvas: HTMLCanvasElement, object: THREE.Group, camera: THREE.Camera, light?: ViewOptions['light']) {
+  drawObject(canvas: HTMLCanvasElement, object: THREE.Group, camera: THREE.Camera, light?: ViewOptions['light'], scene = this.scene) {
     const r = this.gl();
     const ctx = canvas.getContext('2d');
     if (!r || !ctx) return;
     this.light(light);
-    this.scene.add(object);
+    scene.add(object);
+    const shadows = r.shadowMap.enabled;
+    r.shadowMap.enabled = scene !== this.scene;
     if (this.shown) this.shown.holder.visible = false;
     try {
       const { width, height } = canvas;
       if (r.domElement.width !== width || r.domElement.height !== height) r.setSize(width, height, false);
-      r.render(this.scene, camera);
+      r.render(scene, camera);
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(r.domElement, 0, 0);
       return { triangles: r.info.render.triangles, draws: r.info.render.calls };
     } finally {
       object.removeFromParent();
+      r.shadowMap.enabled = shadows;
       if (this.shown) this.shown.holder.visible = true;
     }
   }

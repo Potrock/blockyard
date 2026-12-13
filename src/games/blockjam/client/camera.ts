@@ -1,5 +1,6 @@
-import type { Client, ClientKit } from '@platform/client';
-import { CAMERA, FLOOR, HALF_LENGTH, rim, type Side } from '../court';
+import type { ClientKit } from '@platform/client';
+import { matchCamera } from '@platform/client/kits';
+import { CAMERA, FLOOR, HALF_LENGTH, HALF_WIDTH, rim, type Side } from '../court';
 import type { JamState } from '../moves';
 import type { JamView } from './state';
 
@@ -13,34 +14,23 @@ import type { JamView } from './state';
  * view's turn is their figure's facing; the camera above is the screen's).
  */
 export function cameraKit(view: JamView): ClientKit {
-  let tx = 0;
-  let ty = 0;
-  let kick = 0;
-  let started = false;
+  const follow = matchCamera(
+    { camera: CAMERA, floor: FLOOR, halfLength: HALF_LENGTH, halfWidth: HALF_WIDTH },
+    { Space: null, ShiftLeft: null, KeyE: null, KeyV: 'View' },
+  );
   return {
     name: 'jam.camera',
     frame(client, dt) {
-      for (const m of view.moments) if (m.k === 'slam') kick = 1;
-      kick = Math.max(0, kick - dt * 1.6);
-      const target = ballX(client, view);
-      const lim = HALF_LENGTH - 5.5;
-      const want = Math.max(-lim, Math.min(lim, target));
-      tx = started ? tx + (want - tx) * (1 - Math.exp(-dt * 2.6)) : want;
-      started = true;
-      // Up with the play (a dunk, a lob), a little.
-      const high = Math.max(0, ballY(client, view) - (FLOOR + 2.4));
-      ty += (Math.min(2.2, high * 0.55) - ty) * (1 - Math.exp(-dt * 4));
-      const k = kick * kick;
       // In development, a camera of one's own for shooting art (`__jamCam = { position, target, fov }`).
       const art = import.meta.env.DEV ? (globalThis as unknown as { __jamCam?: { position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov?: number } }).__jamCam : undefined;
       if (art) return client.camera.take(art);
-      client.camera.take({
-        position: { x: tx * 0.86, y: CAMERA.y - k * 0.8 + ty * 0.4, z: CAMERA.z - k * 1.5 },
-        target: { x: tx, y: FLOOR + 0.5 + ty, z: -0.6 },
-        fov: CAMERA.fov - k * 5,
-      });
+      const me = client.me;
+      const local = me.id && !me.flying && !me.dead && view.ballers.has(me.id) ? me.position : null;
+      const scored = view.moments.some((m) => m.k === 'slam');
+      follow.frame(client, dt, view.focus ?? view.flight ?? centre, local, scored, view.holder);
     },
     controls(client, c, dt) {
+      follow.controls(client, c, !!client.me.id && view.ballers.has(client.me.id));
       const s = client.me.abilities?.jam as unknown as JamState | undefined;
       if (!s || !c.active) return;
       const p = client.me.position;
@@ -63,22 +53,4 @@ export function cameraKit(view: JamView): ClientKit {
   };
 }
 
-/** How high the ball is (whoever has it: their feet; or where it's flying). */
-function ballY(client: Client, view: JamView): number {
-  if (view.holder) {
-    for (const f of client.figures.all) if (f.player === view.holder) return f.root.position.y + 1.1;
-    return FLOOR + 1.1;
-  }
-  const f = view.ballInAir();
-  return f ? f.y : FLOOR;
-}
-
-/** Where along the court the ball is (whoever has it, or where it's flying). */
-function ballX(client: Client, view: JamView): number {
-  if (view.holder) {
-    for (const f of client.figures.all) if (f.player === view.holder) return f.root.position.x;
-    if (view.holder === client.me.id) return client.me.position.x;
-  }
-  const f = view.ballInAir();
-  return f ? f.x : 0;
-}
+const centre = { x: 0, y: FLOOR, z: 0 };

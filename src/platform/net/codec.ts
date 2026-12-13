@@ -24,12 +24,18 @@ function kindOf(v: Typed): string {
 }
 
 function toBase64(bytes: Uint8Array): string {
+  // A texture atlas or a large blueprint can be hundreds of kilobytes.
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  const native = (bytes as Uint8Array & { toBase64?(): string }).toBase64;
+  if (native) return native.call(bytes);
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
 
-function fromBase64(s: string): Uint8Array {
+export function fromBase64(s: string): Uint8Array<ArrayBuffer> {
+  const native = (Uint8Array as Uint8ArrayConstructor & { fromBase64?(s: string): Uint8Array<ArrayBuffer> }).fromBase64;
+  if (native) return native.call(Uint8Array, s);
   const bin = atob(s);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -57,7 +63,7 @@ export function decode<T>(text: string): T {
       const { $t, b } = v as { $t: string; b: string };
       const bytes = fromBase64(b);
       const C = KINDS[$t] ?? Uint8Array;
-      return new C(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+      return new C(bytes.buffer);
     }
     return v;
   }) as T;

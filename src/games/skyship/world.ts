@@ -57,12 +57,16 @@ function noise(x: number, z: number, seed: number): number {
  * A round floating island: grass on top, a ragged rim, and an underside of dirt and stone that
  * tapers to hanging points.
  */
-function island(isle: Isle, seed: number): Blueprint {
+function islandSeed(isle: Isle) {
+  return isle === HOME ? 101 : 200 + ISLES.indexOf(isle) * 17;
+}
+
+export function ground(isle: Isle, visit: (x: number, z: number, down: number) => void) {
+  const seed = islandSeed(isle);
   const { at, radius: r } = isle;
-  const cx = Math.floor(at.x);
-  const cz = Math.floor(at.z);
+  const cx = Math.floor(at.x),
+    cz = Math.floor(at.z);
   const depth = Math.round(r * 1.6) + 4;
-  const bp = new Blueprint({ x: cx - r - 3, y: at.y - depth - 6, z: cz - r - 3 }, { x: 2 * r + 7, y: depth + 20, z: 2 * r + 7 });
   for (let z = cz - r - 2; z <= cz + r + 2; z++)
     for (let x = cx - r - 2; x <= cx + r + 2; x++) {
       const d = Math.hypot(x + 0.5 - at.x, z + 0.5 - at.z);
@@ -71,28 +75,51 @@ function island(isle: Isle, seed: number): Blueprint {
       const inward = edge - d;
       const n = noise(x / 2.5, z / 2.5, seed + 7);
       const down = Math.min(depth, Math.round(2 + inward * 1.3 + n * 4 + (n > 0.7 ? (n - 0.7) * 20 : 0)));
-      bp.set(x, at.y, z, 'grass_block');
-      for (let k = 1; k <= down; k++) {
-        const h = hash(x, k, z, seed);
-        const b: BlockRef = k <= 2 ? 'dirt' : k === down && h < 0.4 ? 'cobblestone' : h < 0.12 ? 'andesite' : h < 0.2 ? 'gravel' : 'stone';
-        bp.set(x, at.y - k, z, b);
-      }
-      // Flowers and grass here and there.
-      const f = hash(x, 0, z, seed + 3);
-      if (inward > 1.5 && f < 0.08) bp.set(x, at.y + 1, z, f < 0.03 ? 'poppy' : f < 0.05 ? 'dandelion' : 'short_grass');
+      visit(x, z, down);
     }
+}
+
+function island(isle: Isle): Blueprint {
+  const seed = islandSeed(isle);
+  const { at, radius: r } = isle;
+  const depth = Math.round(r * 1.6) + 4;
+  const bp = new Blueprint({ x: at.x - r - 3, y: at.y - depth - 6, z: at.z - r - 3 }, { x: 2 * r + 7, y: depth + 20, z: 2 * r + 7 });
+  ground(isle, (x, z, down) => {
+    bp.set(x, at.y, z, 'grass_block');
+    for (let k = 1; k <= down; k++) {
+      const h = hash(x, k, z, seed);
+      const b: BlockRef = k <= 2 ? 'dirt' : k === down && h < 0.4 ? 'cobblestone' : h < 0.12 ? 'andesite' : h < 0.2 ? 'gravel' : 'stone';
+      bp.set(x, at.y - k, z, b);
+    }
+  });
   return bp;
 }
 
-/** A small oak on an island. */
-function tree(bp: Blueprint, x: number, y: number, z: number, height: number) {
-  for (let dy = -2; dy <= 1; dy++)
-    for (let dz = -2; dz <= 2; dz++)
-      for (let dx = -2; dx <= 2; dx++) {
-        if (Math.abs(dx) + Math.abs(dz) + Math.max(0, dy) > 3) continue;
-        bp.set(x + dx, y + height + dy, z + dz, 'oak_leaves');
-      }
-  for (let h = 1; h <= height; h++) bp.set(x, y + h, z, 'oak_log');
+export const mill = { x: -17, y: HOME.at.y + 1, z: 0 };
+export type Crown = 'spring' | 'maple' | 'pine' | 'blossom';
+export function grove(isle: Isle) {
+  const { x, y, z } = isle.at;
+  const trees = (i: number, k: number, season: Crown, scale: number) => ({ x: x + i + 0.5, y: y + 1, z: z + k + 0.5, season, scale });
+  if (isle === HOME)
+    return [
+      trees(-4, -6, 'maple', 1.55),
+      trees(0, 5, 'spring', 1.7),
+      trees(-6, 4, 'pine', 1.35),
+      trees(3, -5, 'spring', 1.15),
+      trees(-1, -6, 'pine', 1.5),
+    ];
+  const type: Crown[] = ['maple', 'pine', 'spring', 'pine', 'blossom'];
+  const i = ISLES.indexOf(isle);
+  const grove = [trees(-2, -isle.radius + 2, type[i], 1.55)];
+  if (isle.radius >= 7) grove.push(trees(0, isle.radius - 2, i === 4 ? 'blossom' : 'spring', 1.3));
+  if (isle.radius >= 8) grove.push(trees(isle.radius - 3, -3, type[i], 1.32));
+  return grove;
+}
+
+function trunks(bp: Blueprint, isle: Isle) {
+  for (const t of grove(isle)) {
+    for (let i = 0; i < 2; i++) bp.set(Math.floor(t.x), t.y + i, Math.floor(t.z), 'oak_log');
+  }
 }
 
 /** Where each island's beacon is: the middle of its 3x3 pad (standing on it lights it). */
@@ -117,18 +144,22 @@ function beacon(bp: Blueprint, isle: Isle) {
     [-2, 2],
     [2, 2],
   ])
-    for (let h = 1; h <= 4; h++) bp.set(cx + dx, y + h, cz + dz, 'stone_bricks');
-  bp.fill({ x: cx - 2, y: y + 6, z: cz - 2 }, { x: cx + 2, y: y + 6, z: cz + 2 }, (x, _y, z) => (Math.abs(x - cx) === 2 || Math.abs(z - cz) === 2 ? 'stone_bricks' : 'glass'));
+    for (let h = 1; h <= 5; h++) bp.set(cx + dx, y + h, cz + dz, 'stone_bricks');
+  bp.fill({ x: cx - 2, y: y + 6, z: cz - 2 }, { x: cx + 2, y: y + 6, z: cz + 2 }, (x, _y, z) =>
+    Math.abs(x - cx) === 2 || Math.abs(z - cz) === 2 ? 'stone_bricks' : 'glass',
+  );
+  bp.fill({ x: cx - 1, y: y + 7, z: cz - 1 }, { x: cx + 1, y: y + 7, z: cz + 1 }, 'stone_bricks');
+  bp.set(cx, y + 8, cz, 'stone_bricks');
   const lamp = beaconLamp(isle);
   bp.set(lamp.x, lamp.y, lamp.z, 'black_concrete');
 }
 
 /** Home isle: grass, trees, and the pier out to the mooring. */
 function home(): Blueprint[] {
-  const bp = island(HOME, 101);
+  const bp = island(HOME);
   const { at } = HOME;
-  tree(bp, at.x - 5, at.y, at.z - 4, 4);
-  tree(bp, at.x - 3, at.y, at.z + 5, 5);
+  trunks(bp, HOME);
+  bp.fill({ x: mill.x - 2, y: mill.y, z: mill.z - 2 }, { x: mill.x + 1, y: mill.y + 5, z: mill.z + 1 }, 'spruce_planks');
   // The pier: planks on posts, a wider landing with lanterns at the end.
   const end = MOORING.x - 6;
   const pier = new Blueprint({ x: at.x + 5, y: at.y - 4, z: -3 }, { x: end - at.x - 4, y: 6, z: 7 });
@@ -145,13 +176,10 @@ function home(): Blueprint[] {
 
 export function islands(): Blueprint[] {
   const out = home();
-  ISLES.forEach((isle, i) => {
-    const bp = island(isle, 200 + i * 17);
+  ISLES.forEach((isle) => {
+    const bp = island(isle);
     beacon(bp, isle);
-    const cx = Math.floor(isle.at.x);
-    const cz = Math.floor(isle.at.z);
-    tree(bp, cx + isle.radius - 3, isle.at.y, cz - 1, 4);
-    if (isle.radius > 6) tree(bp, cx - isle.radius + 3, isle.at.y, cz + 2, 5);
+    trunks(bp, isle);
     out.push(bp);
   });
   return out;

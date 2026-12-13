@@ -1,5 +1,5 @@
 import * as C from 'cannon-es';
-import type { BodyOptions, Connection, Joint, PhysicsApi, RigidBody } from '../api/physics';
+import type { BodyOptions, Connection, Joint, PhysicsApi, PhysicsGround, RigidBody } from '../api/physics';
 import type { Prop, Vec3 } from '../api/types';
 
 function finite(x: number, min = -1000000, max = 1000000) {
@@ -13,11 +13,39 @@ export class Dynamics implements PhysicsApi {
   private world = new C.World({ gravity: new C.Vec3(0, -20, 0), allowSleep: true });
   private bodies = new Map<RigidBody, C.Body>();
   private views = new Map<C.Body, Prop>();
+  private groundSamples = 0;
+  private groundCount = 0;
   constructor() {
     this.world.broadphase = new C.SAPBroadphase(this.world);
   }
   gravity(v: Vec3) {
     this.world.gravity.copy(vector(v));
+  }
+  ground({ x, z, width, depth, heights }: PhysicsGround) {
+    if (this.groundCount >= 8) throw Error('Use at most eight ground grids.');
+    const n = width * depth;
+    if (!Number.isInteger(width) || !Number.isInteger(depth) || width < 2 || depth < 2 ||
+      width > 256 || depth > 256 || heights.length !== n || n + this.groundSamples > 65536)
+      throw Error('Use a ground grid up to 256 × 256 with at most 65,536 total samples.');
+    // Cannon's height field uses +Z for up. Rotating onto XZ reverses row order.
+    const data = Array.from({ length: width }, (_, i) =>
+      Array.from({ length: depth }, (_, j) => finite(heights[(depth - 1 - j) * width + i], -1024, 1024)));
+    const body = new C.Body({
+      position: new C.Vec3(finite(x), 0, finite(z) + depth - 1),
+      shape: new C.Heightfield(data, { elementSize: 1 }),
+      material: new C.Material({ friction: .65, restitution: .1 }),
+    });
+    body.quaternion.setFromAxisAngle(C.Vec3.UNIT_X, -Math.PI / 2);
+    body.aabbNeedsUpdate = true;
+    this.world.addBody(body);
+    this.groundCount++;
+    this.groundSamples += n;
+    return { remove: () => {
+      if (!body.world) return;
+      this.world.removeBody(body);
+      this.groundCount--;
+      this.groundSamples -= n;
+    } };
   }
   body(o: BodyOptions): RigidBody {
     if (this.bodies.size >= 512) throw new Error('Physics body limit reached');

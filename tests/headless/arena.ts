@@ -117,6 +117,7 @@ export default function arena() {
   check(String(me.store.get<number>('kills')) === slain, `kills kept all-time: ${me.store.get('kills')} of ${slain}`);
   // The economy: gold earned and spent at the merchant's (scarce: a few buys), the best armour by the end.
   check(bought.length >= 5 && armorOf(me) === ARMOR.plate_armor.points, `shopping: ${bought.join(', ')} (armour ${armorOf(me)})`);
+  check(h.me.uniform?.outerwear === 'plated' && h.me.uniform.gloves === 'padded', 'the purchased outfit shows up on the avatar');
   // Levels: XP earned for the run, the best wave kept.
   const xp = progressOf(me);
   const best = (me.store.get<{ best: Record<string, number> }>('arena')?.best ?? {})[map().id];

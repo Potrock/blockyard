@@ -2,7 +2,8 @@ node_modules
 dist
 dist-server
 data
-docs
+docs/*
+!docs/*.md
 tests
 .git
 engine/target

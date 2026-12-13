@@ -1,4 +1,5 @@
 import type { GameContext, Player } from '@platform';
+import { ARMOUR_LOOKS } from '../meta';
 
 /**
  * Armour: worn, not carried (bought, or walked over), each piece over the last; points as
@@ -28,6 +29,7 @@ export function wearArmor(game: GameContext, p: Player, id: ArmorId): boolean {
   const now = ARMOR[id].points;
   if (now <= was) return false;
   worn.set(p, now);
+  p.setUniform(ARMOUR_LOOKS[id]);
   addArmor(p, now - was);
   game.audio.play('arena_armor', { at: p.position });
   p.hud.toast(`${ARMOR[id].name}: ${now * 4}% less damage taken`);
@@ -35,4 +37,6 @@ export function wearArmor(game: GameContext, p: Player, id: ArmorId): boolean {
 }
 
 /** Fresh for a fight: nothing worn (their armour's set back to nothing as they're armed). */
-export const shedArmor = (p: Player) => void worn.delete(p);
+export function shedArmor(p: Player) {
+  if (worn.delete(p)) p.setUniform(null);
+}

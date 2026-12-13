@@ -108,6 +108,28 @@ export default async function figures() {
   run([fake], 0.5, { walkAmount: 1, speed: 4 });
   const feet = world(fake, 'footL').z - world(fake, 'footR').z;
   check(Math.abs(feet) > 0.1, `walking, one foot ahead of the other (${feet.toFixed(2)} m)`);
+  // Local grip coordinates must work on a pitching, turning deck too.
+  const rider = { left: { x: 0.26, y: 1.18, z: 0.39 }, right: { x: -0.26, y: 1.24, z: 0.39 } };
+  fake.root.rotation.set(0.34, -1.6, 0.14);
+  run([fake], 0.5, { rider, lean: 0.04 });
+  for (const [joint, pos] of [['gripL', rider.left], ['gripR', rider.right]] as const) {
+    const grip = world(fake, joint);
+    check(grip.distanceTo(fake.root.localToWorld(new THREE.Vector3().copy(pos))) < 0.02, 'rider reaches ' + joint);
+  }
+  fake.root.rotation.set(0, 0, 0);
+  run([fake], 0.2, { rider: undefined });
+  check(world(fake, 'gripL').z < 0.22, 'rider releases the helm when returning to land');
+  const pilot = fakeFigure(spec.rest, spec.straight);
+  const steering = humanoid({ action: () => ({ ...rider, planted: true, stance: .16 }) });
+  const floor = world(pilot, 'footL').y;
+  for (let i=0;i<90;i++) {
+    Object.assign(pilot.state, still(), { time:i/60, speed:9, walkAmount:1, air:i<45 });
+    steering.frame!(clientOf([pilot] as never), 1/60);
+    for (const foot of ['footL','footR'] as const) {
+      const sole = world(pilot,foot);
+      check(Math.abs(sole.y-floor)<.03 && Math.abs(sole.z)<.03,'pilot stays planted when the deck rises or sails away');
+    }
+  }
   // A gun in both hands: the mount taken from the hand to the chest, the hands on its grips.
   const rifle = heldIn(fake, { kind: 'gun' }, { grip: new THREE.Vector3(), grip2: new THREE.Vector3(0, 0.05, 0.4), mag: new THREE.Vector3(0, -0.1, 0.2) }, 1.4);
   fake.held = rifle;

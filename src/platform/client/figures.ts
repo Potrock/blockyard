@@ -25,6 +25,10 @@ export interface FigureParts {
 /** The parts of an engine's figure (a box model or a glTF figure). */
 export const partsOf = (model: Figure): FigureParts => ({ root: model.root, hand: model.pivots.get('armR') ?? null, rig: model.rig ?? null });
 
+export function restingFigure(): AnimState {
+  return { walkPhase: 0, walkAmount: 0, pace: 0, attackT: 9, raised: false, casting: false, headYaw: 0, headPitch: 0, dying: 0, time: 0, aim: 0, posture: 0, speed: 0, moveX: 0, moveZ: 1, sights: 0, shotT: 9 };
+}
+
 /** One drawn figure, for client code. */
 export class ShownFigure implements ClientFigure {
   posed = false;
@@ -46,7 +50,18 @@ export class ShownFigure implements ClientFigure {
     this.root = parts.root;
     this.hand = parts.hand;
     const rig = parts.rig;
-    this.rig = rig ? { body: rig.body, root: rig.root, joints: rig.joints, rest: rig.rest, straight: rig.straight } : null;
+    this.rig = rig
+      ? {
+          body: rig.body,
+          root: rig.root,
+          joints: rig.joints,
+          rest: rig.rest,
+          straight: rig.straight,
+          fingers(side, openness) {
+            if (Number.isFinite(openness)) state[side === 'L' ? 'fingersL' : 'fingersR'] = Math.min(1, Math.max(0, openness));
+          },
+        }
+      : null;
   }
 
   used() {
@@ -71,7 +86,7 @@ export function heldView(item: string, def: ItemDefinition | undefined, node: TH
     }
   }
   const geometry = look.geometry;
-  geometry.computeBoundingBox();
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
   const bounds = geometry.boundingBox!.clone();
   return { item, def, node, mount, form: look.model ? 'model' : 'sprite', points, bounds, length: bounds.max.z - bounds.min.z };
 }

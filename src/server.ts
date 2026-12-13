@@ -21,7 +21,6 @@ import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { devGames, games } from './games/server';
-import type { GameDefinition } from './platform/api/types';
 import { Accounts } from './platform/host/accounts';
 import { ErrorLog } from './platform/host/errors';
 import { findFrameDir } from './platform/host/frame';
@@ -41,11 +40,6 @@ export interface ServerMode {
   dev?: boolean;
 }
 
-/** A game by id (development games too, in development mode): what a room's worker runs. */
-export async function findGame(id: string, dev = false): Promise<GameDefinition | undefined> {
-  return games.find((g) => g.id === id) ?? (dev ? (await devGames()).find((g) => g.id === id) : undefined);
-}
-
 /**
  * `worker`: how to start a room's thread (the production bundle runs itself; the development
  * server, `scripts/room-worker-dev.mjs`). Without it, rooms run in the server's thread, so a game
@@ -57,7 +51,7 @@ export async function main(args: string[], worker?: ServeOptions['worker'], mode
     const i = args.indexOf(`--${name}`);
     return i >= 0 ? args[i + 1] : undefined;
   };
-  const valued = ['--port', '--seed', '--db', '--data', '--rooms', '--room-size', '--wasm', '--package'];
+  const valued = ['--port', '--bind', '--seed', '--db', '--data', '--rooms', '--room-size', '--wasm', '--package'];
   const named = args.filter((a, i) => !a.startsWith('--') && !valued.includes(args[i - 1])).flatMap((a) => a.split(','));
   // Named games may include development games (`gallery`), in development mode only.
   const extra = dev ? await devGames() : [];
@@ -92,7 +86,9 @@ export async function main(args: string[], worker?: ServeOptions['worker'], mode
     taken: (id) => known.some((g) => g.id === id),
     // The packager (and esbuild) load only when something's built.
     build: async (folder, out, id, staged) => (await import('./platform/package/build')).buildGame(folder, { out, id, dev, staged }),
-    smoke: sandbox ? (dir) => sandbox.smoke(gameFiles(dir), publicUrl) : worker ? smokeInThread(worker, wasm, publicUrl) : async (dir) => (await import('./platform/host/packaged')).smokeTest(dir, wasm, { publicUrl }),
+    smoke: sandbox ? (dir, plan) => sandbox.smoke(gameFiles(dir), publicUrl, plan)
+      : worker ? smokeInThread(worker, wasm, publicUrl)
+      : async (dir, plan) => (await import('./platform/host/packaged')).smokeTest(dir, wasm, { publicUrl, plan }),
     log: (line) => console.log(line),
   });
   for (const spec of args.flatMap((a, i) => (args[i - 1] === '--package' ? [a] : []))) {
@@ -127,6 +123,8 @@ export async function main(args: string[], worker?: ServeOptions['worker'], mode
     // version (UPLOAD_TERMS_VERSION) asks again.
     uploadTerms: sites[0] ? { version: Number(process.env.UPLOAD_TERMS_VERSION ?? 1), url: `${sites[0]}/upload-terms.html` } : null,
     port,
+    // Match Vite's local-only default when running the development tools.
+    bind: flag('bind') ?? (dev ? 'localhost' : undefined),
     seed,
     wasm,
     cheats,

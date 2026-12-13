@@ -82,6 +82,10 @@ export default async function sandboxedRooms() {
     // An upload, smoke-tested in the sandbox (in a process of its own).
     const obby = await library.install('src/games/obby', 'local', 'obby-sbx');
     check(obby.ok && link.isolation === 'permission', `Sky Obby passes its smoke test in the sandbox: ${obby.ok ? obby.summary : obby.problems.join(' | ')}`);
+    const run = await link.smoke(gameFiles(library.current('obby-sbx')!.dir), publicUrl, {
+      players: 2, seed: 42, radius: 8, steps: [{ ticks: 15 }, { ticks: 20, inputs: [{ keys: ['KeyW'] }, { keys: ['Space'] }] }],
+    });
+    check(run.report?.passed && run.report.ticks === 35 && run.report.frames.at(-1)?.players.length === 2, 'playtest runs in a disposable sandbox process');
     // A game that reaches for what a game may not (no import needed: `process` is there): refused.
     for (const [id, reach] of [
       ['reads', `process.getBuiltinModule('node:fs').readFileSync('/etc/hosts', 'utf8')`],

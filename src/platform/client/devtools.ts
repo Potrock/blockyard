@@ -85,7 +85,7 @@ export class DevTools {
       `Workers  ${pool.size} · gen ${c.generating} (${c.genMs.toFixed(2)} ms) · mesh ${c.meshing} (${c.meshMs.toFixed(2)} ms)`,
       `Draws    ${r.stats.calls} (shadow ${r.stats.shadowCalls}) · ${(r.stats.triangles / 1e6).toFixed(2)}M tris`,
       `Culling  ${c.visibleSections} sections visible · cave culling ${chunks.occlusion ? 'on' : 'off'}`,
-      `Render   ${Math.round(r.width * rs.renderScale)}x${Math.round(r.height * rs.renderScale)} · MSAA ${rs.msaa}x · shadows ${rs.shadowRes || 'off'}${quality.level ? ` · auto quality -${quality.level}` : ''}`,
+      `Render   ${r.backend} · ${Math.round(r.width * rs.renderScale)}x${Math.round(r.height * rs.renderScale)} · MSAA ${rs.msaa}x · shadows ${rs.shadowRes || 'off'}${quality.level ? ` · auto quality -${quality.level}` : ''}`,
       mem ? `JS heap  ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB` : '',
     ]);
   }
@@ -103,7 +103,7 @@ export class DevTools {
       health: p.mine(p.frame())?.health ?? 0,
       entities: p.frame()?.entities.length ?? 0,
       chunks: p.chunks.stats(),
-      render: { ...p.renderer.stats },
+      render: { ...p.renderer.stats, backend: p.renderer.backend },
       time: p.env.time,
       fps: this.overlay.fpsValue,
       cpu: this.overlay.cpu,

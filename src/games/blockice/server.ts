@@ -1,11 +1,11 @@
 import { defineServer, Models, type Bot, type GameContext as Game, type Player } from '@platform';
 import { bots } from './bots';
 import { goalieStep, meets, saveChance, saveKind } from './goalies';
-import { defineHud, showHud } from './hud';
+import { defineHud } from './hud';
 import { LEVELS, type LevelId } from './levels';
 import { allSkaters, blade, everyone, facing, levelOf, otherTeam, puckPos, skOf, type Match, type Shot, type Skater, type Team } from './match';
 import { definePick, PICK, pickData } from './pick';
-import { MSG, type CallMsg, type FlightKind, type GoalHow, type MomentMsg, type PuckMsg, type SkatersMsg, type TeamsMsg } from './protocol';
+import { MSG, type CallMsg, type FlightKind, type GoalHow, type MomentMsg, type PuckMsg, type SkatersMsg } from './protocol';
 import { advance, aim, launch, REST, slideTime, type PuckEvent } from './puck';
 import { boards, fromGoal, goal, GOAL_HALF_WIDTH, GOAL_HEIGHT, GOAL_X, ICE, PUCK_RADIUS, type Side } from './rink';
 import { shared } from './shared';
@@ -29,6 +29,7 @@ const GOAL_PAUSE = 3.4;
 const COVER = 0.8;
 
 let m: Match;
+let display: ReturnType<typeof defineHud>;
 /** (Only while a new game's setting up is there no match.) */
 /** People waiting for a place (both teams full of people). */
 const waiting = new Set<Player>();
@@ -51,7 +52,7 @@ export default defineServer(shared, {
   // The bots play while people watch from the home page; Play puts them on the ice.
   autoStart: true,
   setup(game) {
-    defineHud(game);
+    display = defineHud(game);
     // The arena's pieces, as items each screen draws (their looks are its: `client/looks.ts`).
     for (const [id, name] of [
       ['ice_puck', 'Puck'],
@@ -66,7 +67,6 @@ export default defineServer(shared, {
       ['ice_glove', 'Glove'],
       ['ice_blocker', 'Blocker'],
       ['ice_light', 'Goal Light'],
-      ...TEAMS.map((t) => [`ice_helmet_${t.id}`, `${t.name} Helmet`]),
     ]) game.items.define(id, { kind: 'misc', name, icon: { block: 'white_concrete' } });
     definePick(game, {
       team: (p, id) => take(game, p, id),
@@ -96,6 +96,7 @@ export default defineServer(shared, {
   },
 
   start(game) {
+    display.reset();
     waiting.clear();
     // The last game's bots go (a restart keeps players, bots and all); the new game makes its own.
     (m as Match | undefined) = undefined;
@@ -107,6 +108,7 @@ export default defineServer(shared, {
     const people = game.players.filter((p) => !p.bot);
     const [home, away] = matchup(people);
     m = {
+      rng: game.rng,
       teams: [makeTeam(0, home, 1), makeTeam(1, away, -1)],
       puck: { mode: 'dead', holder: null, flight: null, launchedAt: 0, kind: 'drop', by: null, to: null, shot: null, heldAt: 0 },
       phase: 'faceoff',
@@ -182,10 +184,9 @@ export default defineServer(shared, {
     for (const t of m.teams) goalieStep(m, t);
     bots.update(game, m);
     if (tick % 3 === 0) game.clients.send('all', MSG.skaters, skaters(now));
-    if (tick % 15 === 1) game.clients.send('all', MSG.teams, [m.teams[0].def.id, m.teams[1].def.id] satisfies TeamsMsg);
     // Who has the puck, again now and then: for screens that came in since it changed hands.
     if (tick % 30 === 2 && m.puck.mode === 'held' && m.puck.holder) sendPuck(game, { h: m.puck.holder.player.id });
-    showHud(game, m);
+    display.show(m);
   },
 });
 
@@ -198,7 +199,9 @@ function makeTeam(index: 0 | 1, def: TeamDef, side: Side): Team {
 }
 
 function newSkater(player: Player, team: Team, goalie = false): Skater {
-  return { player, team, goalie, g: 0, a: 0, sog: 0, hits: 0, stl: 0, saves: 0, streak: 0, fireMakes: 0, pokeAt: 0, checkAt: 0, passedAt: -9, passedTo: null, save: 0, saveAt: -9 };
+  const first = player.bot ? '11' : '07';
+  const jerseyNumber = team.skaters.some((other) => other.jerseyNumber === first) ? (player.bot ? '34' : '23') : first;
+  return { player, team, jerseyNumber: goalie ? '01' : jerseyNumber, goalie, g: 0, a: 0, sog: 0, hits: 0, stl: 0, saves: 0, streak: 0, fireMakes: 0, pokeAt: 0, checkAt: 0, passedAt: -9, passedTo: null, save: 0, saveAt: -9 };
 }
 
 /** The two teams for a new game: the ones people last played for, else the home side and the next visitors. */
@@ -294,15 +297,15 @@ function join(game: Game, player: Player, want?: Team): boolean {
   }
   const s = newSkater(player, team);
   team.skaters.push(s);
-  dress(player, team);
+  dress(s);
   player.teleport(at, team.side > 0 ? -Math.PI / 2 : Math.PI / 2);
   if (m.phase === 'faceoff' || m.phase === 'over') player.freeze(true);
   fill(game);
   return true;
 }
 
-function dress(player: Player, team: Team) {
-  player.setUniform(uniformOf(team.def));
+function dress({ player, team, jerseyNumber }: Skater) {
+  player.setUniform({ ...uniformOf(team.def), jerseyNumber });
   player.color = team.def.color;
   // Their camera off their eyes (so their own figure's drawn; a restart puts it back on them): the
   // screen's broadcast camera takes it from there.
@@ -314,7 +317,7 @@ function rebrand(game: Game, team: Team, def: TeamDef) {
   team.def = def;
   for (const s of [...team.skaters]) {
     if (s.player.bot) removeSkater(game, s);
-    else dress(s.player, team);
+    else dress(s);
   }
   if (team.goalie) removeSkater(game, team.goalie);
   fill(game);
@@ -327,6 +330,7 @@ function watch(game: Game, player: Player) {
   choosing.delete(player);
   waiting.delete(player);
   watching.add(player);
+  display.clear(player);
   closePick(player);
   player.spectate(true);
   if (!mine) return;
@@ -337,7 +341,7 @@ function watch(game: Game, player: Player) {
 }
 
 function setLevel(game: Game, player: Player, id: string) {
-  if (!(id in LEVELS) || id === level) return;
+  if (!Object.hasOwn(LEVELS, id) || id === level) return;
   level = id as LevelId;
   if (m) m.level = level;
   game.hud.feed(`${player.name} set the bots to ${LEVELS[level].name}`, { color: '#7fd0ff' });
@@ -353,7 +357,7 @@ function showPick(game: Game, player: Player) {
 
 function closePick(player: Player) {
   if (!picking.delete(player)) return;
-  player.hud.widget(PICK).remove();
+  player.hud.widgetHandle(PICK).remove();
 }
 
 function leave(game: Game, player: Player) {
@@ -397,9 +401,9 @@ function fill(game: Game) {
     while (t.skaters.length < PER_TEAM) {
       const pick = t.def.bench.find((x) => !used().has(x.name)) ?? { name: `${t.def.name} ${t.skaters.length + 1}`, look: {} };
       const bot = game.bots.add(pick.name);
-      bot.setModel(Models.character(botLook(t.def, pick.look)));
-      bot.color = t.def.color;
       const s = newSkater(bot, t);
+      bot.setModel(Models.character({ ...botLook(t.def, pick.look), jerseyNumber: s.jerseyNumber }));
+      bot.color = t.def.color;
       t.skaters.push(s);
       bot.teleport({ x: -t.side * (3 + t.skaters.length * 2), y: ICE, z: t.skaters.length === 1 ? -2 : 3 }, t.side > 0 ? -Math.PI / 2 : Math.PI / 2);
       if (m.phase === 'faceoff' || m.phase === 'over') bot.freeze(true);
@@ -407,9 +411,9 @@ function fill(game: Game) {
     }
     if (!t.goalie) {
       const bot = game.bots.add(t.def.goalie.name);
-      bot.setModel(Models.character(botLook(t.def, t.def.goalie.look)));
-      bot.color = t.def.color;
       t.goalie = newSkater(bot, t, true);
+      bot.setModel(Models.character({ ...botLook(t.def, t.def.goalie.look), hat: 'none', jerseyNumber: t.goalie.jerseyNumber }));
+      bot.color = t.def.color;
       const gx = -t.side * (GOAL_X - 0.6);
       bot.teleport({ x: gx, y: ICE, z: 0 }, t.side > 0 ? -Math.PI / 2 : Math.PI / 2);
       skOf(bot).goalie = 1;
@@ -772,7 +776,7 @@ function goalFor(game: Game, team: Team) {
   moment(game, { k: 'goal', team: team.index, by: scorer?.player.id ?? '', how, fire, side: team.side, assist: assist?.player.id ?? '' });
   const hat = scorer?.g === 3;
   const onFire = scorer && !fire && isFire(scorer);
-  const text = hat ? 'HAT TRICK!' : onFire ? "HE'S ON FIRE!" : how === 'onetimer' ? 'ONE-TIMER!' : how === 'slap' ? 'SLAP SHOT!' : own ? 'OWN GOAL!' : 'GOAL!';
+  const text = hat ? 'HAT TRICK!' : onFire ? 'ON FIRE!' : how === 'onetimer' ? 'ONE-TIMER!' : how === 'slap' ? 'SLAP SHOT!' : own ? 'OWN GOAL!' : 'GOAL!';
   call(game, { text, sub: scorer ? `${scorer.player.name}${assist ? ` from ${assist.player.name}` : ''}` : `${team.def.city} ${team.def.name}`, color: onFire ? '#ff7a1a' : team.def.color, roar: 1 });
   // Sudden death: that's the game.
   if (m.period > PERIODS) {

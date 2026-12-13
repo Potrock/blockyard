@@ -1,6 +1,9 @@
 import type { Client, ClientKit, Figure, Node } from '@platform/client';
+import { figures } from '@platform/client/kits';
 import { Quat, Vec3 } from '@platform/client/math';
 import { BALL_RADIUS, FLOOR, rim, type Side } from '../court';
+import { gatherBall } from './gather';
+import { dribblePosition } from './dribble';
 import type { JamView } from './state';
 
 /**
@@ -12,7 +15,6 @@ import type { JamView } from './state';
  */
 
 const v1 = new Vec3();
-const v2 = new Vec3();
 const q1 = new Quat();
 const UP = new Vec3(0, 1, 0);
 
@@ -29,11 +31,18 @@ export function sceneKit(view: JamView): ClientKit {
   let court: Node | null = null;
   const baskets: Basket[] = [];
   let ball: Node | null = null;
-  /** Its shadow on the floor (bigger and fainter the higher it is). */
-  let shadow: Node | null = null;
-  /** The ball as last drawn (for its spin), and the dribble's last bounce (for its sound). */
+  /** Reuse the position vectors without overwriting either palm during the bounce. */
   const last = new Vec3();
-  let lastBounce = 0;
+  const now = new Vec3();
+  const locator = {
+    shape: 'halo' as const,
+    color: '#fff5c3',
+    edge: true,
+    size: { world: 0.7, min: 18, max: 42 },
+    inset: { sides: 21, top: 42, bottom: 31 },
+  };
+  let hud: Client['hud'] | undefined;
+  const right = new Vec3();
   let flameAt = 0;
 
   const place = (client: Client, id: string, at: { x: number; y: number; z: number }, scale = 1): Node | null => {
@@ -56,20 +65,13 @@ export function sceneKit(view: JamView): ClientKit {
     return null;
   };
 
-  const handPos = (fig: Figure, side: 'L' | 'R', out: Vec3): Vec3 | null => {
-    const j = fig.rig?.joints[side === 'L' ? 'handL' : 'handR'];
-    if (!j) return null;
-    j.updateMatrixWorld(true);
-    const m = j.matrixWorld.elements;
-    return out.set(m[12], m[13], m[14]);
-  };
-
   let scene: Client['scene'] | null = null;
   return {
     name: 'jam.scene',
     dispose() {
+      hud?.marker('jam.ball', null);
       // What this kit put in the world goes with it (a game switched away from, then back to).
-      for (const n of [court, ball, shadow, ...baskets.flatMap((b) => [b.hoop, b.net])]) if (n) scene?.remove(n);
+      for (const n of [court, ball, ...baskets.flatMap((b) => [b.hoop, b.net])]) if (n) scene?.remove(n);
     },
     frame(client, dt) {
       scene = client.scene;
@@ -77,7 +79,7 @@ export function sceneKit(view: JamView): ClientKit {
       if (!court) court = place(client, 'jam_court', { x: 0, y: FLOOR + 0.012, z: 0 });
       // (A basket goes up whole, once both its models are here: a hoop placed alone, its net still
       // coming, would be placed again next frame.)
-      if (baskets.length < 2 && client.scene.item('jam_hoop') && client.scene.item('jam_net')) {
+      if (baskets.length < 2 && client.scene.itemsReady('jam_hoop', 'jam_net')) {
         for (const side of [1, -1] as Side[]) {
           if (baskets.some((b) => b.side === side)) continue;
           const r = rim(side);
@@ -95,7 +97,7 @@ export function sceneKit(view: JamView): ClientKit {
         }
       }
       if (!ball) ball = place(client, 'jam_ball', { x: 0, y: FLOOR + 1, z: 0 }, BALL_RADIUS * 2);
-      if (!shadow) shadow = place(client, 'jam_shadow', { x: 0, y: FLOOR + 0.02, z: 0 }, BALL_RADIUS * 2);
+      for (const f of client.figures.all) if (f.player && view.ballers.has(f.player)) figures.groundContact(client.scene, f, FLOOR + 0.016);
 
       // What the ball did this frame.
       for (const e of view.events) {
@@ -153,44 +155,29 @@ export function sceneKit(view: JamView): ClientKit {
       // The ball.
       if (!ball) return;
       const fig = figureOf(client, view.holder);
-      const now = new Vec3();
       let held = false;
       if (view.holder && fig) {
         const b = view.ballers.get(view.holder);
         const air = b?.air ?? 0;
-        const r = handPos(fig, 'R', v1);
-        const l = handPos(fig, 'L', v2);
-        if (air === 1 || air === 3 || air === 4 || air === 2) {
-          // Up in the hands: between them (a jump shot, a two-handed dunk), or in the right one.
-          const one = air === 3 && b && (b.style === 0 || b.style === 3);
-          if (r && l && !one) now.copy(r).add(l).multiplyScalar(0.5);
-          else if (r) now.copy(r);
-          else now.copy(fig.root.position).add(v1.set(0, 2.3, 0));
-          now.y += 0.08;
+        if (b && air >= 1 && air <= 4) {
+          if (air === 4) {
+            // The predicted dunk can arrive a tick before the server's slam.
+            now.copy(rim(fig.root.position.x > 0 ? 1 : -1));
+            now.y += BALL_RADIUS;
+          } else if (fig.rig) gatherBall(fig.rig, b, now);
+          else now.copy(fig.root.position).add(v1.set(0, 1.45, 0));
           held = true;
         } else {
           // The dribble: down to the floor beside them and back up to the hand.
-          const p = view.dribble.get(view.holder) ?? 0;
-          const h = Math.abs(Math.cos(p / 2));
-          const root = fig.root.position;
-          v1.set(0.38, 0, 0.42).applyQuaternion(fig.root.quaternion);
-          const top = r ? Math.max(FLOOR + 0.6, r.y - 0.14) : FLOOR + 1.0;
-          now.set(root.x + v1.x, FLOOR + BALL_RADIUS + (top - FLOOR - BALL_RADIUS) * h, root.z + v1.z);
-          if (r && h > 0.85) now.lerp(v2.copy(r).add(v1.set(0, -0.14, 0)), (h - 0.85) / 0.15 * 0.6);
-          // A thump each time it hits the floor.
-          const bounce = Math.floor((p + Math.PI) / (Math.PI * 2));
-          if (bounce !== lastBounce) {
-            lastBounce = bounce;
+          const r = fig.rig?.joints.gripR.getWorldPosition(right) ?? null;
+          dribblePosition(now, view.dribble, fig.root.position, fig.root.quaternion, r);
+          if (view.bounced) {
             client.audio.play('jam_dribble', { at: { x: now.x, y: FLOOR, z: now.z }, volume: 0.55 });
           }
           held = true;
         }
-      } else {
-        const f = view.ballInAir();
-        if (f) now.set(f.x, f.y, f.z);
-        else now.copy(last);
-      }
-      ball.visible = !!(view.holder || view.flight);
+      } else if (!view.drawFlight(now)) now.copy(last);
+      ball.visible = !!(held || view.flight);
       // Spun by how far it's gone (rolling, flying).
       const dx = now.x - last.x;
       const dz = now.z - last.z;
@@ -201,12 +188,13 @@ export function sceneKit(view: JamView): ClientKit {
       }
       if (!held && view.flight && d < 1e-4) ball.quaternion.premultiply(q1.setFromAxisAngle(UP, dt * 2));
       ball.position.copy(now);
+      hud ??= client.hud;
+      view.focus = ball.visible ? now : null;
+      hud.marker('jam.ball', view.focus, locator);
       last.copy(now);
-      if (shadow) {
-        const up = Math.max(0, now.y - FLOOR);
-        shadow.visible = ball.visible;
-        shadow.position.set(now.x, FLOOR + 0.025, now.z);
-        shadow.scale.setScalar(BALL_RADIUS * 2 * (1 + up * 0.12));
+      if (ball.visible) {
+        const up = Math.max(0, now.y - FLOOR - BALL_RADIUS);
+        client.scene.contactShadow(v1.copy(now).setY(FLOOR + 0.016), 0.27 + 0.065 * up, 0.76 / (1 + 0.55 * up));
       }
 
       // Fire: anyone on it burns at the feet, and the ball they've touched trails flames.

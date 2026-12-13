@@ -20,7 +20,7 @@ export function runRoomProcess(wasmPath: string) {
   process.on('message', (m: ToRoomProcess) => {
     try {
       if (m.t === 'smoke') {
-        void smokeTest(m.dir, wasm, { publicUrl: m.publicUrl })
+        void smokeTest(m.dir, wasm, { publicUrl: m.publicUrl, plan: m.plan })
           .then((result) => say({ t: 'smoked', result }))
           .finally(() => setTimeout(() => process.exit(0), 50));
         return;
@@ -42,7 +42,7 @@ export function runRoomProcess(wasmPath: string) {
     if (!core) return;
     try {
       if(msg.t==='rules')core.updateRules(msg.code);
-      else if (msg.t === 'connect') core.connect(msg.client, msg.who, msg.preview);
+      else if (msg.t === 'connect') core.connect(msg.client, msg.who, msg.preview, msg.compact);
       else if (msg.t === 'command') core.command(msg.client, msg.cmd);
       else if (msg.t === 'identify') core.identify(msg.client, msg.who);
       else if (msg.t === 'disconnect') core.disconnect(msg.client);

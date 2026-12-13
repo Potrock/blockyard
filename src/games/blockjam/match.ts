@@ -1,4 +1,4 @@
-import type { Player } from '@platform';
+import type { Player, Rng } from '@platform';
 import type { BallState } from './ball';
 import { HALF_LENGTH, type Side } from './court';
 import { easier, LEVELS, type Level, type LevelId } from './levels';
@@ -14,6 +14,7 @@ import type { TeamDef } from './teams';
 export interface Baller {
   player: Player;
   team: Team;
+  jerseyNumber: string;
   /** Their box score. */
   pts: number;
   reb: number;
@@ -29,7 +30,7 @@ export interface Baller {
   stealAt: number;
   shoveAt: number;
   /** What their turbo meter was last sent as (undefined: not yet, on this screen of theirs). */
-  turboShown?: string;
+  turboShown?: boolean;
   /** When they last passed (for an assist) and to whom. */
   passedAt: number;
   passedTo: Baller | null;
@@ -73,6 +74,7 @@ export interface Ball {
 export type Phase = 'tip' | 'live' | 'break' | 'over';
 
 export interface Match {
+  readonly rng: Rng;
   teams: [Team, Team];
   ball: Ball;
   phase: Phase;

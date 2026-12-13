@@ -1,7 +1,6 @@
-import type { WorldLighting } from '@platform';
-import { finishes } from '../../src/platform/api/materials';
+import { finishes, type WorldLighting } from '@platform';
 import { artDirection, type ArtFinish, type Surface, type Motif } from '@platform/art';
-import { shared as islands } from '../../src/games/sunwake/shared';
+import { shared as garden } from '../../src/games/heart-hunt/shared';
 import { shared as harbor } from '../../src/games/obby/shared';
 import { Environment } from '../../src/platform/render/environment';
 import { check } from './_harness';
@@ -78,7 +77,7 @@ export default function artDirectionTest() {
   check(clear.hazeDensity === 0 && clear.cloud.x < 0, 'clear skies turn off cloud sampling');
   const dense = environment(0.5, { haze: 50, cloudCover: 20 });
   check(dense.hazeDensity === noon.hazeDensity * 3 && dense.cloud.x === 1, 'bounded weather');
-  for (const game of [islands, harbor]) {
+  for (const game of [garden, harbor]) {
     const style = game.world!.lighting!;
     const day = environment(0.5, style);
     check(!day.lightColor.equals(noon.lightColor) && !day.ambientSky.equals(noon.ambientSky), game.id + ' grades sunlight and shadow');

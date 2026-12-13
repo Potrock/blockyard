@@ -1,0 +1,113 @@
+.live-setup-scroll {
+  container: connect / inline-size;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.live-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  width: min(100%, 624px);
+  margin: auto;
+  padding: clamp(16px, 4cqi, 38px);
+  gap: 12px;
+}
+.live-setup :is(.connect-top, .connect-links, .connect-footer, .connect-guide, .live-kicker, .connect-links a) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.live-setup .live-kicker { color: #98d7b1; font: 11px var(--ed-mono); letter-spacing: 1px; margin-right: auto; }
+.connect-grants { color: var(--ed-muted); font-size: 12px; }
+.connect-grants.active { color: #98d7b1; }
+.studio .live-setup h2 { font-size: 23px; line-height: 1.2; font-weight: 590; letter-spacing: -0.6px; }
+.live-setup h2 + p { margin-top: -6px; }
+.live-setup .studio-hint { font-size: 13px; line-height: 1.48; }
+.live-setup .connect-row, .live-setup .connect-target {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0, 35%);
+  gap: 12px;
+  align-items: center;
+  margin-top: 6px;
+}
+.live-setup .studio-modes { padding: 3px; border-radius: 7px; background: #121214; }
+.live-setup .studio-modes button { border-color: transparent; background: none; color: var(--ed-muted); }
+.live-setup .connect-sources[hidden] { display: none; }
+.live-setup .studio-input { min-height: 34px; text-overflow: ellipsis; }
+.connect-terminal {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 11px;
+  border: 1px solid #ffffff17;
+  border-radius: 7px;
+  background: #141416;
+  color: #96969d;
+}
+.connect-terminal code { font: 12px/1.55 var(--ed-mono); color: #b6e1c7; overflow-wrap: anywhere; user-select: text; }
+.connect-terminal .studio-button { min-width: 133px; }
+.connect-footer .studio-button { min-width: 118px; }
+.connect-terminal + .studio-hint, .connect-compose + .studio-hint { font-size: 12px; }
+.connect-compose + .studio-hint a { color: #a6e5cc; text-underline-offset: 3px; }
+.connect-compose + .studio-hint a:hover { color: #fff; }
+.live-setup .connect-target { padding-top: 19px; margin-top: 8px; border-top: 1px solid var(--ed-line); }
+.live-setup .connect-target h3 { font-size: 15px; font-weight: 550; color: #ededf0; }
+.connect-starters {
+  display: grid;
+  grid-template-columns: repeat(5,minmax(0,1fr));
+  gap: 4px;
+}
+.live-setup .connect-starter { border: 1px solid var(--ed-line); min-height: 34px; }
+.studio .live-setup .connect-starter[aria-pressed=true] { background: #97d9b312; border-color: #9be5b845; color: #afdfc1; }
+.connect-compose {
+  background: #222225;
+  border: 1px solid #ffffff25;
+  border-radius: 9px;
+  padding: 12px;
+}
+.connect-compose:focus-within { border-color: #98d7b163; }
+.studio .connect-prompt {
+  width: 100%;
+  display: block;
+  resize: vertical;
+  field-sizing: content;
+  min-height: 4lh;
+  max-height: 11lh;
+  color: #e3e3ea;
+  background: transparent;
+  border: none;
+  outline: none;
+  font: 13px/1.55 var(--sans);
+  padding: 0;
+  user-select: text;
+}
+.connect-footer { margin-top: 9px; }
+.connect-footer .studio-tool { margin-left: auto; }
+.connect-guide { font-size: 12px; color: #b9b9bf; cursor: pointer; }
+.connect-guide input { margin: 0; accent-color: #a2deb9; }
+.connect-links { flex-wrap: wrap; padding-top: 4px; }
+.connect-links a:first-child { margin-right: auto; text-decoration: none; font-size: 12px; color: #bbbdc6; }
+.connect-links a:hover { color: #fff; }
+@container connect (max-width: 490px) {
+  .live-setup { gap: 9px; padding: 12px 16px; }
+  .studio .live-setup h2 { font-size: 20px; }
+  .live-setup .connect-target { grid-template-columns: auto minmax(0, 55%); padding-top: 10px; margin-top: 4px; }
+  .live-setup .connect-row { grid-template-columns: 1fr; gap: 7px; }
+  .connect-terminal { grid-template-columns: auto minmax(0,1fr); gap: 7px; }
+  .connect-terminal .studio-button { grid-column: 1/-1; justify-self: end; }
+  .live-setup .connect-starter { flex-direction: column; gap: 4px; padding: 7px 2px; }
+  .connect-links { row-gap: 10px; }
+  .connect-footer { flex-wrap: wrap; }
+  .studio .connect-prompt { min-height: 5lh; max-height: 8lh; }
+  .live-setup .studio-hint { font-size: 12px; }
+  .live-setup .connect-row { margin-top: 2px; }
+  .live-setup .connect-guide { font-size: 11px; }
+  .live-setup .connect-top { flex-wrap: wrap; }
+}
+@container connect (max-width: 365px) {
+  .live-setup .connect-guide { width: 100%; }
+  .live-setup .connect-top .studio-tool { font-size: 0; gap: 0; }
+}

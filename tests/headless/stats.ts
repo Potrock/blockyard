@@ -51,6 +51,24 @@ export default async function stats() {
     st.prune();
     check((raw.prepare('SELECT COUNT(*) AS n FROM plays').get() as { n: number }).n === 6, 'plays past 90 days become days');
     const g = st.game('golf');
+    const report = st.report('golf');
+    check(report.days.length === 30 && report.days.reduce((n,d) => n + d.plays,0) === 5, '30 complete or partial UTC buckets');
+    check(report.sessions.under300 === 1 && report.sessions.under900 === 2 && report.sessions.under1800 === 1 && report.sessions.longer === 1,
+      'session length bins include guests and have disjoint boundaries');
+    check(report.releases.length === 1 && report.releases[0].version === null, 'sessions before version tags remain visible');
+    const today = Math.floor(now()/DAY)*DAY;
+    const session = (account: string | null, ago: number, version: string) =>
+      raw.prepare('INSERT INTO plays (game, account, started, seconds, version) VALUES (?, ?, ?, ?, ?)').run('test-return', account, today - DAY*ago, 30, version);
+    for (const days of [29,28,28,22,1]) session('p1', days, 'build-a');
+    for (const days of [9,2]) session('p2', days, 'build-b');
+    for (const days of [1,0]) session('p3', days, 'build-b');
+    for (const days of [12,11]) session(null, days, 'build-b');
+    for (const days of [40,25,24]) session('p4',days,'build-c');
+    const returning = st.report('test-return');
+    check(returning.retention.map((r) => [r.day,r.eligible,r.returned].join('/')).join() === '1/2/1,7/2/2,28/1/1',
+      'one return per player on a complete day, exclude guests, previously active players and partial days');
+    check(returning.releases.length === 3 && returning.releases[0].version === 'build-b', 'grouped by running build');
+    st.forget('test-return');
     check(g.day.plays === 3 && g.day.players === 2 && g.day.guests === 1 && g.day.minutes === 19, `the last 24 hours: ${JSON.stringify(g.day)}`);
     check(g.week.plays === 4 && g.week.players === 2 && g.month.plays === 5 && g.month.players === 3, `week ${JSON.stringify(g.week)}, month ${JSON.stringify(g.month)}`);
     check(g.all.plays === 6 && g.all.minutes === 129 && !!g.all.since, `ever, the old day's included: ${JSON.stringify(g.all)}`);

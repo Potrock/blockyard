@@ -1,4 +1,6 @@
 import type { Blueprint } from '../blueprint';
+import type { Weather } from '../types';
+import type { MicroModel } from '../../art/micro/model';
 import type * as THREE from 'three';
 import type { ItemMove, ItemMoveControls, Penetration } from '../items';
 import type { Acoustics, BurstOptions, ClientLoop, ItemDefinition, ItemLook, LoopVoice, SharedDefinition, SoundName, SynthVoice, Vec3 as PlainVec3 } from '../types';
@@ -36,7 +38,7 @@ export interface ClientKit {
    * is drawn). `client.events` has this frame's shots by now (`bullets`, ours).
    */
   late?(client: Client, dt: number): void;
-  /** When the game's client stops (switching games). */
+  /** Once when the game stops, if this kit finished setup. */
   dispose?(): void;
   /**
    * The kind of item this kit is the screen half of (`ItemKind.kind` on the host: `'gun'`). Its
@@ -106,8 +108,9 @@ export interface KitControls {
   readonly yaw: number;
   readonly pitch: number;
   isDown(code: string): boolean;
-  /** A key that went down this frame. */
-  pressed(code: string): boolean;
+  /** A key that went down this frame. A local view or HUD control may
+   * opt into spectator input while the player has no movement controls. */
+  pressed(code: string, includeSpectators?: boolean): boolean;
   /** A mouse button held (0 left, 1 middle, 2 right; a controller's triggers too), or clicked this frame. */
   button(b: number): boolean;
   clicked(b: number): boolean;
@@ -138,6 +141,9 @@ export interface Scenery {
 export interface ClientDefinition {
   /** Small decorative details built with block textures and ambient occlusion on this screen. */
   scenery?: readonly Scenery[];
+  /** Optional glTF cast for the hub's world.showcase shot. Feet in world coordinates,
+   * yaw in radians. No collisions, server entities or effect on when Play becomes available. */
+  showcase?: readonly { url: string; at: PlainVec3; yaw?: number; scale?: number; clip?: string }[];
   /** The kits it uses, in the order they run each frame. */
   kits?: ClientKit[];
   /** Once, after the kits' `setup`, when this screen starts showing the game (watching or playing): define looks and voices, listen for messages. */
@@ -266,6 +272,10 @@ export interface ClientReplay {
 export interface ClientCamera {
   /** Distance in blocks at which the scene is fully fogged. Updates with the player's settings. */
   readonly fogEnd: number;
+  /** Multiply a scenery model's usual detail distance by this factor.
+   * Accounts for render resolution, field of view and performance mode.
+   * This controls visual complexity only. Keep gameplay and collision identical. */
+  readonly detailScale: number;
   /** How much the view is zoomed (1 none; 1.5 narrows the field of view 1.5 times): aiming down the sights. */
   zoom: number;
   /** The field of view as drawn (degrees, vertical). */
@@ -274,6 +284,9 @@ export interface ClientCamera {
   readonly position: PlainVec3;
   /** A point in the camera's own space (x right, y up, looking down -z) in the world, as it's placed this frame (before any shake). */
   toWorld(local: PlainVec3): PlainVec3;
+  /** Switch between first person and the first wheel stop of a zoomable
+   * orbit. Does nothing for a fixed camera or outside an orbit. */
+  toggleOrbit(): void;
   /**
    * Take the world camera (a fly-over, a cutscene): from this frame on it's drawn from `position`,
    * looking at `target` (and with `fov`, degrees, if given) instead of from the player's own
@@ -388,6 +401,10 @@ export interface ClientInput {
 
 /** The world as this screen has it, to look at (never to change). */
 export interface ClientWorld {
+  /** The host's current day fraction, including the day cycle and time edits. */
+  readonly timeOfDay:number;
+  /** Set a continuous effect around the active camera, or null to clear. Roofs and water shelter the space below. */
+  weather(effect:Weather|null):void;
   /** The block's name at a position (`'air'` where nothing is, or its chunk isn't here). */
   blockAt(x: number, y: number, z: number): string;
   /** The first solid block along a ray (`dir` of length 1) within `max` blocks: how far, and the face it meets. */
@@ -496,6 +513,10 @@ export interface SceneMesh {
 
 /** Things this screen puts in the world itself (never on the server, never on anyone else's screen). */
 export interface ClientScene {
+  /** A soft contact shadow on a horizontal surface this frame. Pass a point
+   * on the surface, its radius in blocks and opacity (0..1). The first 128 on
+   * a screen share one draw. Works with dynamic shadows turned off. */
+  contactShadow(at: PlainVec3, radius?: number, opacity?: number): void;
   /** An offset on a replicated prop at the pose actually drawn. Null while hidden or missing. */
   propPoint(id: number, offset?: PlainVec3, out?: THREE.Vector3): THREE.Vector3 | null;
   /** A group to put things in (`add` it to the world). */
@@ -506,6 +527,13 @@ export interface ClientScene {
   /** Build a lit mesh directly from generated data. The buffers are used as supplied.
    * Add its node to show it. Dispose it when no longer needed, or on leaving the game. */
   mesh(data: MeshData): SceneMesh;
+  /** Compile a MicroModel from @platform/art in a background worker. Reuse the result with
+   * instance(). Resolves to null if the game closes before the mesh is ready. */
+  sculpt(model: MicroModel, options?: { castShadow?: boolean }): Promise<SceneMesh | null>;
+  /** Start all requested item looks together. Returns true when every one
+   * can be made with item(). No scene nodes are created. Unknown IDs and
+   * block-only items return false. Useful for placing a multipart prop. */
+  itemsReady(...ids: string[]): boolean;
   /**
    * An item's look as a mesh (not in the world yet): its model (glTF or boxes) or its sprite
    * pressed flat, `center` its middle in its own space. Null while its model's file is coming.

@@ -2,7 +2,7 @@ import { defineServer, Models, type Bot, type GameContext as Game, type Player }
 import { advance, arc, launch, shotTime, type BallEvent } from './ball';
 import { bots } from './bots';
 import { BALL_RADIUS, FLOOR, fromRim, isThree, rim, RIM_HEIGHT, type Side } from './court';
-import { defineHud, resetHud, showHud } from './hud';
+import { defineHud } from './hud';
 import { LEVELS, type LevelId } from './levels';
 import { allBallers, ballPos, inboundSpot, jamOf, levelOf, otherTeam, type Baller, type Match, type Team } from './match';
 import { DUNK_STYLES, releaseError } from './moves';
@@ -30,6 +30,7 @@ const DEAD_AFTER_SCORE = 1.5;
 const PER_TEAM = 2;
 
 let m: Match;
+let display: ReturnType<typeof defineHud>;
 /** (Only while a new game's setting up is there no match.) */
 /** People waiting for a place (both teams full of people). */
 const waiting = new Set<Player>();
@@ -50,14 +51,13 @@ export default defineServer(shared, {
   // The bots play while people watch from the home page; Play puts them on the floor.
   autoStart: true,
   setup(game) {
-    defineHud(game);
+    display = defineHud(game);
     // The arena's pieces, as items each screen draws (their looks are its: `client/looks.ts`).
     for (const [id, name] of [
       ['jam_ball', 'Ball'],
       ['jam_hoop', 'Basket'],
       ['jam_net', 'Net'],
       ['jam_court', 'Court'],
-      ['jam_shadow', 'Shadow'],
     ]) game.items.define(id, { kind: 'misc', name, icon: { block: 'orange_concrete' } });
     definePick(game, {
       team: (p, id) => take(game, p, id),
@@ -87,8 +87,8 @@ export default defineServer(shared, {
   },
 
   start(game) {
+    display.reset();
     waiting.clear();
-    resetHud();
     // The last game's bots go (a restart keeps players, bots and all); the new game makes its own.
     // (No match meanwhile, so their leaving doesn't refill the old one.)
     (m as Match | undefined) = undefined;
@@ -99,6 +99,7 @@ export default defineServer(shared, {
     const people = game.players.filter((p) => !p.bot);
     const [home, away] = matchup(people);
     m = {
+      rng: game.rng,
       teams: [makeTeam(0, home, 1), makeTeam(1, away, -1)],
       ball: { mode: 'dead', holder: null, flight: null, launchedAt: 0, kind: 'tip', by: null, points: 0, to: null, touched: false, deadUntil: 0, inbound: null, dunker: null, tried: new Set() },
       phase: 'tip',
@@ -148,7 +149,7 @@ export default defineServer(shared, {
     if (tick % 3 === 0) game.clients.send('all', MSG.ballers, ballers());
     // Who has the ball, again now and then: for screens that came in since it changed hands.
     if (tick % 30 === 2 && m.ball.mode === 'held' && m.ball.holder) sendBall(game, { h: m.ball.holder.player.id, ...(m.ball.dunker === m.ball.holder ? { dunk: true } : {}) });
-    showHud(game, m);
+    display.show(m);
   },
 });
 
@@ -161,7 +162,9 @@ function makeTeam(index: 0 | 1, def: TeamDef, side: Side): Team {
 }
 
 function newBaller(player: Player, team: Team): Baller {
-  return { player, team, pts: 0, reb: 0, ast: 0, stl: 0, blk: 0, dunks: 0, threes: 0, streak: 0, fireMakes: 0, stealAt: 0, shoveAt: 0, passedAt: -9, passedTo: null };
+  const first = player.bot ? '11' : '07';
+  const jerseyNumber = team.ballers.some((other) => other.jerseyNumber === first) ? (player.bot ? '34' : '23') : first;
+  return { player, team, jerseyNumber, pts: 0, reb: 0, ast: 0, stl: 0, blk: 0, dunks: 0, threes: 0, streak: 0, fireMakes: 0, stealAt: 0, shoveAt: 0, passedAt: -9, passedTo: null };
 }
 
 /** The two teams for a new game: the ones people last played for, else the home side and the next visitors. */
@@ -253,15 +256,15 @@ function join(game: Game, player: Player, want?: Team): boolean {
   }
   const baller = newBaller(player, team);
   team.ballers.push(baller);
-  dress(player, team);
+  dress(baller);
   player.teleport(at, team.side > 0 ? -Math.PI / 2 : Math.PI / 2);
   if (m.phase === 'tip' || m.phase === 'over') player.freeze(true);
   fill(game);
   return true;
 }
 
-function dress(player: Player, team: Team) {
-  player.setUniform(uniformOf(team.def));
+function dress({ player, team, jerseyNumber }: Baller) {
+  player.setUniform({ ...uniformOf(team.def), jerseyNumber });
   player.color = team.def.color;
   // Their camera off their eyes (so their own figure's drawn; a restart puts it back on them): the
   // screen's broadcast camera takes it from there.
@@ -273,7 +276,7 @@ function rebrand(game: Game, team: Team, def: TeamDef) {
   team.def = def;
   for (const b of [...team.ballers]) {
     if (b.player.bot) removeBaller(game, b);
-    else dress(b.player, team);
+    else dress(b);
   }
   fill(game);
   call(game, { text: `${def.city} ${def.name}`.toUpperCase(), sub: 'Take the floor', color: def.color, roar: 0.4 });
@@ -285,6 +288,7 @@ function watch(game: Game, player: Player) {
   choosing.delete(player);
   waiting.delete(player);
   watching.add(player);
+  display.clear(player);
   closePick(player);
   player.spectate(true);
   if (!mine) return;
@@ -295,7 +299,7 @@ function watch(game: Game, player: Player) {
 }
 
 function setLevel(game: Game, player: Player, id: string) {
-  if (!(id in LEVELS) || id === level) return;
+  if (!Object.hasOwn(LEVELS, id) || id === level) return;
   level = id as LevelId;
   if (m) m.level = level;
   game.hud.feed(`${player.name} set the bots to ${LEVELS[level].name}`, { color: '#ffd23f' });
@@ -311,7 +315,7 @@ function showPick(game: Game, player: Player) {
 
 function closePick(player: Player) {
   if (!picking.delete(player)) return;
-  player.hud.widget(PICK).remove();
+  player.hud.widgetHandle(PICK).remove();
 }
 
 function leave(game: Game, player: Player) {
@@ -351,9 +355,9 @@ function fill(game: Game) {
       const used = new Set(allBallers(m).map((b) => b.player.name));
       const pick = t.def.bench.find((x) => !used.has(x.name)) ?? { name: `${t.def.name} ${t.ballers.length + 1}`, look: {} };
       const bot = game.bots.add(pick.name);
-      bot.setModel(Models.character(botLook(t.def, pick.look)));
-      bot.color = t.def.color;
       const baller = newBaller(bot, t);
+      bot.setModel(Models.character({ ...botLook(t.def, pick.look), jerseyNumber: baller.jerseyNumber }));
+      bot.color = t.def.color;
       t.ballers.push(baller);
       bot.teleport({ x: -t.side * (3 + t.ballers.length * 2), y: FLOOR, z: t.ballers.length === 1 ? -2 : 3 }, t.side > 0 ? -Math.PI / 2 : Math.PI / 2);
       if (m.phase === 'tip' || m.phase === 'over') bot.freeze(true);
@@ -667,7 +671,7 @@ function score(game: Game, team: Team, pts: number, by: Baller | null, how: 'sho
     }
     if (!wasFire && by.streak === 3) {
       moment(game, { k: 'fire', who: by.player.id, on: true });
-      call(game, { text: "HE'S ON FIRE!", sub: by.player.name, color: '#ff6b1a', roar: 1 });
+      call(game, { text: 'ON FIRE!', sub: by.player.name, color: '#ff6b1a', roar: 1 });
       if (!by.player.bot) by.player.achieve('on_fire');
     } else if (wasFire && by.fireMakes >= 4) {
       // Four more baskets and the fire burns out on its own.
@@ -808,7 +812,7 @@ function slam(game: Game, b: Baller, style: number) {
   m.ball.dunker = null;
   throwBall(game, 'slam', { x: r.x, y: r.y - 0.05, z: r.z }, { x: 0, y: -6, z: 0 }, b);
   moment(game, { k: 'slam', by: b.player.id, side: b.team.side, style });
-  const lines = ['BOOM! SHAKE THE RIM!', 'JAM IT IN!', 'WHAT A SLAM!', 'HE CRUSHED IT!', 'RAZZLE DAZZLE!', 'MONSTER JAM!', 'IS HE HUMAN?!'];
+  const lines = ['BOOM! SHAKE THE RIM!', 'JAM IT IN!', 'WHAT A SLAM!', 'CRUSHED IT!', 'RAZZLE DAZZLE!', 'MONSTER JAM!', 'WHAT A LEAP!'];
   call(game, { text: lines[style % lines.length], sub: b.player.name, color: b.team.def.color, roar: 1 });
   score(game, b.team, 2, b, 'dunk');
 }

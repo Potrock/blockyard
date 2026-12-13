@@ -72,6 +72,7 @@ class LoadedItem implements HeldItem {
     this.alt = on;
     this.alternateLook = on ? look : undefined;
     this.node.geometry = look.geometry;
+    this.node.material = this.layer.view.materialForItem(look.geometry);
   }
 
   toWorld(p: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
@@ -352,7 +353,7 @@ export class FirstPersonLayer implements ViewLayer {
     const finish = look.model?.gltf?.finish;
     if (finish && !look.geometry.hasAttribute('crease')) finishEdges(look.geometry);
     const tint = finish ? new THREE.Color(finish.edge) : null;
-    const h = new LoadedItem(this, item, def, look.model ? 'model' : 'sprite', look.model ?? null, look.geometry, this.view.itemMaterial, () => {
+    const h = new LoadedItem(this, item, def, look.model ? 'model' : 'sprite', look.model ?? null, look.geometry, this.view.materialForItem(look.geometry), () => {
       const active = h.alternateLook ?? look;
       u.uAtlas.value = active.albedo;
       u.uEmissive.value = active.emissive;

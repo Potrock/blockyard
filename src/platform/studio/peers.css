@@ -1,0 +1,37 @@
+.studio .ink-0 { --ink: #78d9c8; }
+.studio .ink-1 { --ink: #f5ab72; }
+.studio .ink-2 { --ink: #85c1fc; }
+.studio .ink-3 { --ink: #ee91cf; }
+.studio .ink-4 { --ink: #b8d88b; }
+.studio .ink-5 { --ink: #d3a5fa; }
+.studio .ink-6 { --ink: #f6d674; }
+.studio .ink-7 { --ink: #f79691; }
+.studio .editor-peers { display: grid; gap: 8px; }
+.studio .editor-peers[hidden], .editor-badges:empty { display: none; }
+.studio .editor-peers > button { justify-self: start; }
+.studio .editor-peers > button[aria-pressed="true"] { background: #24423a; border-color: #416456; color: #c0f5d5; }
+.editor-badges { display: flex; align-items: center; margin-right: 6px; }
+.studio .editor-badges button, .studio .editor-members button {
+  display: flex; gap: 8px; color: #d5d5dc; font-size: 12px; align-items: center; border: none;
+  border-radius: 6px; padding: 2px; background: none; text-align: left;
+}
+.studio .editor-members button { padding: 5px; width: 100%; }
+.studio .editor-members button:enabled:hover { background: #ffffff0d; }
+.studio .editor-members button:disabled, .studio .editor-badges button:disabled { opacity: .78; cursor: default; }
+.editor-members button > span:last-child { flex: 1; min-width: 0; }
+.editor-members :is(small,strong) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-members small { color: var(--ed-muted); font-size: 11px; margin-top: 1px; }
+.editor-dot {
+  background: var(--ink); color: #16151a; display: grid; place-items: center; flex: none;
+  width: 22px; height: 22px; border-radius: 50%; font: 650 11px var(--sans);
+}
+.editor-badges button:enabled:hover .editor-dot { outline: 1px solid var(--ink); outline-offset: 2px; }
+.peer-caret { display: inline-block; position: relative; width: 0; height: 1.25em; vertical-align: text-bottom; pointer-events: none; }
+.peer-caret::before { content: ''; position: absolute; inset: 0 auto 0 -1px; width: 2px; background: var(--ink); }
+.peer-caret > span {
+  position: absolute; bottom: 100%; left: -1px; font: 600 10px/1.5 var(--sans); padding: 0 5px; background: var(--ink);
+  color: #141418; border-radius: 3px 3px 3px 0; pointer-events: none; opacity: .9; white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .editor-badges button:nth-child(n+3) { display: none; }
+}

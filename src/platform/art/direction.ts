@@ -1,3 +1,4 @@
+import { mixHex as mix } from './pixels';
 import { Blueprint, materials, type Finish, type HudTheme, type WorldLighting } from '@platform';
 
 /** The same finish names as the scene library. Each role is a six-digit sRGB colour. */
@@ -61,12 +62,6 @@ const motifs: Record<Motif, string[]> = {
 function pattern(motif: Motif) {
   if (!Object.hasOwn(motifs, motif)) throw Error('Choose a motif from ' + Object.keys(motifs).join(', '));
   return motifs[motif];
-}
-
-function mix(a: string, b: string, t: number) {
-  const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
-  const channel = (s: number) => Math.round(((x >> s) & 255) * (1 - t) + ((y >> s) & 255) * t);
-  return '#' + ((channel(16) << 16) | (channel(8) << 8) | channel(0)).toString(16).padStart(6, '0');
 }
 
 /** All detail is painted once into the regular 16 × 16 atlas. No image requests or live materials. */

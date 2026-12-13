@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Scenery } from '../api/client';
+import type { ClientDefinition, Scenery } from '../api/client';
 import type { VoxelWorld } from '@engine/voxel_engine.js';
 import type { BlockRef, Vec3 } from '../api/types';
 import { Blueprint } from '../api/blueprint';
@@ -87,8 +87,17 @@ const tmpColor = new THREE.Color();
  * glowing blocks glow) and bolts. Also makes local block cubes (items lying on the ground).
  */
 export class PropView {
+  private hidden = new Set<number>();
+
+  /** Local overrides survive swaps between placeholder and loaded geometry. */
+  setVisible(id: number, visible: boolean) {
+    if (visible) this.hidden.delete(id);
+    else this.hidden.add(id);
+  }
+
   private skins = new Map<string, PropSkin>();
   private shown = new Map<number, Shown>();
+  private showroom = new Map<number, Shown>();
   private local = new Set<Shown>();
   private decor: { shown: Shown; center: THREE.Vector3; limit: number }[] = [];
   private geometries = new Map<number, THREE.BufferGeometry>();
@@ -361,7 +370,7 @@ export class PropView {
       const own = overrides?.get(f.id);
       const parent = f.parent !== undefined ? this.shown.get(f.parent)?.object : undefined;
       let scale = f.scale;
-      let visible = f.visible;
+      let visible = f.visible && (!this.hidden.size || !this.hidden.has(f.id));
       if (f.v) {
         // Flying on its own: from where it started, for as long as it's flown. Our own shots, on
         // our own timeline (from when we fired, where our predicted guns were).
@@ -399,6 +408,7 @@ export class PropView {
       if (seen.has(id)) continue;
       this.drop(v);
       this.shown.delete(id);
+      this.hidden.delete(id);
     }
     for (const v of this.shown.values()) this.probe(v, dt);
     for (const v of this.local) this.probe(v, dt);
@@ -436,7 +446,35 @@ export class PropView {
     (v.material.uniforms.uProbe.value as THREE.Vector2).set(l[0], l[1]);
   }
 
+  /** Hub-only models use the same lights, clips and cached files as live props. */
+  showcase(cast: ClientDefinition['showcase'], dt: number) {
+    if (!cast) {
+      if (!this.showroom.size) return;
+      for (const v of this.showroom.values()) this.drop(v);
+      this.showroom.clear();
+      return;
+    }
+    for (let i = 0; i < cast.length; i++) {
+      let v = this.showroom.get(i);
+      if (!v) {
+        const { url, at, yaw, scale, clip } = cast[i];
+        const figure = this.s.gltf.prop(url, { scale });
+        if (!figure) continue;
+        figure.root.position.copy(at);
+        figure.root.rotation.y = yaw ?? 0;
+        figure.loop(clip ?? null);
+        this.s.scene.add(figure.root);
+        v = { object: figure.root, material: figure.material, figure, probeTimer: 0, flicker: 0, far: 0 };
+        this.showroom.set(i, v);
+      }
+      v.figure!.update(dt);
+      this.probe(v, dt);
+    }
+  }
+
   clear() {
+    this.hidden.clear();
+    this.showcase(undefined, 0);
     for (const v of this.shown.values()) this.drop(v);
     this.shown.clear();
   }

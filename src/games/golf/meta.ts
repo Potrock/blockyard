@@ -13,6 +13,11 @@ export default defineMeta({
   tags: ['Golf', 'Sports', 'Simulation'],
   accent: '#7ccf4f',
   cover,
+  uniform: {
+    top: 'sweater', topColor: '#1f6754', accent: '#f7f2d9', trim: '#e7ae49', emblem: 'wings',
+    bottom: 'trousers', bottomColor: '#d6b78f', shoes: 'sneakers', shoeColor: '#faf3df',
+    hat: 'cap', hatColor: '#204439', gloves: 'leather', gloveColor: '#ede6cf',
+  },
   instances: true,
   controls: [
     ['E', 'get in or out of the cart; step up to your ball'],
@@ -26,7 +31,7 @@ export default defineMeta({
     ['Tab', 'scores'],
   ],
   // Touch: hold swing and drag (pull back, swing up), as the mouse does; the cart and the caddie at hand.
-  touch: { RT: ['LMB', 'swing'], X: ['KeyE', 'cart · ball'], RB: ['KeyF', 'caddie'], LB: ['KeyC', 'call cart'], B: null, Up: null, Down: null, Back: ['Tab', 'scores'] },
+  touch: { A: ['Space', 'jump · meter · brake'], RT: ['LMB', 'swing'], X: ['KeyE', 'cart · ball'], RB: ['KeyF', 'caddie'], LB: ['KeyC', 'call cart'], B: null, Up: null, Down: null, Back: ['Tab', 'scores'] },
   achievements: {
     par: { title: 'Par for the Course', description: 'Make a par' },
     birdie: { title: 'Birdie', description: 'Make a birdie' },

@@ -1,0 +1,43 @@
+.studio .size-dialog {
+  width: min(95vw, 864px, max(550px, (100dvh - 225px) * 1.6875));
+  margin: auto;
+  padding: 0;
+  max-width: 97vw;
+  max-height: 96dvh;
+  overflow: auto;
+  font: 13px var(--sans);
+  color: #ebebef;
+  border: 1px solid #46474b;
+  box-shadow: 0 26px 95px #000a;
+  background: #1e1e21;
+  border-radius: 11px;
+  container: sizeview / inline-size;
+}
+.size-dialog::backdrop { background: #08090dbe; }
+.size-top,.size-footer,.size-scale,.size-metrics { display: flex; align-items: center; gap: 12px; padding: 11px 16px; }
+.studio .size-top h2 { font-size: 14px; flex: none; }
+.size-top span { flex: 1; min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.size-top span,.size-status,.size-metrics span { color: #b1b2bd; font-size: 12px; }
+.size-status { margin-right: auto; line-height: 1.45; }
+.size-status.problem { color: #f6c798; }
+.size-stage { position: relative; background: #1d2936; }
+.size-stage canvas { display: block; width: 100%; height: auto; }
+.size-stage .pack-switch { position: absolute; top: 10px; left: 12px; background: #15161ac9; }
+.size-grid { position:absolute; right: 14px; top: 17px; color: #cbdadd; font: 12px var(--ed-mono); }
+.size-metrics { min-height: 60px; display: grid; grid-template-columns: 2fr 1fr 1fr; padding-top: 16px; }
+.size-metrics strong { display: block; margin-top: 4px; font: 15px var(--ed-mono); }
+.size-scale input[type=range] { flex: 1; min-width: 20px; cursor: pointer; accent-color: #9cd8b4; }
+.size-scale .studio-input { max-width: 76px; text-align: center; }
+.size-footer { border-top: 1px solid var(--ed-line); }
+.size-footer .studio-tool { flex: none; }
+@container sizeview (max-width: 620px) {
+  .size-stage { padding-top: 39px; }
+  .size-stage .pack-switch { top: 7px; left: 9px; }
+  .size-grid { top: 14px; font-size: 11px; }
+  .size-metrics { grid-template-columns: 1fr 1fr; }
+  .size-metrics > div:first-child { grid-column: 1/-1; }
+  .size-metrics strong { font-size: 14px; }
+  .size-footer { flex-wrap: wrap; justify-content: flex-end; }
+  .size-status { width: 100%; min-height: 34px; }
+  .size-scale { padding: 8px 12px 15px; gap: 7px; }
+}

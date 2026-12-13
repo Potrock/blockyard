@@ -1,3 +1,5 @@
+@import './fonts.css';
+
 :root {
   --bg: #0b0e14;
   --panel: rgba(14, 18, 27, 0.78);
@@ -247,7 +249,7 @@ body.framed #ui .home-play {
 
 .toast {
   position: absolute;
-  bottom: 96px;
+  bottom: 116px;
   left: 50%;
   transform: translate(-50%, 6px);
   font: 13px var(--pixel);
@@ -906,6 +908,19 @@ a.home-menu-item {
 .home-report {
   margin-top: 6px;
 }
+.home-remix {
+  appearance: none;
+  border: 1px solid #fff4;
+  border-radius: 7px;
+  font: 600 13px var(--sans);
+  color: #cdfc68;
+  background: #fff1;
+  padding: 7px 11px;
+  margin-right: 14px;
+  cursor: pointer;
+}
+.home-remix:hover { background: #fff2; }
+.home-credit { display:block; margin-top: 6px; font: 12px var(--sans); color:var(--muted); overflow-wrap:anywhere; }
 .home-report-link {
   appearance: none;
   padding: 0;
@@ -1421,6 +1436,9 @@ a.home-menu-item {
   gap: 8px;
 }
 .locker-item {
+  position: relative;
+  min-width: 0;
+  overflow-wrap: anywhere;
   appearance: none;
   display: flex;
   flex-direction: column;
@@ -1442,8 +1460,43 @@ a.home-menu-item {
   background: color-mix(in srgb, var(--game, #7fd46b) 12%, transparent);
 }
 .locker-item.locked {
-  cursor: default;
-  opacity: 0.5;
+  color: #c7d2dd;
+}
+.locker-items.illustrated {
+  grid-template-columns: repeat(auto-fill,minmax(min(148px,100%),1fr));
+}
+.locker-items.illustrated .locker-item {
+  padding: 5px 5px 11px;
+  align-items: center;
+  text-align: center;
+}
+.locker-swatch {
+  display: grid;
+  width: 100%;
+  height: 88px;
+  place-items: center;
+  background: radial-gradient(ellipse at 50% 30%,#304257,#1d2734 85%);
+  border-radius: 6px;
+  margin-bottom: 5px;
+}
+.locker-swatch canvas { width: 119px; max-width: 100%; height: auto; }
+.locker-swatch.empty svg { width: 36px; height: 36px; opacity: .55; }
+.locker-item.on .locker-swatch { background: radial-gradient(ellipse at 50% 30%,#645237,#2e2e28 85%); }
+.locker-item.trying { border-color: #81cafa; background: #318add22; }
+.locker-item.trying .locker-swatch { background: radial-gradient(ellipse at 50% 30%,#335c7c,#1c324a 85%); }
+.locker-ownership {
+  position: absolute; top: 9px; right: 9px; display: grid; place-items: center;
+  padding: 4px; border-radius: 12px; color: #c4cfdb; background: #0d151fe0; font-size: 11px;
+}
+.locker-item.on .locker-ownership { color: #1d2029; background: #ffd375; }
+.locker-item.trying .locker-ownership { padding: 4px 7px; color: #1c2835; background: #98d7ff; }
+.locker-items:not(.illustrated) .locker-item { padding-right: 42px; }
+.locker-items:not(.illustrated) .locker-item.trying { padding-right: 74px; }
+.locker-items.illustrated .locker-item-how { padding-inline: 4px; }
+@media(max-width: 720px), (max-height: 560px) {
+  .locker-items.illustrated { grid-template-columns: repeat(auto-fill,minmax(min(130px,100%),1fr)); }
+  .locker-swatch { height: 72px; }
+  .locker-swatch canvas { width: 96px; }
 }
 .locker-item-name {
   font: 600 13.5px var(--sans);
@@ -2105,10 +2158,11 @@ input[type='range']::-moz-range-thumb {
 }
 
 .hearts {
+  --heart-align: -240px;
   position: absolute;
   left: 50%;
   bottom: 88px;
-  transform: translateX(-240px);
+  transform: translateX(var(--heart-align));
   display: flex;
   gap: 2px;
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5));
@@ -2140,13 +2194,35 @@ input[type='range']::-moz-range-thumb {
 }
 @keyframes hearts-shake {
   20% {
-    transform: translateX(-244px);
+    transform: translateX(calc(var(--heart-align) - 4px));
   }
   40% {
-    transform: translateX(-236px);
+    transform: translateX(calc(var(--heart-align) + 4px));
   }
   60% {
-    transform: translateX(-242px);
+    transform: translateX(calc(var(--heart-align) - 2px));
+  }
+}
+
+/* Narrow windows and side-by-side Studio previews still need all nine slots. */
+@media (max-width: 564px) {
+  body:not(.touch-mode) .hotbar {
+    width: min(532px, 96vw);
+    gap: min(6px, 1vw);
+    padding: 5px;
+  }
+  body:not(.touch-mode) .hotbar .slot {
+    min-width: 0;
+    height: auto;
+    aspect-ratio: 1;
+  }
+  body:not(.touch-mode) .hotbar .slot img {
+    width: 84%;
+    height: auto;
+    max-height: 100%;
+  }
+  body:not(.touch-mode) .hearts {
+    --heart-align: max(-240px, 20px - 50vw);
   }
 }
 
@@ -2256,6 +2332,11 @@ input[type='range']::-moz-range-thumb {
   transition: width 200ms ease;
 }
 
+/* Keep a newly earned card out of the controls while a modal is open. */
+.gamehud:has(~ .widget-screen) .achievement {
+  visibility: hidden;
+}
+
 /* An achievement earned (player.achieve): a card at the top, a few seconds each. */
 .achievement {
   position: absolute;
@@ -2265,6 +2346,7 @@ input[type='range']::-moz-range-thumb {
   display: flex;
   align-items: center;
   gap: 14px;
+  width: max-content;
   max-width: min(460px, calc(100vw - 32px));
   padding: 12px 18px 12px 12px;
   border-radius: 14px;
@@ -2716,6 +2798,15 @@ input[type='range']::-moz-range-thumb {
   border-radius: 50%;
   filter: drop-shadow(0 0 3px var(--c));
 }
+.marker.halo:not(.offscreen) .marker-shape {
+  border: 2px solid var(--c);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #111930cc, inset 0 0 0 1px #111930cc;
+  clip-path: inset(13% -2px);
+}
+.marker.halo.offscreen .marker-shape {
+  filter: drop-shadow(0 1px 1px #111930);
+}
 .marker.dot .marker-shape {
   border-radius: 50%;
   background: var(--c);
@@ -2766,6 +2857,19 @@ input[type='range']::-moz-range-thumb {
 }
 .marker.offscreen .marker-label {
   top: 12px;
+}
+.marker.above:not(.offscreen) .marker-label {
+  top: auto;
+  bottom: calc(var(--s) / 2 + 4px);
+  text-align: center;
+  text-shadow: 0 1px 2px #14101d, 0 1px 5px #14101d;
+}
+.marker.above.has-bar:not(.offscreen) .marker-label {
+  bottom: calc(var(--s) / 2 + 12px);
+}
+.marker.above:not(.offscreen) .marker-bar {
+  top: auto;
+  bottom: calc(var(--s) / 2 + 3px);
 }
 /* A second line under a name: their title. */
 .marker-sub {
@@ -3147,6 +3251,84 @@ input[type='range']::-moz-range-thumb {
 .marker-bar.low .marker-bar-fill {
   background: #ff5a4f;
 }
+.marker:not(.has-bar) .marker-bar {
+  display: none;
+}
+/* Single-line team names. The pointer stays at the projected head when the
+   label rises one line to clear a neighbour. Bounds match name-badges.ts. */
+.marker.badge {
+  --rise: 0px;
+}
+.marker.badge.focus {
+  z-index: 2;
+}
+.marker.badge:not(.offscreen).crowded {
+  visibility: hidden;
+}
+.marker.badge.lifted {
+  --rise: 34px;
+}
+.marker.badge:not(.offscreen) .marker-shape {
+  width: 12px;
+  height: 7px;
+  top: -7px;
+  left: -6px;
+  background: var(--c);
+  border: 0;
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.marker.badge.above:not(.offscreen) .marker-label {
+  bottom: calc(10px + var(--rise));
+  box-sizing: border-box;
+  max-width: var(--badge-w);
+  width: max-content;
+  padding: 0 7px 0 6px;
+  border: 1px solid #f6faff52;
+  border-left: 4px solid var(--c);
+  border-radius: 5px;
+  background: #091123eb;
+  color: #fff;
+  font: 700 14px/19px var(--sans);
+  letter-spacing: .018em;
+  text-shadow: none;
+  box-shadow: 0 2px 2px #080d2166;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.marker.badge.above.focus:not(.offscreen) .marker-label {
+  background: var(--c);
+  color: #11162a;
+  border: 1px solid #0b1026d9;
+  padding: 0 7px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  box-shadow: 0 2px 0 #0b1026;
+}
+.marker.badge.above.has-bar:not(.offscreen) .marker-label {
+  bottom: calc(18px + var(--rise));
+}
+.marker.badge.above:not(.offscreen) .marker-bar {
+  bottom: calc(10px + var(--rise));
+  width: 60px;
+  height: 6px;
+  box-sizing: border-box;
+  border-color: #0b1026;
+  background: #131b2b;
+}
+.marker.badge.focus .marker-bar-fill {
+  background: var(--c);
+  transition: none;
+}
+.marker.badge.offscreen .marker-label {
+  font: 800 13px/16px var(--sans);
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #0c1326;
+}
+.marker.badge.offscreen .marker-bar {
+  display: none;
+}
 
 /* Feed icons (a gun in a kill feed) */
 .feed-line {
@@ -3249,6 +3431,26 @@ input[type='range']::-moz-range-thumb {
   backdrop-filter: blur(2px);
   isolation: isolate;
   animation: menu-in 120ms ease-out;
+}
+
+/* Keep the speaker in focus while a modal owns the cursor and gamepad. */
+.widget-screen.widget-dialogue {
+  place-items: end;
+  background: linear-gradient(to top, #08142775, #08142700 42%);
+  backdrop-filter: none;
+  padding: max(env(safe-area-inset-top), 12px) max(env(safe-area-inset-right), clamp(18px, 6vw, 96px))
+    max(env(safe-area-inset-bottom), clamp(16px, 8vh, 90px)) max(env(safe-area-inset-left), 12px);
+  grid-template: minmax(0,1fr) / minmax(0,1fr);
+}
+.widget-dialogue > .gw { max-width:100%; max-height:100%; overflow:auto; border-radius:18px; }
+@media (max-width: 700px) {
+  .widget-screen.widget-dialogue {
+    justify-items:center;
+    padding:12px max(12px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+  }
+}
+@media (max-height: 480px) {
+  .widget-screen.widget-dialogue { padding-bottom:max(12px,env(safe-area-inset-bottom)); }
 }
 
 /* ---------- A game's HUD theme (hud.theme): fonts and colours ---------- */
@@ -3536,7 +3738,7 @@ body.touch-playing .touch {
  * (--hud-zoom: the runtime's, from the screen's size). Only what's laid out by its edges: what's
  * placed at points of the world (markers, damage numbers, hit arrows) keeps its own pixels.
  */
-body.touch-mode :is(.hotbar, .toast, .hearts, .banner, .objective, .stats, .bossbar, .game-toast, .achievement, .meters, .feed, .progress-ring, .radar, .hud-pop, .healthbar, .scoreboard, .gw-slot, .ammo, .throwables) {
+body.touch-mode :is(.hotbar, .toast, .hearts, .banner, .objective, .stats, .bossbar, .game-toast, .achievement, .meters, .feed, .progress-ring, .radar:not(.in-slot), .hud-pop, .healthbar, .scoreboard, .gw-slot, .ammo, .throwables) {
   zoom: var(--hud-zoom, 1);
 }
 /* Round the touch controls (a zoomed element's own lengths are drawn zoomed: hence the divisions). */
@@ -3733,7 +3935,39 @@ body.touch-mode canvas {
 .locker-tools { flex-direction: column; gap: 11px; min-width: 0; }
 .locker-focus { flex-wrap: wrap; justify-content: center; }
 .locker-focus .locker-chip { padding: 6px 10px; }
-.locker-focus [aria-pressed=true] { background: #e7f4ff; color: #121923; }
+.locker-focus [aria-pressed=true], .locker-motion [aria-pressed=true] { background: #e7f4ff; color: #121923; }
+.locker-motion, .locker-first .locker-turn { display: none; }
+.locker-first .locker-motion { display: flex; gap: 6px; }
+.locker-first .locker-stage { padding-inline: 0; }
+.locker-first .locker-preview {
+  width: 100%; height: auto; aspect-ratio: 4/3; border-radius: 5px;
+  cursor: default; background: linear-gradient(#5cb0e5, #ceefff 50%, #72b7b6 60%);
+}
+@media (min-width: 721px) and (min-height: 531px) {
+  .locker-first .locker-main { grid-template-columns: minmax(300px, 49%) minmax(0, 1fr); }
+  .locker-first .locker-tools { gap: 16px; }
+  .locker-first .locker-preview { max-height: calc(100% - 175px); width: auto; max-width: 100%; }
+  .locker-first .locker-tabs .pause-tab { padding-inline: 6px; font-size: 12px; }
+  .locker-first .locker-outfits:has(> :nth-child(4):last-child) { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 720px) and (min-height: 531px) {
+  .locker-first .locker-preview { width: min(50%, 31dvh); max-height: none; height: auto; }
+  .locker-first .locker-tools { max-width: 46%; }
+  .locker-first .locker-motion { gap: 3px; }
+  .locker-first .locker-motion .locker-chip { padding: 5px 6px; font-size: 11px; }
+}
+@media (max-height: 530px) {
+  .locker-side .locker-tabs { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 6px; }
+  .locker-side .locker-tabs .pause-tab { flex: none; font-size: 12px; padding: 7px; white-space: nowrap; }
+  .locker-side .locker-body { gap: 7px; }
+  .locker-side .locker-game { font-size: 12px; padding-block: 5px; }
+  .locker-side .locker-note { margin: 6px 0; font-size: 11px; }
+  .locker-side .locker-outfits { grid-template-columns: repeat(auto-fill, minmax(min(91px, 100%), 1fr)); gap: 5px; }
+  .locker-side .locker-outfit { font-size: 11px; padding: 3px; }
+  .locker-side .locker-outfit canvas { width: auto; height: min(24dvh, 94px); }
+  .locker-first .locker-main { grid-template-columns: minmax(170px, 38%) minmax(0, 1fr); }
+  .locker-first .locker-preview { width: auto; max-width: 100%; height: min(45dvh, 160px); }
+}
 .locker-game {
   appearance: auto;
   color-scheme: dark;
@@ -3817,7 +4051,7 @@ body.performance-mode :is(.library-screen, .studio)::backdrop {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-body.performance-mode :is(.widget-screen, .menu-screen, .result-screen, .inventory-screen) {
+body.performance-mode :is(.widget-screen, .menu-screen, .result-screen, .inventory-screen):not(.widget-dialogue) {
   background-color: rgba(4, 8, 18, 0.63);
 }
 

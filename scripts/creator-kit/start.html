@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Blockyard · Creator kit</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#141519;color:#f4f5f8;font:16px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+a{color:#9abaff;text-underline-offset:4px;text-decoration-thickness:1px}a:hover{color:white}a:focus-visible{outline:2px solid #92ffd8;outline-offset:5px}
+main,nav,footer{width:min(1120px,90%);margin:auto}nav,footer,.links{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+nav,footer{padding:22px 0;font-size:14px}nav a,footer a{color:#cad1df;text-decoration:none}nav strong{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:18px;letter-spacing:-.5px}
+header{display:grid;grid-template-columns:1.08fr 1fr;align-items:center;border-block:1px solid #333842;gap:5%;padding:48px 0}
+h1,h2,h3{letter-spacing:-.04em;line-height:1.1;margin:0}h1{font-size:clamp(42px,5vw,69px);max-width:15ch}h2{font-size:clamp(25px,3vw,34px)}h3{font-size:23px}
+p{margin:15px 0 22px;color:#b5bdcb}p b{color:#e5ebf6;font-weight:540}
+small{color:#91efd3;letter-spacing:.13em;font:600 12px/1.5 ui-monospace,SFMono-Regular,monospace;display:block;margin-bottom:13px}
+img{display:block;width:100%;object-fit:contain}header img{border:1px solid #45556b;border-radius:16px}
+.button{border-radius:7px;background:#97ebcd;color:#102c25;font-weight:650;display:inline-flex;align-items:center;gap:15px;text-decoration:none;padding:10px 18px}
+.button:hover{background:#bcffe7;color:#081c15}.button svg{width:17px}
+section{padding:40px 0;border-bottom:1px solid #343740}
+#projects,.split{display:grid;grid-template-columns:1fr 1fr;gap:44px}article{min-width:0}
+.display{height:184px;border-radius:12px;overflow:hidden;display:grid;place-items:center;margin-bottom:22px;background:radial-gradient(#344762,#202738)}
+.display img{height:184px;max-width:100%}.display.mail{grid-template-columns:1fr .86fr 1fr;padding-inline:4%;gap:3%}
+.display.mail img{min-width:0}.display.mail img:nth-child(2){width:84%}
+article p{font-size:15px}article h3 a{color:inherit;text-decoration:none}article .links{font-size:14px}
+ul{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:1px 40px;margin:24px 0 8px;padding:0}
+li{display:grid;grid-template-columns:1.05fr 1fr 1fr 1fr;align-items:center;padding:10px 0;border-top:1px solid #2c2f36}
+li b{font-weight:500}li span{font:12px ui-monospace,SFMono-Regular,monospace;color:#b6bcc8;display:flex;align-items:center;gap:7px}
+li span:before{content:"";width:22px;height:24px;border-radius:4px;background:var(--ink);box-shadow:inset 0 0 0 1px #ffffff18}
+footer{color:#97a0b2;padding-bottom:40px}footer a:first-of-type{margin-left:auto}
+@media(max-width:850px){header,#projects,.split,ul{grid-template-columns:1fr}header{gap:30px;padding:33px 0}header img{max-width:560px}section{padding:31px 0}.split{gap:10px}.display{height:155px}.display img{height:155px}nav{gap:15px}nav strong{width:100%;font-size:20px}li span{font-size:10px;gap:4px}li span:before{width:16px;height:20px}li b{font-size:14px}footer a:first-of-type{margin-left:0}}
+</style>
+</head>
+<body>
+<nav>
+<strong><svg width="24" height="26" viewBox="0 0 24 26" aria-hidden="true"><path fill="#b1ffe7" d="M12 0 24 6 12 12 0 6Z"/><path fill="#65cda6" d="M0 7 11.5 13V26L0 20Z"/><path fill="#31857c" d="M24 7 12.5 13V26L24 20Z"/></svg>Blockyard</strong>
+<a href="#projects">Projects</a><a href="#assets">Asset packs</a><a href="#colours">Colours</a><a href="docs/REMOTE.md">MCP</a>
+</nav>
+<main>
+<header>
+<div>
+<small>CREATOR KIT</small>
+<h1>Build your first prop</h1>
+<p>Open <b>Scene → Asset packs</b> in Studio and import the lantern. Choose <b>Try in hand</b>, adjust the fit, then check how it looks while running.</p>
+<div class="links"><a class="button" href="pocket.json" download>Lantern pack <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 1v12m-5-5 5 5 5-5M2 13v5h16v-5"/></svg></a><a href="ASSISTANT.md">Try an assistant prompt</a></div>
+</div>
+<img src="images/hands.png" width="640" alt="A miniature orrery on an open palm and a lit lantern held by the stem">
+</header>
+<section>
+<small>01 / OPEN IN STUDIO</small>
+<h2>Two games you can change</h2>
+<p>In Blockyard choose <b>Create → Open ZIP</b> and select the project file inside this kit.</p>
+<div id="projects">
+<article>
+<div class="display"><img src="images/harbor.png" alt="A selection of harbour props"></div>
+<h3><a href="Compass%20Garden.zip" download>Compass Garden</a></h3>
+<p>Move the lighthouse or try a different finish on a dock light. Compare the animated orrery in the world with the miniature in your hand.</p>
+<div class="links"><a href="Compass%20Garden.zip" download>Project ZIP</a><a href="Orrery.glb" download>Original GLB</a><a href="scripts/orrery.mjs" download>Model generator</a></div>
+</article>
+<article>
+<div class="display mail"><img src="images/clover.png" alt="Clover the owl"><img src="images/letter.png" alt="Sealed letter"><img src="images/lamp.png" alt="Harbour lamp"></div>
+<h3><a href="Postbird%20Bay.zip" download>Postbird Bay</a></h3>
+<p>Meet Clover and deliver the mail. Open the rules in Studio, change the conversation, then replay the delivery with two players.</p>
+<div class="links"><a href="Postbird%20Bay.zip" download>Project ZIP</a><a href="airmail.source.json" download>Editable models</a><a href="Postbird%20Test.json" download>Test plan</a></div>
+</article>
+</div>
+</section>
+<section class="split" id="assets">
+<article>
+<small>02 / ASSET PACKS</small>
+<h2>Bring your own art</h2>
+<p>Keep your GLBs and textures, build from boxes, or combine them in a pack. Use <b>Compare size</b> to see a model beside your avatar and <b>Try in hand</b> to check its fit before installing it.</p>
+<div class="links"><a href="post.json" download>Two-hand parcel</a><a href="images/parcel.png">Motion sheet</a><a href="quay.json">Small recipe</a><a href="harbor.json">Harbor</a><a href="wild.json">Wild</a><a href="crossing.json">Ferry quest</a></div>
+</article>
+<article>
+<small>03 / LOCAL ASSISTANTS</small>
+<h2>Build through MCP</h2>
+<p>Use <b>Create → Connect MCP</b> on your site to pair your coding assistant. Ask it to change a prop, preview the pose or start a private game.</p>
+<div class="links"><a href="docs/REMOTE.md">Connection guide</a><a href="ASSISTANT.md">Prompts</a><a href="scripts/assets.mjs" download>Upload script</a></div>
+</article>
+</section>
+<section id="colours">
+<small>04 / MATERIALS</small>
+<h2>Optional finishes</h2>
+<p>Try a dark frame, a broad base colour and a small contrasting trim. The swatches follow that order. <a href="palette.json">All material roles</a></p>
+<ul><!-- palette --></ul>
+</section>
+</main>
+<footer>Blockyard creator kit <a href="README.md">Readme</a><a href="docs/ART.md">Art guide</a><a href="docs/HANDS.md">Hand props</a><a href="LICENSE">Licence</a></footer>
+</body>
+</html>

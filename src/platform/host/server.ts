@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Worker } from 'node:worker_threads';
+import type { VoxelWorkerData } from './voxel-worker';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { GameDefinition, PlayerAccount } from '../api/types';
 import { decode, encode } from '../net/codec';
@@ -68,6 +69,8 @@ export interface ServeOptions {
    */
   sandbox?: SandboxLink;
   port: number;
+  /** A local benchmark binds only to loopback. Omit to use the deployment's default. */
+  bind?: string;
   /** The engine's compiled `.wasm`. */
   wasm: BufferSource;
   /** Seed for a game's world when it has none kept (default: random). */
@@ -85,12 +88,12 @@ export interface ServeOptions {
    */
   dev?: boolean;
   /**
-   * Start a room's worker thread: the app's room worker, which calls `serveRoomWorker`. Games keep
+   * Start a worker for a room, smoke test, or optional voxel conversion. Games keep
    * state in their modules, so two rooms of one game can only run side by side in threads of
    * their own (and one room's crash or runaway loop stays in its thread). Without it, rooms run
    * in this thread, and each game has only its public room (tests).
    */
-  worker?: (data: RoomWorkerData | SmokeWorkerData) => Worker;
+  worker?: (data: RoomWorkerData | SmokeWorkerData | VoxelWorkerData) => Worker;
   /**
    * Where a game's world, players and data are kept: rooms in this thread use `store` (a
    * `SqliteStore` per game), and a room's worker opens `storeFile` itself. With a world in it, the
@@ -169,7 +172,7 @@ export interface GameServer {
 /** A running room, wherever it runs (here, or in a worker): what the server tells it. */
 interface RoomLink {
   updateRules?(code:string):void;
-  connect(client: string, who: Who): void;
+  connect(client: string, who: Who, compact: boolean): void;
   command(client: string, cmd: ClientCommand): void;
   /** Who a watching client is, again. */
   identify(client: string, who: Who): void;
@@ -185,6 +188,7 @@ class Room {
   readonly sockets = new Map<string, WebSocket>();
   link: RoomLink | null = null;
   previewVersion?: string;
+  releasedVersion?: string;
   ruleChanges=0;
   /** The screen may change while the exact same validated simulation continues running. */
   previewClient?: ServerWelcome['package'];
@@ -221,7 +225,7 @@ class Room {
   }
 
   get key(): string {
-    return `${this.def.id}/${this.instance}`;
+    return `${this.def.id}/${this.own ? 'room/' : ''}${this.instance}`;
   }
 
   send(client: string, text: string) {
@@ -277,7 +281,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
   const auth = o.accounts
     ? new Auth({ accounts: o.accounts, editorOrigin: o.library ? new URL(o.library.publicUrl).origin : undefined, discord: o.discord, sites: o.sites ?? [], dev: o.dev ?? false, onDelete: (a) => forget(a), catalog, log })
     : null;
-  const uploads = o.library ? new Uploads({ library: o.library, errors: o.errors, stats: o.stats, titleOf: (id) => (defs.has(id) ? defs.get(id)!.title : undefined), accounts: o.accounts, auth, uploaders: o.uploaders ?? [], admins: o.admins ?? [], limits: o.uploadLimits, terms: o.uploadTerms, sites: o.sites ?? [], dev: o.dev ?? false, log }) : null;
+  const uploads = o.library ? new Uploads({ library: o.library, voxelWorker: o.worker, errors: o.errors, stats: o.stats, titleOf: (id) => (defs.has(id) ? defs.get(id)!.title : undefined), accounts: o.accounts, auth, uploaders: o.uploaders ?? [], admins: o.admins ?? [], limits: o.uploadLimits, terms: o.uploadTerms, sites: o.sites ?? [], dev: o.dev ?? false, log }) : null;
   // A game from the library changed (a new version, say): its cosmetics are what may be worn.
   if (o.library) o.library.onChange = (id, sameServerAs, hotCode) => {
     if (!PREVIEW_ID.test(id)) return refreshCatalog();
@@ -334,6 +338,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     const spec: RoomSpec = { game: room.def.id, instance: room.own ? room.instance : 'public', ...(room.shard > 1 ? { shard: room.shard } : {}), tickRate: rate, cheats: o.cheats ?? false, dev: o.dev ?? false, seed: o.seed, saveEvery: o.saveEvery ?? 30 };
     // A game from the library: the version current now, until this run ends.
     const version = defs.has(room.def.id) ? undefined : o.library?.current(room.def.id);
+    room.releasedVersion = version?.version;
     if (version) {
       room.def = defOf(room.def.id) ?? room.def;
       spec.package = o.library!.spec(version);
@@ -359,7 +364,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     });
     return {
       host: core.host,
-      connect: (c, who) => core.connect(c, who, room.previewClient),
+      connect: (c, who, compact) => core.connect(c, who, room.previewClient, compact),
       command: (c, cmd) => core.command(c, cmd),
       identify: (c, who) => core.identify(c, who),
       disconnect: (c) => core.disconnect(c),
@@ -414,7 +419,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     const link: RoomLink = {
       host: null,
       updateRules: code=>post({t:'rules',code}),
-      connect: (c, who) => post({ t: 'connect', client: c, who, preview: room.previewClient }),
+      connect: (c, who, compact) => post({ t: 'connect', client: c, who, preview: room.previewClient, compact }),
       command: (c, cmd) => post({ t: 'command', client: c, cmd }),
       identify: (c, who) => post({ t: 'identify', client: c, who }),
       disconnect: (c) => post({ t: 'disconnect', client: c }),
@@ -596,7 +601,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     const link: RoomLink = {
       host: null,
       updateRules: code=>post({t:'rules',code}),
-      connect: (c, who) => post({ t: 'connect', client: c, who, preview: room.previewClient }),
+      connect: (c, who, compact) => post({ t: 'connect', client: c, who, preview: room.previewClient, compact }),
       command: (c, cmd) => post({ t: 'command', client: c, cmd }),
       identify: (c, who) => post({ t: 'identify', client: c, who }),
       disconnect: (c) => post({ t: 'disconnect', client: c }),
@@ -644,7 +649,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     // Rooms of players' own need threads of their own (the games' module-level state).
     if (!def || parts.length > 2 || (code !== undefined && (!def.instances || !o.worker || !ROOM_CODE.test(code)))) return { code: CLOSE_UNKNOWN, reason: 'No such game on this server' };
     if (code === undefined) return publicRoom(def, Number(url.searchParams.get('shard')) || 1);
-    const key = `${def.id}/${code}`;
+    const key = `${def.id}/room/${code}`;
     const room = rooms.get(key);
     if (room?.link) return room;
     if ([...rooms.values()].filter((r) => r.creator === address && r.link).length >= limits.roomsPerAddress) {
@@ -710,7 +715,17 @@ export function serve(o: ServeOptions): Promise<GameServer> {
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://server').pathname;
     res.setHeader('Access-Control-Allow-Origin', '*');
-    if(path==='/community'&&auth&&o.accounts)return void o.accounts.community.handle(req,res,auth,{builtIn:o.games,game:defOf,library:o.library,privateRooms:!!o.worker});
+    if (path === '/ratings' && req.method === 'GET') {
+      const ratings = o.accounts?.community.discovery.ratings({ builtIn: o.games, library: o.library }) ?? [];
+      return void res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=30' }).end(JSON.stringify({ ratings }));
+    }
+    if (path === '/community' && auth && o.accounts) return void o.accounts.community.handle(req, res, auth, {
+      builtIn: o.games, game: defOf, library: o.library, stats: o.stats, privateRooms: !!o.worker,
+      canJoin: (game, shard) => {
+        const room = rooms.get(game + '/' + (shard === 1 ? 'public' : 'public-' + shard));
+        return !!room?.link && !room.own && room.sockets.size < limits.playersPerGame;
+      },
+    });
     if (path === '/tickets' && auth) return void ticketRoute(req, res);
     if (path === '/errors') return void errorRoute(req, res);
     if (path.startsWith('/avatars/')) return void avatarRoute(res, path.slice('/avatars/'.length));
@@ -843,10 +858,12 @@ export function serve(o: ServeOptions): Promise<GameServer> {
     if (account) accountOf.set(id, { id: account.id, ws });
     room.sockets.set(id, ws);
     room.link ??= start(room);
-    room.link.connect(id, who);
+    const compact = new URL(req.url ?? '/', 'http://server').searchParams.get('content') === '1';
+    room.link.connect(id, who, compact);
     room.log(`${id} connected (${room.sockets.size} here)`);
 
     let play: number | null = null;
+    let leavePublic: (() => void) | undefined;
 
     // A bucket of messages, refilled each second; a client far over it is disconnected.
     let allowance = limits.messagesPerSecond;
@@ -885,15 +902,19 @@ export function serve(o: ServeOptions): Promise<GameServer> {
         // (Their name and look, too, as they are now: either may have changed on the home page.)
         account = o.accounts.get(account.id) ?? account;
         room.link?.identify(id, { account: playerAccount(account,room.def.id), look: o.accounts.look(account.id) });
+        if (!room.own && !room.previewVersion)
+          leavePublic ??= o.accounts.community.activity.connect(account.id, room.def.id, room.shard);
       }
       room.link?.command(id, cmd);
       // A play (for the stats): from their first start until they leave.
-      if (cmd.t === 'start' && play === null && !room.previewVersion) play = o.stats?.start(room.def.id, account?.id ?? null) ?? null;
+      if (cmd.t === 'start' && play === null && !room.previewVersion)
+        play = o.stats?.start(room.def.id, account?.id ?? null, room.releasedVersion) ?? null;
       if (cmd.t === 'start') room.log(`${id} plays as ${account ? `${account.name} (${account.id})` : `${cmd.name ?? 'Player'} (a guest)`}`);
     });
     ws.on('close', () => {
       clearInterval(refill);
       if (play !== null) o.stats?.end(play);
+      leavePublic?.();
       accountOf.delete(id);
       perAddress.set(address, (perAddress.get(address) ?? 1) - 1);
       if (!perAddress.get(address)) perAddress.delete(address);
@@ -919,9 +940,31 @@ export function serve(o: ServeOptions): Promise<GameServer> {
   const counting = setInterval(() => o.stats?.flush(), 60_000);
 
   let listening = o.port;
+  let closing: Promise<void> | undefined;
+  async function shutdown() {
+    clearInterval(idle);
+    clearInterval(tidying);
+    clearInterval(counting);
+    // HTTP stops tracking upgraded sockets. Their close handlers still finish
+    // play records and remove friend activity, so both servers must drain
+    // before the rooms and their databases can close.
+    const pages = new Promise<void>(done => http.close(() => done()));
+    const players = new Promise<void>(done => wss.close(() => done()));
+    for (const socket of wss.clients) socket.terminate();
+    uploads?.stopStreams();
+    o.accounts?.community.stopStreams();
+    await Promise.all([pages, players]);
+    await Promise.all([...rooms.values()].map(room => stop(room)));
+    for (const s of stores.values()) s.close();
+    stores.clear();
+    o.stats?.flush();
+    uploads?.close();
+    o.accounts?.close();
+  }
+
   return new Promise((resolve, reject) => {
     http.once('error', reject);
-    http.listen(o.port, () => {
+    http.listen({ port: o.port, host: o.bind }, () => {
       const addr = http.address();
       listening = typeof addr === 'object' && addr ? addr.port : o.port;
       resolve({
@@ -930,25 +973,7 @@ export function serve(o: ServeOptions): Promise<GameServer> {
         get rooms() {
           return running();
         },
-        close: () =>
-          new Promise<void>((done) => {
-            clearInterval(idle);
-            clearInterval(tidying);
-            clearInterval(counting);
-            for (const ws of wss.clients) ws.terminate();
-            wss.close();
-            uploads?.stopStreams();
-            o.accounts?.community.stopStreams();
-            http.close(async () => {
-              await Promise.all([...rooms.values()].map((r) => stop(r)));
-              for (const s of stores.values()) s.close();
-              stores.clear();
-              o.stats?.flush();
-              uploads?.close();
-              o.accounts?.close();
-              done();
-            });
-          }),
+        close: () => closing ??= shutdown(),
       });
     });
   });

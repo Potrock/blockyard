@@ -4,6 +4,32 @@ import engineWorker from './engine.worker?worker&url';
 
 type Handler = (res: WorkerResponse) => void;
 
+// One public game is already being loaded. Start only the worker scripts
+// before its seed arrives. Never reuse an initialized world or WASM memory.
+const prepared: Worker[] = [];
+let expiry: number | undefined;
+export function prepareWorkers(count: number) {
+  if (prepared.length || typeof Worker === 'undefined') return;
+  for (let i = 0; i < count; i++) {
+    try {
+      const worker = startWorker(engineWorker, { name: `engine-${i}` });
+      worker.onerror = () => {
+        const index = prepared.indexOf(worker);
+        if (index >= 0) prepared.splice(index, 1);
+        worker.terminate();
+      };
+      prepared.push(worker);
+    } catch {
+      break;
+    }
+  }
+  expiry = window.setTimeout(clearPrepared, 6000);
+}
+function clearPrepared() {
+  clearTimeout(expiry);
+  for (const worker of prepared.splice(0)) worker.terminate();
+}
+
 interface Slot {
   worker: Worker;
   inflight: number;
@@ -26,29 +52,32 @@ export class WorkerPool {
 
   static async create(module: WebAssembly.Module, seed: number, size: number, world: WorldGenConfig, blocks = '[]'): Promise<WorkerPool> {
     const pool = new WorkerPool(size);
-    const ready: Promise<void>[] = [];
-    for (let i = 0; i < size; i++) {
-      const worker = startWorker(engineWorker, { name: `engine-${i}` });
-      const slot: Slot = { worker, inflight: 0 };
-      pool.slots.push(slot);
-      ready.push(
-        new Promise<void>((resolve, reject) => {
-          worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
-            if (ev.data.type === 'ready') {
-              worker.onmessage = (e: MessageEvent<WorkerResponse>) => pool.onMessage(e.data);
-              resolve();
-            } else if (ev.data.type === 'error') {
-              reject(new Error(ev.data.message));
-            }
-          };
-          worker.onerror = (e) => reject(e);
-        }),
-      );
-      const init: WorkerRequest = { type: 'init', module, seed, world, blocks };
-      worker.postMessage(init);
+    try {
+      await Promise.all(Array.from({ length: size }, (_, i) => pool.start(i, { type: 'init', module, seed, world, blocks })));
+      return pool;
+    } catch (error) {
+      pool.dispose();
+      throw error;
+    } finally {
+      clearPrepared();
     }
-    await Promise.all(ready);
-    return pool;
+  }
+
+  private start(index: number, init: WorkerRequest): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const worker = prepared.shift() ?? startWorker(engineWorker, { name: `engine-${index}` });
+      this.slots.push({ worker, inflight: 0 });
+      worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+        if (ev.data.type === 'ready') {
+          worker.onmessage = (e: MessageEvent<WorkerResponse>) => this.onMessage(e.data);
+          resolve();
+        } else if (ev.data.type === 'error') {
+          reject(new Error(ev.data.message));
+        }
+      };
+      worker.onerror = (e) => reject(new Error(e.message || 'Terrain worker failed to start'));
+      worker.postMessage(init);
+    });
   }
 
   private onMessage(res: WorkerResponse) {

@@ -273,6 +273,7 @@ function armory(): ClientKit {
       // The off hand: the gladius's shield (raised behind the guard), the daggers' twin.
       const twin = melee && !!def.backstab && !!id;
       setOff(client, melee && def.guard && id ? shieldOf(rarityOf(id)) : twin ? id : null);
+      fp.offHandVisible = !off;
       if (!off) return setTwinArm(client, false);
       const bob = me.bob.amount * Math.sin(me.bob.phase) * 0.02;
       off.node.visible = fp.visible;

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { defineGame, Models } from '../../src/platform';
 import { GltfFigure, GltfLibrary } from '../../src/platform/client/gltf';
+import { PropView, type PropViewParts } from '../../src/platform/client/props';
 import { GameHost } from '../../src/platform/host/game';
 import type { HostEvent } from '../../src/platform/net/protocol';
 import type { AnimState } from '../../src/platform/render/entities';
@@ -80,6 +81,17 @@ export default function gltfModels() {
   ];
   const gltf = { scene, animations: clips } as unknown as GLTF;
   const lib = new GltfLibrary({} as SharedUniforms);
+  const movingProp = new GltfFigure(gltf, { url: 'prop' }, 1, lib);
+  movingProp.loop('idle');
+  movingProp.update(1);
+  check(Math.abs(movingProp.pivots.get('body')!.rotation.z - .1) < .001, 'play a prop clip from the GLB animation list');
+  movingProp.loop('idle');
+  movingProp.update(2);
+  check(Math.abs(movingProp.pivots.get('body')!.rotation.z - .1) < .001, 'a repeated prop frame keeps the loop phase');
+  movingProp.loop(null);
+  movingProp.update(.25);
+  check(Math.abs(movingProp.pivots.get('body')!.rotation.z) < .001, 'stop a prop loop and restore the source pose');
+  movingProp.dispose();
   const fig = new GltfFigure(gltf, { url: 'x', clips: { idle: 'idle', walk: 'walk', run: 'run', attack: 'attack' }, head: 'head' }, 1, lib);
   const figHitbox = fig.pivots.get('hitbox')!;
   check(!figHitbox.visible && hitbox.visible, 'its hitbox node is hidden (the file untouched)');
@@ -127,10 +139,28 @@ export default function gltfModels() {
   check(Math.abs(fig.root.rotation.z - Math.PI / 2 * 0.95) < 1e-6, 'dead: it falls over');
   fig.dispose();
 
+  // A hub preview shares the file with play, but none of its figures enter the match.
+  lib.adopt('/models/dancer.glb', gltf);
+  const stage = new THREE.Scene();
+  const preview = new PropView({
+    scene: stage, gltf: lib, world: { light_probe: () => [12, 8] },
+  } as unknown as PropViewParts);
+  const cast = [{ url: '/models/dancer.glb', at: { x: 4, y: 70, z: 2 }, yaw: 1, clip: 'idle' }];
+  preview.showcase(cast, 1 / 60);
+  const actor = stage.children[0];
+  check(actor?.position.x === 4 && actor.rotation.y === 1, 'the hub places its actor in the scene');
+  preview.showcase(cast, 1 / 60);
+  check(stage.children.length === 1 && stage.children[0] === actor && !lib.pending, 'the preview reuses its model across frames');
+  preview.showcase(undefined, 0);
+  check(!actor.parent, 'playing removes the preview actor');
+  preview.showcase(cast, 1 / 60);
+  preview.clear();
+  check(!stage.children.length, 'switching games removes the preview too');
+
   // Items: the model merged into one mesh (the hitbox left out), turned and scaled as asked;
   // and a part of it standing alone (a player model's arm).
-  lib.adopt('/models/dancer.glb', gltf);
   const item = lib.item({ parts: [], gltf: { url: '/models/dancer.glb', rotation: [90, 0, 0], scale: 2 } })!;
+  check(!item.geometry.hasAttribute('color'), 'textured models skip the vertex colour stream');
   const boxVerts = new THREE.BoxGeometry(0.3, 0.3, 0.3).toNonIndexed().getAttribute('position').count;
   check(item.geometry.getAttribute('position').count === boxVerts * 3, `one mesh of its three visible parts: ${item.geometry.getAttribute('position').count / boxVerts} boxes`);
   item.geometry.computeBoundingBox();

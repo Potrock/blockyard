@@ -10,6 +10,11 @@ import { check, launch } from './_harness';
 export default function blockVersions() {
   // (A game started once: the engine's loaded.)
   launch('heart-hunt');
+  const painted = (tint: string) => ({ id: 'hot', blocks: { sign: { texture: { paint: () => tint } } } });
+  const first = painted('#558899');
+  const key = gameBlocks(first).textureKey;
+  check(key === gameBlocks(first).textureKey, 'an unchanged artist palette can reuse its atlas');
+  check(key !== gameBlocks(painted('#ee9944')).textureKey, 'a new painter with the same layer layout repaints on reload');
   const cube = { texture: { color: '#888888' } };
   const blocks = (prefix: string, n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${prefix}${i}`, cube]));
   const server = gameBlocks({ id: 'versions', blocks: blocks('new_block_', 66) });

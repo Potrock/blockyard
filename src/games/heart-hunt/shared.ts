@@ -1,7 +1,10 @@
 import { defineShared } from '@platform';
+import { artDirection } from '@platform/art';
 import { garden } from './garden';
 import meta from './meta';
 import hud from './hud.css?raw';
+
+export const art = artDirection('Garden', { accent: meta.accent!, base: '#f6bc9c', trim: '#da355f' });
 
 export const shared = defineShared({
   ...meta,
@@ -16,37 +19,29 @@ export const shared = defineShared({
       portrait: { eye: { x: 1, y: 74, z: 18 }, target: { x: 0.5, y: 70, z: -4 } },
     },
     time: 0.54,
+    lighting: art.lighting,
   },
-  hud: { hotbar: false, health: 'bar', theme: { display: "'Barlow Condensed', system-ui, sans-serif", colors: { accent: meta.accent }, css: hud } },
+  hud: { hotbar: false, health: 'bar', theme: art.theme({ css: hud }) },
   blocks: {
     meadow: { texture: { color: ['#7cbc51', '#97c957', '#89be55'], scale: 6, noise: 0.07 } },
-    hedge: { texture: { color: ['#328659', '#50a456', '#89bf59'], scale: 3 } },
-    rose: { texture: { color: '#ff6687', noise: 0.04 }, glow: 0.19 },
-    ruby: { texture: { color: '#e53056', noise: 0.03 }, glow: 0.09 },
-    garnet: { texture: { color: '#96264d', noise: 0.04 } },
-    pearl: { texture: { color: '#fff3c6' }, glow: 0.65, light: 11 },
-    garden_path: {
-      texture: {
-        paint: (x, y) => {
-          if (x === 0 || y === 0) return '#ce9683';
-          if (x === 1 || y === 1) return '#ffebc9';
-          if (x === 15 || y === 15) return '#dfa68a';
-          return '#f9c7a2';
-        },
-      },
-    },
-    petal_path: {
-      texture: {
-        paint: (x, y) => {
-          const u = Math.abs(2 * x - 15),
-            v = Math.abs(2 * y - 15);
-          if (Math.max(u, v) === 15) return '#ce9683';
-          if (u + v < 6) return '#ffe69a';
-          if (Math.min(u, v) < 5 && u + v < 12) return '#f59090';
-          return '#fed4ad';
-        },
-      },
-    },
+    hedge: { texture: art.tile('leaves', 'foliage') },
+    rose: { texture: art.tile('gem', '#ff688b'), glow: 0.19 },
+    ruby: { texture: art.tile('gem', 'trim'), glow: 0.09 },
+    garnet: { texture: art.tile('gem', '#a12549') },
+    pearl: { texture: art.tile('gem', 'light'), glow: 0.65, light: 11 },
+    garden_path: { texture: art.tile('paver', 'base') },
+    petal_path: { texture: art.tile('paver', 'base', 'flower') },
+    canopy_shade: { texture: art.tile('leaves', '#bd527a') },
+    canopy_bloom: { texture: art.tile('leaves', '#f798ab') },
+    canopy_tip: { texture: art.tile('leaves', '#ffe0d6') },
+    canopy_mint: { texture: art.tile('leaves', '#247867') },
+    canopy_spring: { texture: art.tile('leaves', '#87bf57') },
+    garden_lamp: { like: 'glowstone', texture: art.tile('lamp', 'metal'), glow: 0.72 },
+    garden_post: { texture: art.tile('enamel', '#8c4052', 'heart') },
+    garden_band: { texture: art.tile('enamel', '#15736a', 'flower') },
+    garden_rim: { texture: art.tile('paver', 'light') },
+    garden_dais: { texture: { side: art.tile('enamel', 'trim', 'heart'), all: art.tile('paver', 'metal') } },
+    garden_rail: { texture: art.tile('timber', '#c88e55') },
   },
   player: { health: 20, hotbar: 'items' },
 });

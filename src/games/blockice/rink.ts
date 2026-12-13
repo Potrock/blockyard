@@ -131,4 +131,4 @@ export function keepIn(x: number, z: number, r: number): { x: number; z: number;
 }
 
 /** Where the camera watches from: the near side (+z), up in the stands. */
-export const CAMERA = { z: HALF_WIDTH + 11.5, y: ICE + 8.6, fov: 40 };
+export const CAMERA = { z: HALF_WIDTH + 11.5, y: ICE + 8.6, fov: 33, portraitFov: 44.5 };

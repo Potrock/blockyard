@@ -764,6 +764,7 @@ export interface WidgetWire {
   css?: string;
   at?: WidgetAnchor;
   modal?: boolean;
+  layout?: 'menu' | 'dialogue';
 }
 
 /** Data a game passed (anything), as plain data: a record, or empty. */

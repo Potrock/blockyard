@@ -29,7 +29,6 @@ const BOARD_BOTTOM = 2.85;
 const BOARD_TOP = 3.95;
 const BOARD_THICK = 0.08;
 const THREE_RADIUS = 6.6;
-const THREE_CORNER = 6.7;
 const KEY_HALF_WIDTH = 2.45;
 const KEY_LENGTH = 5.8;
 
@@ -146,47 +145,69 @@ function save(file, bytes) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The ball: a sphere of radius 0.5 (each screen scales it), orange pebbled leather with black
-// seams: an equator, a meridian, and the two curved seams round its poles.
-
+// A cube projected onto a sphere. Compute panel seams in 3D so they run
+// continuously across all six patches. Paint a gutter to protect the mip levels.
 function ball() {
-  const m = new Mesh({ leather: { rgb: '#e8661c', rough: 0.7 }, leather2: { rgb: '#d95a16', rough: 0.72 }, seam: { rgb: '#1a1210', rough: 0.9 } });
-  const t = (1 + Math.sqrt(5)) / 2;
-  const norm = (v) => {
-    const l = Math.hypot(...v);
-    return v.map((c) => c / l);
-  };
-  let verts = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map(norm);
-  let faces = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
-  for (let s = 0; s < 3; s++) {
-    const mid = new Map();
-    const mk = (a, b) => {
-      const k = a < b ? `${a},${b}` : `${b},${a}`;
-      if (!mid.has(k)) {
-        verts.push(norm(verts[a].map((c, i) => (c + verts[b][i]) / 2)));
-        mid.set(k, verts.length - 1);
-      }
-      return mid.get(k);
+  const faces = [
+    (u, v) => [u, v, 1], (u, v) => [-u, v, -1],
+    (u, v) => [1, v, -u], (u, v) => [-1, v, u],
+    (u, v) => [u, 1, -v], (u, v) => [u, -1, v],
+  ];
+  const size = 56, padding = 4, tile = size + 2 * padding;
+  const w = 3 * tile, h = 2 * tile;
+  const pos = [], nor = [], uv = [], indices = [];
+  const px = new Uint8Array(w * h * 4);
+  const n = 6;
+  const seam = hex('#261923'), welt = hex('#923617'), edge = hex('#ff9946');
+  const leather = [hex('#ed671e'), hex('#e65a15'), hex('#f37824'), hex('#ed671e')];
+  const mark = [hex('#ffe0a6'), hex('#ffb63b'), hex('#863512')];
+
+  for (const [i, face] of faces.entries()) {
+    const ox = i % 3 * tile, oy = Math.floor(i / 3) * tile;
+    const point = (u, v) => {
+      const p = face(Math.tan((u - 0.5) * Math.PI / 2), Math.tan((v - 0.5) * Math.PI / 2));
+      const inv = 1 / Math.hypot(...p);
+      return p.map((x) => x * inv);
     };
-    faces = faces.flatMap(([a, b, c]) => {
-      const ab = mk(a, b), bc = mk(b, c), ca = mk(c, a);
-      return [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]];
-    });
+    for (let y = 0; y <= n; y++) for (let x = 0; x <= n; x++) {
+      const j = pos.length / 3;
+      const p = point(x / n, y / n);
+      pos.push(...p.map((a) => a * 0.5));
+      nor.push(...p);
+      uv.push(Math.round((ox + padding + x * size / n) / w * 65535), Math.round((oy + padding + y * size / n) / h * 65535));
+      if (x < n && y < n) indices.push(j, j+1, j+n+1, j+1, j+n+2, j+n+1);
+    }
+    for (let v = 0; v < tile; v++) for (let u = 0; u < tile; u++) {
+      const at = ((oy + v) * w + ox + u) * 4;
+      const sum = [0, 0, 0];
+      const grain = leather[(u * 7 + v * 17 + ((u ^ (v * 5)) >> 2)) & 3];
+      // Four samples keep diagonal channels sharp on a small ball.
+      for (const a of [0.25, 0.75]) for (const b of [0.25, 0.75]) {
+        const [x, y, z] = point((u + a - padding) / size, (v + b - padding) / size);
+        const d = Math.min(Math.abs(y), Math.abs(x), Math.abs(Math.abs(x) - 0.53 - 0.34 * y * y));
+        let c = d < 0.031 ? seam : d < 0.046 ? welt : d < 0.061 ? edge : grain;
+        const du = x - 0.27, dv = y + 0.32;
+        if (z > 0 && Math.abs(du) < 0.134 && Math.abs(dv) + Math.abs(du) * 0.56 < 0.15)
+          c = dv > Math.abs(du) * 0.56 ? mark[0] : du < 0 ? mark[1] : mark[2];
+        for (let k = 0; k < 3; k++) sum[k] += c[k];
+      }
+      px.set([...sum.map((c) => Math.round(c / 4)), 255], at);
+    }
   }
-  const W = 0.045;
-  for (const [a, b, c] of faces) {
-    const cen = norm([0, 1, 2].map((i) => (verts[a][i] + verts[b][i] + verts[c][i]) / 3));
-    const [x, y, z] = cen;
-    const seam = Math.abs(y) < W || Math.abs(x) < W || Math.abs(Math.hypot(x, y) - 0.72) < W * 0.8;
-    const pebble = Math.sin(x * 61 + y * 37) * Math.sin(z * 53 - x * 29) > 0.3;
-    const col = seam ? 'seam' : pebble ? 'leather2' : 'leather';
-    const P = (v) => v.map((q) => q * 0.5);
-    const i0 = m.vert(P(verts[a]), verts[a], col);
-    const i1 = m.vert(P(verts[b]), verts[b], col);
-    const i2 = m.vert(P(verts[c]), verts[c], col);
-    m.idx.push(i0, i1, i2);
-  }
-  return m.glb('jam_ball');
+  const mr = { w: 1, h: 1, px: Uint8Array.of(0, 172, 0, 255) };
+  return writeGlb({
+    generator: 'Block Jam src/games/blockjam/tools/models.mjs',
+    nodes: [{ name: 'jam_ball', children: [1] }, { name: 'jam_ball_body' }],
+    sceneName: 'jam_ball', meshName: 'jam_ball_body', meshNode: 1,
+    attributes: {
+      POSITION: { values: pos, componentType: 5126, type: 'VEC3', minmax: true },
+      NORMAL: { values: nor, componentType: 5126, type: 'VEC3' },
+      TEXCOORD_0: { values: uv, componentType: 5123, type: 'VEC2', normalized: true },
+    },
+    indices,
+    material: { name: 'jam_ball', albedo: png({ w, h, px }), mr: png(mr) },
+    compress: true,
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -315,10 +336,13 @@ function court() {
   };
   const MAPLE = ['#e2b47b', '#d9a86c', '#dcab70', '#e6bb84', '#d4a265'].map(hex);
   const STAIN = ['#9a5530', '#8f4c2a', '#a35d36', '#86462a'].map(hex);
-  const HOME = hex('#ff6b1a');
-  const HOME_DARK = hex('#c94f0e');
+  const HOME = hex('#f7732f');
+  const HOME_DARK = hex('#de5626');
   const LINE = hex('#ffffff');
-  const BLUE = hex('#2f6fe0');
+  const INK = hex('#172841');
+  const BLUE = hex('#2b517c');
+  const GOLD = hex('#ffc95b');
+  const CREAM = hex('#fff2d1');
   // World point of a pixel's middle.
   const wx = (x) => (x + 0.5) / PX - L;
   const wz = (y) => (y + 0.5) / PX - Wd;
@@ -336,15 +360,34 @@ function court() {
       let c = woods[Math.floor(rnd(row, Math.floor((x + shift) / 96), 3) * woods.length) % woods.length];
       if (y % 6 === 5 || along === 0) c = c.map((q) => Math.round(q * 0.86));
       else if (rnd(x, y, 9) < 0.05) c = c.map((q) => Math.round(q * 0.95));
+      const ax = Math.abs(X), az = Math.abs(Z);
+      const rimDist = Math.hypot(ax - (HALF_LENGTH - RIM_FROM_BASELINE), az);
+      // Two stains under the varnish. Keep the joints visible under the tint.
+      if (inside && rimDist < THREE_RADIUS) c = c.map((v, i) => Math.round(v * [0.96, 0.85, 0.81][i]));
+      if (inside && rimDist > THREE_RADIUS && rimDist < THREE_RADIUS + 0.16) c = BLUE;
+      // A polished navy apron with a brass inlay and pairs of mitred chevrons.
+      if (!inside) {
+        const edge = Math.max(ax - HALF_LENGTH, az - HALF_WIDTH);
+        if (edge < 0.88) c = INK;
+        if (edge > 0.76 && edge < 0.85) c = GOLD;
+        const speed = (ax + edge) % 2.1;
+        if (ax < HALF_LENGTH - 0.2 && edge > 0.16 && edge < 0.65 && speed < 0.86) {
+          c = speed < 0.26 ? HOME : speed > 0.43 ? BLUE : INK;
+        }
+      }
       // The keys, in the home side's colour.
       for (const side of [-1, 1]) {
         const base = side * HALF_LENGTH;
         const inKey = Math.abs(Z) <= KEY_HALF_WIDTH && side * (base - X) >= 0 && side * (base - X) <= KEY_LENGTH;
-        if (inKey) c = (row & 1) ? HOME : HOME_DARK;
+        if (inKey) {
+          const edge = Math.min(KEY_HALF_WIDTH - az, ax - (HALF_LENGTH - KEY_LENGTH));
+          c = (row & 1) ? HOME : HOME_DARK;
+          if (edge < 0.2) c = INK;
+          else if (edge < 0.27) c = GOLD;
+          // The short white rebound marks on each side of the lane.
+          if (az > KEY_HALF_WIDTH - 0.33 && Math.abs((ax - 8.6) % 1.2 - 0.42) < 0.06) c = CREAM;
+        }
       }
-      // The centre circle, filled.
-      const cr = Math.hypot(X, Z);
-      if (cr < 1.8) c = (row & 1) ? HOME : HOME_DARK;
       set(x, y, c);
     }
   }
@@ -368,17 +411,32 @@ function court() {
       const d = Math.hypot(X - ft, Z);
       return near(d - 1.8) && side * (X - ft) <= 0;
     });
-    // The three-point line: straight in the corners, then the arc.
-    line((X, Z) => {
-      const d = Math.hypot(X - rimX, Z);
-      const behind = side * (X - rimX);
-      if (Math.abs(Z) >= THREE_CORNER - lineW && Math.abs(Z) <= THREE_CORNER + lineW && side * (base - X) >= 0 && behind > -Math.sqrt(Math.max(0, THREE_RADIUS ** 2 - THREE_CORNER ** 2))) return true;
-      return near(d - THREE_RADIUS) && Math.abs(Z) <= THREE_CORNER;
-    });
+    // Only draw the three-point arc up to the baseline. This court's corner
+    // distance is greater than its arc radius, so the arc meets the line first.
+    line((X, Z) => side * (base - X) >= 0 && near(Math.hypot(X - rimX, Z) - THREE_RADIUS));
     // The restricted arc under the basket.
     line((X, Z) => near(Math.hypot(X - rimX, Z) - 1.25) && side * (X - rimX) <= 0);
   }
-  // The logo across centre court: BLOCK over JAM, in blocky letters.
+  // A ball with a double rim and three speed lines cut into the wood.
+  const crest = (f, color) => {
+    for (let y = h / 2 - 64; y < h / 2 + 64; y++) for (let x = w / 2 - 110; x < w / 2 + 110; x++) {
+      const dx = Math.abs(x - w / 2 + 0.5), dy = y - h / 2 + 0.5;
+      if (f(dx, dy, Math.hypot(dx, dy))) set(x, y, color);
+    }
+  };
+  for (let i = 0; i < 3; i++) {
+    const stripe = (x, y) => y >= -14 + i * 12 && y < -5 + i * 12 && x < 99 - i * 12 + (y + 14 - i * 12) * 0.8;
+    crest(stripe, i === 1 ? HOME : INK);
+  }
+  crest((x, y, r) => r < 60, INK);
+  crest((x, y, r) => r < 57, GOLD);
+  crest((x, y, r) => r < 54, INK);
+  crest((x, y, r) => r < 50, HOME_DARK);
+  crest((x, y, r) => r < 50 && y < 0, HOME);
+  crest((x, y, r) => r < 50 && (x < 1.5 || Math.abs(Math.hypot(x - 60, y) - 46) < 1.5), INK);
+  crest((x, y, r) => Math.abs(r - 1.8 * PX) < 1.2, CREAM);
+  // Slanted, raised letters on a navy sash.
+  crest((x, y) => Math.abs(y) < 17 && x + y * 0.18 < 70, INK);
   const word = (text, cy, scale, col, shadow) => {
     const cols = text.length * 6 - 1;
     const x0 = Math.round(w / 2 - (cols * scale) / 2);
@@ -389,15 +447,18 @@ function court() {
         [...rowS].forEach((p, gx) => {
           if (p !== '#') return;
           for (let sy = 0; sy < scale; sy++) for (let sx = 0; sx < scale; sx++) {
-            set(x0 + (i * 6 + gx) * scale + sx + 2, y0 + gy * scale + sy + 2, shadow);
-            set(x0 + (i * 6 + gx) * scale + sx, y0 + gy * scale + sy, col);
+            const Y = y0 + gy * scale + sy;
+            const X = x0 + (i * 6 + gx) * scale + sx - Math.round((Y - cy) / 5);
+            set(X + 1, Y + 2, shadow);
+            set(X, Y, col);
           }
         });
       });
     });
   };
-  word('BLOCK', h / 2 - 14, 4, LINE, hex('#1c1f2b'));
-  word('JAM', h / 2 + 16, 5, BLUE, hex('#1c1f2b'));
+  word('BLOCK', h / 2, 4, CREAM, BLUE);
+  crest((x, y) => y >= 15 && y < 50 && x < 51 - (y - 15) * 0.3, INK);
+  word('JAM', h / 2 + 30, 5, GOLD, HOME_DARK);
 
   // A plane, texture and all (its corners the texture's).
   const pos = [-L, 0, -Wd, L, 0, -Wd, L, 0, Wd, -L, 0, Wd];
@@ -420,21 +481,7 @@ function court() {
   });
 }
 
-/** A soft dark disc for the ball's shadow on the floor (radius 0.5: each screen scales it). */
-function shadow() {
-  const m = new Mesh({ dark: { rgb: '#1a120c', rough: 1 }, mid: { rgb: '#5a3a24', rough: 1 } });
-  const N = 20;
-  for (let k = 0; k < N; k++) {
-    const a0 = (k / N) * Math.PI * 2;
-    const a1 = ((k + 1) / N) * Math.PI * 2;
-    m.tri([0, 0, 0], [Math.cos(a1) * 0.32, 0, Math.sin(a1) * 0.32], [Math.cos(a0) * 0.32, 0, Math.sin(a0) * 0.32], 'dark', [0, 1, 0]);
-    m.quad([Math.cos(a0) * 0.32, 0, Math.sin(a0) * 0.32], [Math.cos(a1) * 0.32, 0, Math.sin(a1) * 0.32], [Math.cos(a1) * 0.5, 0, Math.sin(a1) * 0.5], [Math.cos(a0) * 0.5, 0, Math.sin(a0) * 0.5], [0, 1, 0], 'mid');
-  }
-  return m.glb('jam_shadow');
-}
-
 save('ball.glb', ball());
-save('shadow.glb', shadow());
 save('hoop.glb', hoop());
 save('net.glb', net());
 save('court.glb', court());

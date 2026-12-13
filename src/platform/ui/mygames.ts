@@ -1,3 +1,4 @@
+import { zipSync } from 'fflate';
 import { h } from './dom';
 import type { AdminView, ErrorIssueView, GameStats, MyGame, MyGames, StatsSpan } from '../package/link';
 
@@ -77,7 +78,13 @@ export class MyGamesPanel {
   private result = h('div.mygames-result');
   private drop = h('div.mygames-drop');
   private studio = h('div.mygames-drop-actions');
-  private asId = h('input.mygames-id', { type: 'text', placeholder: 'its id (optional)', maxlength: '32', spellcheck: false, autocomplete: 'off' }) as HTMLInputElement;
+  private asId = h('input.mygames-id', {
+    type: 'text',
+    placeholder: 'its id (optional)',
+    maxlength: '32',
+    spellcheck: false,
+    autocomplete: 'off',
+  }) as HTMLInputElement;
   private token = h('div.mygames-token');
   /** Before the upload area: why they can't upload, the terms to accept, what they use. */
   private gate = h('div.mygames-gate');
@@ -89,6 +96,16 @@ export class MyGamesPanel {
   /** What the admin tab has to say (a ban that didn't go). */
   private adminNote = h('div.mygames-result');
   private http = '';
+
+  /** Keep the canonical short URL on the public site. On a custom server
+   * use its connected origin only, never the current room, ticket or name. */
+  private playUrl(id: string, published?: string | null) {
+    const here = new URL(location.href);
+    const url = new URL('/', published || here.origin);
+    url.searchParams.set('game', id);
+    if (here.searchParams.has('server')) url.searchParams.set('server', new URL(this.http).origin.replace(/^http/, 'ws'));
+    return url.href;
+  }
   private busy = false;
   private data: MyGames | null = null;
   /** A game's link (`?game=<id>`) was followed: open it here. */
@@ -96,16 +113,27 @@ export class MyGamesPanel {
 
   constructor() {
     const close = h('button.profile-close', { onclick: () => this.close(), 'aria-label': 'Close' }, '×');
-    const folder = h('input', { type: 'file', webkitdirectory: true, multiple: true, hidden: true, onchange: () => void this.fromFiles(folder.files) }) as HTMLInputElement;
-    const zip = h('input', { type: 'file', accept: '.zip,application/zip', hidden: true, onchange: () => void this.fromFiles(zip.files) }) as HTMLInputElement;
+    const folder = h('input', {
+      type: 'file',
+      webkitdirectory: true,
+      multiple: true,
+      hidden: true,
+      onchange: () => void this.fromFiles(folder.files),
+    }) as HTMLInputElement;
+    const zip = h('input', {
+      type: 'file',
+      accept: '.zip,application/zip',
+      hidden: true,
+      onchange: () => void this.fromFiles(zip.files),
+    }) as HTMLInputElement;
     this.drop.append(
       h('div.mygames-drop-title', {}, "Drop a game's folder here"),
       h('div.mygames-drop-note', {}, 'Or a zip of it. It’s built, checked and hosted in seconds, not listed until you list it.'),
       h(
         'div.mygames-drop-actions',
         {},
-        h('button.mygames-button.primary', { onclick: () => (folder.value = '', folder.click()) }, 'Choose a folder'),
-        h('button.mygames-button', { onclick: () => (zip.value = '', zip.click()) }, 'Choose a zip'),
+        h('button.mygames-button.primary', { onclick: () => ((folder.value = ''), folder.click()) }, 'Choose a folder'),
+        h('button.mygames-button', { onclick: () => ((zip.value = ''), zip.click()) }, 'Choose a zip'),
         this.asId,
       ),
       folder,
@@ -122,9 +150,25 @@ export class MyGamesPanel {
       this.drop.classList.remove('over');
       void this.fromDrop((e as DragEvent).dataTransfer);
     });
-    this.mine.append(this.gate, this.drop, this.result, this.list, h('section.mygames-cli', {}, h('div.mygames-section', {}, 'From the command line'), this.token));
+    this.mine.append(
+      this.gate,
+      this.drop,
+      this.result,
+      this.list,
+      h('section.mygames-cli', {}, h('div.mygames-section', {}, 'From the command line'), this.token),
+    );
     this.panel.append(
-      h('header.profile-head', {}, h('div.profile-who', {}, h('div.profile-name', {}, 'Your games'), h('div.profile-sub', {}, 'Games you host on Blockyard, built from their folders: no deploy needed')), close),
+      h(
+        'header.profile-head',
+        {},
+        h(
+          'div.profile-who',
+          {},
+          h('div.profile-name', {}, 'Your games'),
+          h('div.profile-sub', {}, 'Games you host on Blockyard, built from their folders: no deploy needed'),
+        ),
+        close,
+      ),
       this.tabs,
       this.mine,
       this.adminView,
@@ -165,7 +209,9 @@ export class MyGamesPanel {
   private async refresh() {
     const r = await fetch(`${this.http}/g/mine`, { credentials: 'include' }).catch(() => null);
     if (!r?.ok) {
-      this.list.replaceChildren(h('div.mygames-empty', {}, r?.status === 401 ? 'Sign in to see your games.' : "Couldn't reach the game server."));
+      this.list.replaceChildren(
+        h('div.mygames-empty', {}, r?.status === 401 ? 'Sign in to see your games.' : "Couldn't reach the game server."),
+      );
       return;
     }
     this.data = (await r.json()) as MyGames;
@@ -200,7 +246,12 @@ export class MyGamesPanel {
           'div.mygames-terms',
           {},
           h('div.mygames-drop-title', {}, 'Before your first upload'),
-          h('div.mygames-drop-note', {}, 'Your game must be yours to share (no real brands or characters), nothing hateful, sexual or illegal, and no trying to break out of where games run. ', h('a', { href: d.terms.url, target: '_blank', rel: 'noopener' }, 'Read the upload terms')),
+          h(
+            'div.mygames-drop-note',
+            {},
+            'Your game must be yours to share (no real brands or characters), nothing hateful, sexual or illegal, and no trying to break out of where games run. ',
+            h('a', { href: d.terms.url, target: '_blank', rel: 'noopener' }, 'Read the upload terms'),
+          ),
           h('div.mygames-drop-actions', {}, accept),
         ),
       );
@@ -208,7 +259,13 @@ export class MyGamesPanel {
     }
     if (d.limits) {
       const l = d.limits;
-      this.gate.append(h('div.mygames-dim', {}, `${l.usedGames} of ${l.games} games · ${Math.round(l.usedBytes / 1024 / 1024)} MB of ${Math.round(l.bytes / 1024 / 1024)} MB`));
+      this.gate.append(
+        h(
+          'div.mygames-dim',
+          {},
+          `${l.usedGames} of ${l.games} games · ${Math.round(l.usedBytes / 1024 / 1024)} MB of ${Math.round(l.bytes / 1024 / 1024)} MB`,
+        ),
+      );
     }
   }
 
@@ -218,7 +275,10 @@ export class MyGamesPanel {
       this.list.replaceChildren(h('div.mygames-empty', {}, 'No games yet: drop one above.'));
       return;
     }
-    this.list.replaceChildren(h('div.mygames-section', {}, games.length === 1 ? 'One game' : `${games.length} games`), ...games.map((g) => this.card(g)));
+    this.list.replaceChildren(
+      h('div.mygames-section', {}, games.length === 1 ? 'One game' : `${games.length} games`),
+      ...games.map((g) => this.card(g)),
+    );
   }
 
   private card(g: MyGame): HTMLElement {
@@ -227,23 +287,47 @@ export class MyGamesPanel {
     if (g.cover) cover.style.backgroundImage = `url("${g.cover}")`;
     const state = gameState(g);
     const current = g.versions.find((v) => v.version === g.current);
-    const open = h('a.mygames-button', { href: g.play ?? `?game=${g.id}`, onclick: (e: MouseEvent) => (e.preventDefault(), this.close(), this.onOpen?.(g.id)) }, 'Play');
-    const list = g.home === 'approved' ? null : h('button.mygames-button', { onclick: () => void this.change(g.id, { listed: !g.listed }) }, g.listed ? 'Take out of the directory' : 'Put in the directory');
+    const href = this.playUrl(g.id, g.play);
+    const open = h(
+      'a.mygames-button',
+      { href, onclick: (e: MouseEvent) => (e.preventDefault(), this.close(), this.onOpen?.(g.id)) },
+      'Play',
+    );
+    const list =
+      g.home === 'approved'
+        ? null
+        : h(
+            'button.mygames-button',
+            { onclick: () => void this.change(g.id, { listed: !g.listed }) },
+            g.listed ? 'Take out of the directory' : 'Put in the directory',
+          );
     const home =
       g.home === 'asked'
         ? h('button.mygames-button', { onclick: () => void this.change(g.id, { home: 'withdraw' }) }, 'Stop asking for the home page')
         : g.home === 'approved'
           ? null
-          : h('button.mygames-button', { onclick: () => void this.change(g.id, { home: 'ask' }) }, g.home === 'declined' ? 'Ask for the home page again' : 'Ask for the home page');
+          : h(
+              'button.mygames-button',
+              { onclick: () => void this.change(g.id, { home: 'ask' }) },
+              g.home === 'declined' ? 'Ask for the home page again' : 'Ask for the home page',
+            );
     const host = hosted
       ? h('button.mygames-button.danger', { onclick: () => void this.change(g.id, { current: null }) }, 'Stop hosting')
-      : h('button.mygames-button', { onclick: () => void this.change(g.id, { current: g.versions[0]?.version }) }, 'Host the newest version');
+      : h(
+          'button.mygames-button',
+          { onclick: () => void this.change(g.id, { current: g.versions[0]?.version }) },
+          'Host the newest version',
+        );
     const copy = h('button.mygames-button', {}, 'Copy link') as HTMLButtonElement;
-    copy.onclick = () => {
-      void navigator.clipboard?.writeText(g.play ?? `${location.origin}/?game=${g.id}`).then(() => {
+    copy.onclick = async () => {
+      const copied = await navigator.clipboard?.writeText(href).then(
+        () => true,
+        () => false,
+      );
+      if (copied) {
         copy.textContent = 'Copied';
         window.setTimeout(() => (copy.textContent = 'Copy link'), 1500);
-      });
+      } else window.prompt('Copy the game link', href);
     };
     const versions = h(
       'details.mygames-versions',
@@ -255,17 +339,31 @@ export class MyGamesPanel {
           {},
           h('code', {}, v.version),
           h('span.mygames-dim', {}, `${v.title} · ${ago(v.built)} by ${v.by}`),
-          v.version === g.current ? h('span.mygames-tag', {}, 'current') : h('button.mygames-button.small', { onclick: () => void this.change(g.id, { current: v.version }) }, 'Make current'),
+          v.version === g.current
+            ? h('span.mygames-tag', {}, 'current')
+            : h('button.mygames-button.small', { onclick: () => void this.change(g.id, { current: v.version }) }, 'Make current'),
         ),
       ),
     );
-    const owner = h('input.mygames-id', { type: 'text', placeholder: 'a player’s name', maxlength: '20', spellcheck: false }) as HTMLInputElement;
+    const owner = h('input.mygames-id', {
+      type: 'text',
+      placeholder: 'a player’s name',
+      maxlength: '20',
+      spellcheck: false,
+    }) as HTMLInputElement;
     const owners = h(
       'details.mygames-versions',
       {},
       h('summary', {}, `Owners (${g.owners.length})`),
       ...g.owners.map((o) =>
-        h('div.mygames-version', {}, h('span', {}, o.name), g.owners.length > 1 ? h('button.mygames-button.small', { onclick: () => void this.change(g.id, { removeOwner: o.id }) }, 'Remove') : h('span.mygames-dim', {}, 'the only owner')),
+        h(
+          'div.mygames-version',
+          {},
+          h('span', {}, o.name),
+          g.owners.length > 1
+            ? h('button.mygames-button.small', { onclick: () => void this.change(g.id, { removeOwner: o.id }) }, 'Remove')
+            : h('span.mygames-dim', {}, 'the only owner'),
+        ),
       ),
       h(
         'form.mygames-version',
@@ -291,9 +389,53 @@ export class MyGamesPanel {
         h('div.mygames-sub', {}, h('code', {}, g.id), current ? ` · version ${current.version}, ${ago(current.built)}` : ''),
       ),
       g.broken && hosted ? this.brokenNote(g) : null,
-      g.home === 'declined' ? h('div.mygames-dim', {}, 'Not taken for the home page this time: it stays in the directory if you put it there.') : g.home === 'asked' ? h('div.mygames-dim', {}, 'Asked for the home page: an admin will have a look.') : null,
-      h('div.mygames-actions', {}, hosted && !g.broken ? open : null, hosted ? copy : null, hosted ? list : null, hosted && !g.broken ? home : null, host),
+      g.home === 'declined'
+        ? h('div.mygames-dim', {}, 'Not taken for the home page this time: it stays in the directory if you put it there.')
+        : g.home === 'asked'
+          ? h('div.mygames-dim', {}, 'Asked for the home page: an admin will have a look.')
+          : null,
+      h(
+        'div.mygames-actions',
+        {},
+        hosted && !g.broken ? open : null,
+        hosted ? copy : null,
+        hosted ? list : null,
+        hosted && !g.broken ? home : null,
+        host,
+      ),
       g.stats ? statsView(g.stats) : null,
+      g.owners.some((p) => p.id === this.data?.account?.id)
+        ? h(
+            'button.mygames-button',
+            {
+              onclick: async () => {
+                const { openAnalytics } = await import('./analytics');
+                if (!this.open) return;
+                await openAnalytics(this.root, async () => {
+                  const r = await fetch(this.http + '/g/' + g.id + '/analytics', {
+                    credentials: 'include',
+                    signal: AbortSignal.timeout(10000),
+                  });
+                  if (!r.ok) throw Error('Unable to open this game report. Check that you still own the game.');
+                  return r.json();
+                });
+              },
+            },
+            'Game analytics',
+          )
+        : null,
+      hosted && !g.broken && g.owners.some((p) => p.id === this.data?.account?.id)
+        ? h(
+            'button.mygames-button',
+            {
+              onclick: async () => {
+                const { remixSettings } = await import('../studio/remix');
+                if (this.open) remixSettings(this.http, g.id, () => void this.refresh());
+              },
+            },
+            'Remix settings',
+          )
+        : null,
       versions,
       owners,
       g.errors ? this.errorList(g) : null,
@@ -328,10 +470,23 @@ export class MyGamesPanel {
         'summary',
         {},
         h('span.mygames-issue-message', {}, i.message),
-        h('span.mygames-dim', {}, ` · ${where}${i.game ? ` · ${i.game}` : ''} · ${i.count === 1 ? 'once' : `${i.count} times`}, last ${ago(i.last.replace(' ', 'T') + 'Z')}`),
+        h(
+          'span.mygames-dim',
+          {},
+          ` · ${where}${i.game ? ` · ${i.game}` : ''} · ${i.count === 1 ? 'once' : `${i.count} times`}, last ${ago(i.last.replace(' ', 'T') + 'Z')}`,
+        ),
       ),
       h('pre.mygames-pre.mygames-stack', {}, i.stack || '(no stack)'),
-      Object.keys(i.context).length ? h('div.mygames-dim', {}, Object.entries(i.context).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(' · ')) : null,
+      Object.keys(i.context).length
+        ? h(
+            'div.mygames-dim',
+            {},
+            Object.entries(i.context)
+              .filter(([, v]) => v)
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(' · '),
+          )
+        : null,
       h('div.mygames-actions', {}, done),
     );
   }
@@ -342,13 +497,17 @@ export class MyGamesPanel {
     const ask = () => {
       box.replaceChildren(
         h('span.mygames-dim', {}, `Delete ${g.title} for good? Its versions and files go; it can't be undone.`),
-        h('button.mygames-button.small.danger', {
-          onclick: async () => {
-            const r = await fetch(`${this.http}/g/${g.id}?forever=1`, { method: 'DELETE', credentials: 'include' }).catch(() => null);
-            if (!r?.ok) this.say('error', "Couldn't delete it");
-            await this.refresh();
+        h(
+          'button.mygames-button.small.danger',
+          {
+            onclick: async () => {
+              const r = await fetch(`${this.http}/g/${g.id}?forever=1`, { method: 'DELETE', credentials: 'include' }).catch(() => null);
+              if (!r?.ok) this.say('error', "Couldn't delete it");
+              await this.refresh();
+            },
           },
-        }, 'Delete for good'),
+          'Delete for good',
+        ),
         h('button.mygames-button.small', { onclick: () => reset() }, 'Keep it'),
       );
     };
@@ -368,7 +527,11 @@ export class MyGamesPanel {
     return h(
       'div.mygames-result.error',
       {},
-      h('div', {}, `It stopped passing its smoke test after an update to Blockyard (${ago(g.broken!.at)}), so it isn't played or listed. Upload a fixed version, or check again after the next update.`),
+      h(
+        'div',
+        {},
+        `It stopped passing its smoke test after an update to Blockyard (${ago(g.broken!.at)}), so it isn't played or listed. Upload a fixed version, or check again after the next update.`,
+      ),
       h('ul.mygames-problems', {}, ...g.broken!.errors.slice(0, 3).map((e) => h('li', {}, e.split('\n').slice(0, 4).join('\n')))),
       h('div.mygames-actions', {}, again),
     );
@@ -380,20 +543,27 @@ export class MyGamesPanel {
     this.tabs.classList.toggle('hidden', !admin);
     if (!admin) this.tab = 'mine';
     const tab = (id: 'mine' | 'admin', label: string) =>
-      h(`button.mygames-tabbutton${this.tab === id ? '.on' : ''}`, {
-        onclick: () => {
-          this.tab = id;
-          this.renderTabs();
-          if (id === 'admin') void this.refreshAdmin();
+      h(
+        `button.mygames-tabbutton${this.tab === id ? '.on' : ''}`,
+        {
+          onclick: () => {
+            this.tab = id;
+            this.renderTabs();
+            if (id === 'admin') void this.refreshAdmin();
+          },
         },
-      }, label);
+        label,
+      );
     this.tabs.replaceChildren(tab('mine', 'Your games'), tab('admin', 'Admin'));
     this.mine.classList.toggle('hidden', this.tab !== 'mine');
     this.adminView.classList.toggle('hidden', this.tab !== 'admin');
   }
 
   private async refreshAdmin() {
-    const [r, e] = await Promise.all([fetch(`${this.http}/admin`, { credentials: 'include' }).catch(() => null), fetch(`${this.http}/admin/errors`, { credentials: 'include' }).catch(() => null)]);
+    const [r, e] = await Promise.all([
+      fetch(`${this.http}/admin`, { credentials: 'include' }).catch(() => null),
+      fetch(`${this.http}/admin/errors`, { credentials: 'include' }).catch(() => null),
+    ]);
     if (!r?.ok) {
       this.adminView.replaceChildren(h('div.mygames-empty', {}, "Couldn't load the admin view."));
       return;
@@ -405,18 +575,74 @@ export class MyGamesPanel {
   /** Everything an admin manages: requests for the home page, reports, every game, bans, what happened lately. */
   private renderAdmin(v: AdminView, issues: ErrorIssueView[] = []) {
     const act = (label: string, run: () => Promise<unknown>, danger = false) =>
-      h(`button.mygames-button.small${danger ? '.danger' : ''}`, {
-        onclick: async () => {
-          await run();
-          await this.refreshAdmin();
+      h(
+        `button.mygames-button.small${danger ? '.danger' : ''}`,
+        {
+          onclick: async () => {
+            await run();
+            await this.refreshAdmin();
+          },
         },
-      }, label);
+        label,
+      );
     const manage = (id: string, change: Record<string, unknown>) => this.post(`/g/${id}/manage`, change);
-    const play = (id: string) => h('a.mygames-button.small', { href: `?game=${id}`, onclick: (e: MouseEvent) => (e.preventDefault(), this.close(), this.onOpen?.(id)) }, 'Play');
-    const section = (title: string, rows: HTMLElement[], empty: string) => h('section.mygames-admin', {}, h('div.mygames-section', {}, title), ...(rows.length ? rows : [h('div.mygames-dim', {}, empty)]));
+    const play = (id: string) =>
+      h(
+        'a.mygames-button.small',
+        { href: this.playUrl(id), onclick: (e: MouseEvent) => (e.preventDefault(), this.close(), this.onOpen?.(id)) },
+        'Play',
+      );
+    const section = (title: string, rows: HTMLElement[], empty: string) =>
+      h('section.mygames-admin', {}, h('div.mygames-section', {}, title), ...(rows.length ? rows : [h('div.mygames-dim', {}, empty)]));
     const asked = v.games.filter((g) => g.home === 'asked');
-    const row = (main: (Node | string)[], ...actions: (HTMLElement | null)[]) => h('div.mygames-row', {}, h('div.mygames-row-main', {}, ...main), h('div.mygames-row-actions', {}, ...actions));
-    const gameLine = (g: MyGame) => [h('strong', {}, g.title), ' ', h('code', {}, g.id), h('span.mygames-dim', {}, ` · by ${g.owners.map((o) => o.name).join(', ')}`)];
+    const packs = v.packs ?? { reports: [], removed: [] };
+    const moderate = (listing: string, version: string, suspend: boolean) =>
+      act(
+        suspend ? 'Suspend listing' : 'Lift suspension',
+        async () => {
+          if (
+            !confirm(
+              suspend
+                ? 'Hide this listing and pause all downloads, including acquired releases?'
+                : 'Let the creator share this pack again? It will stay hidden until they do.',
+            )
+          )
+            return;
+          const r = await this.post(`/admin/packs/${listing}/${version}/${suspend ? 'suspend' : 'restore'}`, {});
+          if (!r.ok) alert(r.error ?? 'Refresh and review the current listing.');
+        },
+        suspend,
+      );
+    const reportImage = (id: number) => {
+      const details = h<'details'>('details', {}, h('summary', {}, 'Preview reported release'));
+      const art = h('div.mygames-dim');
+      details.append(art);
+      details.ontoggle = async () => {
+        if (!details.open || art.hasChildNodes()) return;
+        art.textContent = 'Loading…';
+        try {
+          const result = await fetch(`${this.http}/admin/pack-reports/${id}`, { credentials: 'include' });
+          if (!result.ok) throw Error();
+          const { image } = await result.json();
+          if (!image) art.textContent = 'The creator did not supply a cover.';
+          else
+            art.replaceChildren(
+              h('img', { src: 'data:image/png;base64,' + image, alt: 'Pack preview', style: { width: '100%', maxWidth: '410px' } }),
+            );
+        } catch {
+          art.textContent = 'Preview unavailable.';
+        }
+      };
+      return details;
+    };
+    const row = (main: (Node | string)[], ...actions: (HTMLElement | null)[]) =>
+      h('div.mygames-row', {}, h('div.mygames-row-main', {}, ...main), h('div.mygames-row-actions', {}, ...actions));
+    const gameLine = (g: MyGame) => [
+      h('strong', {}, g.title),
+      ' ',
+      h('code', {}, g.id),
+      h('span.mygames-dim', {}, ` · by ${g.owners.map((o) => o.name).join(', ')}`),
+    ];
     // Bans: by name.
     const who = h('input.mygames-id', { type: 'text', placeholder: 'a player’s name', maxlength: '20' }) as HTMLInputElement;
     const why = h('input.mygames-id', { type: 'text', placeholder: 'why (for the record)', maxlength: '200' }) as HTMLInputElement;
@@ -427,7 +653,12 @@ export class MyGamesPanel {
         onsubmit: async (e: SubmitEvent) => {
           e.preventDefault();
           if (!who.value.trim()) return;
-          const r = await this.post('/admin/bans', { account: who.value.trim(), banned: true, reason: why.value.trim(), unhost: unhost.checked });
+          const r = await this.post('/admin/bans', {
+            account: who.value.trim(),
+            banned: true,
+            reason: why.value.trim(),
+            unhost: unhost.checked,
+          });
           await this.refreshAdmin();
           this.adminNote.className = r.ok ? 'mygames-result' : 'mygames-result error';
           this.adminNote.textContent = r.ok ? '' : (r.error ?? "Couldn't ban them");
@@ -442,14 +673,25 @@ export class MyGamesPanel {
       this.adminNote,
       section(
         'Asking for the home page',
-        asked.map((g) => row(gameLine(g), play(g.id), act('Approve', () => manage(g.id, { home: 'approve' })), act('Decline', () => manage(g.id, { home: 'decline' }), true))),
+        asked.map((g) =>
+          row(
+            gameLine(g),
+            play(g.id),
+            act('Approve', () => manage(g.id, { home: 'approve' })),
+            act('Decline', () => manage(g.id, { home: 'decline' }), true),
+          ),
+        ),
         'Nobody is asking.',
       ),
       section(
         `Reports (${v.reports.length})`,
         v.reports.map((r) =>
           row(
-            [h('code', {}, r.game), h('span', {}, ` “${r.reason}”`), h('span.mygames-dim', {}, ` · ${r.name ?? 'a guest'}, ${ago(r.at.replace(' ', 'T') + 'Z')}`)],
+            [
+              h('code', {}, r.game),
+              h('span', {}, ` “${r.reason}”`),
+              h('span.mygames-dim', {}, ` · ${r.name ?? 'a guest'}, ${ago(r.at.replace(' ', 'T') + 'Z')}`),
+            ],
             play(r.game),
             act('Resolve', () => this.post(`/admin/reports/${r.id}`, {})),
             v.games.find((g) => g.id === r.game)?.current ? act('Stop hosting', () => manage(r.game, { current: null }), true) : null,
@@ -457,7 +699,39 @@ export class MyGamesPanel {
         ),
         'No reports waiting.',
       ),
-      section(`Errors (${issues.length})`, issues.slice(0, 60).map((i) => this.issue(i, () => this.post(`/admin/errors/${i.id}`, {}).then(() => this.refreshAdmin()))), 'No errors. Nice.'),
+      section(
+        `Asset reports (${packs.reports.length})`,
+        packs.reports.map((r) =>
+          row(
+            [
+              h('strong', {}, `${r.name} v${r.number} · ${r.creator}`),
+              h('div.mygames-dim', {}, r.description),
+              h('div', {}, `“${r.reason}” · ${r.reporter}, ${ago(new Date(r.at).toISOString())}`),
+              ...(r.version === r.latest ? [] : [h('div.mygames-dim', {}, 'Updated since this report. Suspension affects every version.')]),
+              reportImage(r.id),
+            ],
+            act('Resolve', () => this.post(`/admin/pack-reports/${r.id}`, {})),
+            r.suspended ? null : moderate(r.listing, r.latest, true),
+          ),
+        ),
+        'No asset reports waiting.',
+      ),
+      ...(packs.removed.length
+        ? [
+            section(
+              'Suspended packs',
+              packs.removed.map((r) =>
+                row([h('strong', {}, `${r.name} v${r.number} · ${r.creator}`)], moderate(r.listing, r.version, false)),
+              ),
+              '',
+            ),
+          ]
+        : []),
+      section(
+        `Errors (${issues.length})`,
+        issues.slice(0, 60).map((i) => this.issue(i, () => this.post(`/admin/errors/${i.id}`, {}).then(() => this.refreshAdmin()))),
+        'No errors. Nice.',
+      ),
       section(
         'Plays, the last 7 days',
         v.stats.map((st) =>
@@ -465,7 +739,11 @@ export class MyGamesPanel {
             h('strong', {}, st.title ?? st.game),
             ' ',
             h('code', {}, st.game),
-            h('span.mygames-dim', {}, ` · ${st.week.plays} ${st.week.plays === 1 ? 'play' : 'plays'}, ${st.week.players} signed in${st.week.guests ? ` + ${st.week.guests} as guests` : ''}, ${playTime(st.week.minutes)} · ${st.plays.toLocaleString()} ever`),
+            h(
+              'span.mygames-dim',
+              {},
+              ` · ${st.week.plays} ${st.week.plays === 1 ? 'play' : 'plays'}, ${st.week.players} signed in${st.week.guests ? ` + ${st.week.guests} as guests` : ''}, ${playTime(st.week.minutes)} · ${st.plays.toLocaleString()} ever`,
+            ),
           ]),
         ),
         'Nothing played yet.',
@@ -474,23 +752,55 @@ export class MyGamesPanel {
         `Every game (${v.games.length})`,
         v.games.map((g) =>
           row(
-            [...gameLine(g), h(`span.mygames-state.${stateClass(g)}`, {}, gameState(g)), g.reports ? h('span.mygames-state.broken', {}, `${g.reports} reported`) : ''],
+            [
+              ...gameLine(g),
+              h(`span.mygames-state.${stateClass(g)}`, {}, gameState(g)),
+              g.reports ? h('span.mygames-state.broken', {}, `${g.reports} reported`) : '',
+            ],
             g.current && !g.broken ? play(g.id) : null,
             g.home === 'approved' ? act('Take off the home page', () => manage(g.id, { home: 'remove' })) : null,
             g.listed && g.home !== 'approved' ? act('Take out of the directory', () => manage(g.id, { listed: false })) : null,
-            g.current ? act('Stop hosting', () => manage(g.id, { current: null }), true) : g.versions[0] ? act('Host the newest', () => manage(g.id, { current: g.versions[0].version })) : null,
+            g.current
+              ? act('Stop hosting', () => manage(g.id, { current: null }), true)
+              : g.versions[0]
+                ? act('Host the newest', () => manage(g.id, { current: g.versions[0].version }))
+                : null,
           ),
         ),
         'No games uploaded yet.',
       ),
       section(
         'Bans',
-        [banForm, ...v.bans.map((b) => row([h('strong', {}, b.name), h('span.mygames-dim', {}, ` · ${b.reason || 'no reason given'}, ${ago(b.at.replace(' ', 'T') + 'Z')}`)], act('Unban', () => this.post('/admin/bans', { account: b.account, banned: false }))))],
+        [
+          banForm,
+          ...v.bans.map((b) =>
+            row(
+              [
+                h('strong', {}, b.name),
+                h('span.mygames-dim', {}, ` · ${b.reason || 'no reason given'}, ${ago(b.at.replace(' ', 'T') + 'Z')}`),
+              ],
+              act('Unban', () => this.post('/admin/bans', { account: b.account, banned: false })),
+            ),
+          ),
+        ],
         '',
       ),
       section(
         'Lately',
-        v.activity.slice(0, 60).map((a) => h('div.mygames-activity', {}, h('span.mygames-dim', {}, ago(a.at)), ' ', h('strong', {}, a.by), a.game ? ' · ' : '', a.game ? h('code', {}, a.game) : null, ` · ${a.text}`)),
+        v.activity
+          .slice(0, 60)
+          .map((a) =>
+            h(
+              'div.mygames-activity',
+              {},
+              h('span.mygames-dim', {}, ago(a.at)),
+              ' ',
+              h('strong', {}, a.by),
+              a.game ? ' · ' : '',
+              a.game ? h('code', {}, a.game) : null,
+              ` · ${a.text}`,
+            ),
+          ),
         'Nothing yet.',
       ),
     );
@@ -498,14 +808,24 @@ export class MyGamesPanel {
 
   /** POST JSON to the game server, with the player's sign-in: whether it went, and why not. */
   private async post(path: string, body: unknown): Promise<{ ok: boolean; error?: string }> {
-    const r = await fetch(`${this.http}${path}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    const r = await fetch(`${this.http}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => null);
     const said = (await r?.json().catch(() => ({}))) as { error?: string } | undefined;
     return { ok: !!r?.ok, error: said?.error };
   }
 
   /** Change one of their games (`POST /g/<id>/manage`), then show it as it is. */
   private async change(id: string, change: Record<string, unknown>) {
-    const r = await fetch(`${this.http}/g/${id}/manage`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) }).catch(() => null);
+    const r = await fetch(`${this.http}/g/${id}/manage`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(change),
+    }).catch(() => null);
     const body = (await r?.json().catch(() => ({}))) as { error?: string } | undefined;
     if (!r?.ok) this.say('error', body?.error ?? "That didn't work");
     else this.result.replaceChildren();
@@ -515,7 +835,8 @@ export class MyGamesPanel {
   /** The files chosen: a folder's (zipped here first) or a zip. */
   private async fromFiles(list: FileList | null) {
     const files = [...(list ?? [])];
-    if (files.length === 1 && /\.zip$/i.test(files[0].name)) return this.upload(new Uint8Array(await files[0].arrayBuffer()), files[0].name);
+    if (files.length === 1 && /\.zip$/i.test(files[0].name))
+      return this.upload(new Uint8Array(await files[0].arrayBuffer()), files[0].name);
     if (!files.length) return;
     const entries: [string, File][] = files.map((f) => [f.webkitRelativePath || f.name, f]);
     await this.uploadFolder(entries, entries[0][0].split('/')[0]);
@@ -537,7 +858,6 @@ export class MyGamesPanel {
     const kept = files.filter(([path]) => !SKIPPED(path));
     if (!kept.length) return this.say('error', 'That folder is empty');
     this.say('busy', `Packing ${name} (${kept.length} files)…`);
-    const { zipSync } = await import('fflate');
     const zipped: Record<string, Uint8Array> = {};
     for (const [path, file] of kept) zipped[path] = new Uint8Array(await file.arrayBuffer());
     await this.upload(zipSync(zipped, { level: 6 }), name);
@@ -551,15 +871,34 @@ export class MyGamesPanel {
     this.say('busy', `Uploading ${name} (${Math.max(1, Math.round(zip.length / 1024))} KB): building and checking it…`);
     try {
       const id = this.asId.value.trim();
-      const r = await fetch(`${this.http}/g${id ? `?id=${encodeURIComponent(id)}` : ''}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/zip' }, body: zip as BodyInit });
-      const body = (await r.json().catch(() => ({ error: `${r.status} ${r.statusText}` }))) as { id?: string; version?: string; ms?: number; error?: string; problems?: string[] };
+      const r = await fetch(`${this.http}/g${id ? `?id=${encodeURIComponent(id)}` : ''}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/zip' },
+        body: zip as BodyInit,
+      });
+      const body = (await r.json().catch(() => ({ error: `${r.status} ${r.statusText}` }))) as {
+        id?: string;
+        version?: string;
+        ms?: number;
+        error?: string;
+        problems?: string[];
+      };
       if (!r.ok) {
         this.say('error', body.error ?? "It couldn't be hosted", body.problems);
         return;
       }
-      const play = h('a', { href: `?game=${body.id}`, onclick: (e: MouseEvent) => (e.preventDefault(), this.close(), this.onOpen?.(body.id!)) }, 'Play it');
+      const play = h(
+        'a',
+        { href: this.playUrl(body.id!), onclick: (e: MouseEvent) => (e.preventDefault(), this.close(), this.onOpen?.(body.id!)) },
+        'Play it',
+      );
       this.result.className = 'mygames-result ok';
-      this.result.replaceChildren(h('strong', {}, `${body.id} is up`), ` · version ${body.version}, built and checked in ${((body.ms ?? 0) / 1000).toFixed(1)} s · `, play);
+      this.result.replaceChildren(
+        h('strong', {}, `${body.id} is up`),
+        ` · version ${body.version}, built and checked in ${((body.ms ?? 0) / 1000).toFixed(1)} s · `,
+        play,
+      );
       await this.refresh();
     } catch (err) {
       this.say('error', `The upload failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -571,7 +910,10 @@ export class MyGamesPanel {
 
   private say(kind: 'busy' | 'error', text: string, problems?: string[]) {
     this.result.className = `mygames-result ${kind}`;
-    this.result.replaceChildren(h('div', {}, text), ...(problems?.length ? [h('ul.mygames-problems', {}, ...problems.map((p) => h('li', {}, p)))] : []));
+    this.result.replaceChildren(
+      h('div', {}, text),
+      ...(problems?.length ? [h('ul.mygames-problems', {}, ...problems.map((p) => h('li', {}, p)))] : []),
+    );
   }
 
   private renderToken() {
@@ -585,10 +927,17 @@ export class MyGamesPanel {
       }
       this.token.replaceChildren(
         h('div.mygames-dim', {}, 'Your token, shown this once. Keep it to yourself; then, in the repo:'),
-        h('pre.mygames-pre', {}, `npm run game -- token ${body.token} --server ${this.http}\nnpm run game -- push src/games/<your game> --server ${this.http}`),
+        h(
+          'pre.mygames-pre',
+          {},
+          `npm run game -- token ${body.token} --server ${this.http}\nnpm run game -- push src/games/<your game> --server ${this.http}`,
+        ),
       );
     };
-    this.token.replaceChildren(h('div.mygames-dim', {}, 'Push a game from your machine with npm run game -- push. It needs an upload token:'), make);
+    this.token.replaceChildren(
+      h('div.mygames-dim', {}, 'Push a game from your machine with npm run game -- push. It needs an upload token:'),
+      make,
+    );
   }
 }
 

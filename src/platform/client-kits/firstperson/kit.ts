@@ -1,9 +1,12 @@
 import type { HoldSpec, HoldStyle, ViewAnimation } from '@platform';
-import type { Client, ClientEvent, ClientKit, HeldItem, HumanoidViewArms, Node, ViewArm } from '@platform/client';
+import type { Client, ClientEvent, ClientKit, HeldItem, HumanoidViewArms, Node, ViewArm, ViewModel } from '@platform/client';
+import { HandAttachment } from './attachment';
+import { restsOnPalm } from '@platform/client';
 import { Euler, MathUtils, Quat, Vec3 } from '@platform/client/math';
 import type { BowOwn, ConsumableOwn, MeleeOwn } from '@platform/items';
-import { BUILTIN, compile, eatPose, pyr, type Anim, type Motion } from './anims';
+import { BUILTIN, REACH, compile, eatPose, pyr, type Anim, type Motion } from './anims';
 import { ARM_FIT, fitArms, placeBent, placePalm, placeStraight, upperFor, wristFor, type ArmFit } from './arms';
+import { Carry } from './carry';
 import { HandGait, palmScale, palmSize } from './gait';
 import { gunPoints, isCompact, sameSpec, type GunPoints } from './points';
 import {
@@ -63,8 +66,10 @@ export const KIND_STYLES: Readonly<Record<string, HoldStyle>> = { melee: 'sword'
 export interface FirstPersonOptions {
   /** The style items of a kind are held in when their hold doesn't say, over `KIND_STYLES`: a game's own kinds (`{ grapple: 'gun' }`). */
   styles?: Record<string, HoldStyle>;
-  /** Show both free hands in first person. Items with authored grips keep their own pose. */
+  /** Draw the free hand alongside the active one. 'single' leaves more room for custom HUDs. Two-handed holds always use both. */
   hands?: 'both' | 'single';
+  /** Show a prize on an empty palm during `player.viewModel.play('reward')`. +Y up, bottom at the origin. */
+  reward?: { model: ViewModel; scale?: number; pivot?: [number, number, number] };
 }
 
 const _v = new Vec3();
@@ -74,19 +79,28 @@ const _qb = new Quat();
 const _fa = new Vec3();
 const _fb = new Vec3();
 const _fc = new Vec3();
-const _turn = new Euler();
+const _bite = new Euler();
 
 export class FirstPersonKit implements ClientKit {
   readonly name = 'firstPerson';
   /** The style each kind of item is held in when its hold doesn't say (`KIND_STYLES`, and a game's own kinds). */
   readonly styles: Readonly<Record<string, HoldStyle>>;
 
-  private readonly gait?: HandGait;
+  private readonly both: boolean;
+  private readonly gait = new HandGait();
   private freeArm!: Node;
+  private relaxedLeft = 0;
+  private tuck = 1;
+  private readonly carry = new Carry();
+  private readonly reward?: HandAttachment;
 
   constructor(opts: FirstPersonOptions = {}) {
-    if (opts.hands === 'both') this.gait = new HandGait();
+    this.both = opts.hands !== 'single';
     this.styles = { ...KIND_STYLES, ...opts.styles };
+    if (opts.reward) {
+      const { model, scale = .47, pivot } = opts.reward;
+      this.reward = new HandAttachment(model, { scale, pivot, mount: 'support', angle: [2, -14, 0] });
+    }
   }
 
   /** Debug: slow motion (0 freezes it). */
@@ -126,6 +140,7 @@ export class FirstPersonKit implements ClientKit {
     pivot: new Vec3(), rot: new Quat(), offset: new Vec3(), wrist: new Quat(), curl: 0,
     left: { offset: new Vec3(), rot: new Quat(), curl: 0 },
   };
+  private nextLeft = false;
   private fadeFrom = { pos: new Vec3(), rot: new Quat(), wrist: new Quat() };
   private fadeT = 1;
   /** A pose held (`pose`: a guard up), how far it's eased in (0..1), whether it's wanted, and how fast it eases. */
@@ -192,15 +207,15 @@ export class FirstPersonKit implements ClientKit {
 
   setup(client: Client) {
     this.client = client;
+    this.armsVersion = -1;
+    this.tuck = 1;
     const v = client.view;
     this.root = v.node();
     this.hand = v.node();
     v.root.add(this.root);
     this.root.add(this.hand);
-    if (this.gait) {
-      this.freeArm = v.node();
-      this.root.add(this.freeArm);
-    }
+    this.freeArm = v.node();
+    this.root.add(this.freeArm);
     this.gunHands = v.node();
     this.gunHand2 = v.node();
     this.gunHands.visible = false;
@@ -209,6 +224,7 @@ export class FirstPersonKit implements ClientKit {
     // itself, seen end-on as it points in at the crosshair) stays in front of it.
     this.flash = v.sprite('flash', { additive: true, depthTest: true, color: [7, 5, 2.4] });
     this.flash.renderOrder = 10;
+    this.reward?.setup(client);
   }
 
   frame(client: Client, dt: number) {
@@ -230,6 +246,11 @@ export class FirstPersonKit implements ClientKit {
     const food = me.items.consumable as ConsumableOwn | undefined;
     this.eatOn = !!food?.eating && this.held.kind !== 'empty' && !me.dead;
     this.update(dt, gun);
+    if (this.reward) {
+      const play = this.playing;
+      this.reward.visible = !!play && play.anim === BUILTIN.reward && play.t >= .13 && play.t < .83 && !me.dead;
+      this.reward.frame(client);
+    }
     // Aiming down the sights zooms the world's view.
     const zoom = me.held?.state.zoom;
     if (typeof zoom === 'number') {
@@ -243,14 +264,28 @@ export class FirstPersonKit implements ClientKit {
   }
 
   dispose() {
+    this.reward?.dispose();
     for (const n of [this.arm, this.arm2, this.flash]) if (n) this.client.view.free(n);
     this.clearGunHands();
     this.root.parent?.remove(this.root);
+    this.humanoid = null;
+    this.held = { kind: 'empty' };
+    this.seen = null;
+    this.pending = null;
+    this.queued = null;
+    this.playing = null;
+    this.style = null;
+    this.styleName = null;
+    this.hold = {};
   }
 
   /** What happened: the server's calls to the view, shots, throws, landings. */
   private event(e: ClientEvent) {
     switch (e.t) {
+      case 'reset':
+        this.playing = null;
+        this.queued = null;
+        return;
       case 'shot':
         return this.fire(e.power);
       case 'use':
@@ -285,6 +320,15 @@ export class FirstPersonKit implements ClientKit {
   set visible(v: boolean) {
     this.apiVisible = v;
     this.root.visible = v;
+  }
+
+  /** Let an accessory kit take over the free arm. Authored support grips are independent. */
+  set offHandVisible(visible: boolean) {
+    this.freeArm.visible = visible;
+  }
+
+  get offHandVisible() {
+    return this.freeArm.visible;
   }
 
   /** Register a named animation for `play` and `HoldSpec.use` (over the game's and the built-in ones). */
@@ -383,6 +427,16 @@ export class FirstPersonKit implements ClientKit {
 
   /** Start an animation, cross-faded from wherever the hand is now. */
   private start(anim: Anim, power: number, speed: number) {
+    if (anim === BUILTIN.reward && (!this.reward || this.held.kind !== 'empty' || !this.humanoid?.R.freeHand)) anim = BUILTIN.gather;
+    if (this.humanoid?.R.freeHand) {
+      if (anim === BUILTIN.punch && this.held.kind === 'empty') {
+        const alternate = this.both && !!this.humanoid.L.freeHand;
+        anim = REACH[alternate && this.nextLeft ? 1 : 0];
+        this.nextLeft = alternate && !this.nextLeft;
+      } else if (anim === BUILTIN.swing && this.held.kind === 'block') {
+        anim = BUILTIN.place;
+      }
+    }
     this.fadeFrom.pos.copy(this.hand.position);
     this.fadeFrom.rot.copy(this.hand.quaternion);
     this.fadeFrom.wrist.copy(this.motion.wrist);
@@ -481,29 +535,22 @@ export class FirstPersonKit implements ClientKit {
    * arm back from its wrist to a shoulder off the screen, straight or (on a gun, with `bend`) bent
    * at the elbow to reach a shoulder that stays put as the hand kicks and moves.
    */
-  private placeHumanoid(r: Rest, m: Motion) {
+  private placeHumanoid(r: Rest, m: Motion, carry: Carry | null, size: number) {
     const hum = this.humanoid!;
     const itemQ = this.held.kind !== 'empty' ? this.tmpQ.copy(m.wrist).multiply(r.itemRot) : this.tmpQ.copy(r.armRot);
     const fit = this.fit;
     // A little bigger than life, as shooters draw them (the hands read around the gun), whatever the gun's size.
     const k = (this.heldBase(r) / hum.heldScale) * fit.scale;
     const gun = this.styleName === 'gun' && !!this.gunPts;
-    const free = this.held.kind === 'empty' && !!hum.R.freeHand;
+    // view.held can already be null while the old object is still lowering.
     hum.R.occupied = this.held.kind !== 'empty';
-    hum.R.freeHand?.(free);
-    if (free && this.gait) {
-      const { rotation, elbow } = this.gait.right;
-      const scale = palmScale(hum.heldScale, fit.scale, palmSize(this.client.view.camera.aspect));
-      placePalm(hum.R, _qa.copy(m.wrist).multiply(rotation), elbow, scale, fit.reach[0]);
+    const free = this.held.kind === 'empty' && !!hum.R.freeHand;
+    if (!carry) hum.R.freeHand?.(free);
+    if (carry) {
+      carry.place(hum.R, 1, itemQ, fit.reach[0]);
     } else if (free) {
-      const swing = this.client.me.bob.amount * Math.sin(this.client.me.bob.phase);
-      const pitch = 2.16 + .062 * swing + .016 * Math.sin(this.time * 1.7);
-      // Extend along the forearm, then turn the palm inward and slightly up.
-      const q = _qa.setFromEuler(_turn.set(pitch, .74 + .046 * swing, 0, 'YXZ'));
-      const dir = _fb.set(0, 1, 0).applyQuaternion(q);
-      q.multiply(_qb.setFromEuler(_turn.set(-.075, .755 - .12 * (1 - this.relaxed), -.15)));
-      const size = Math.min(1, .29 + .52 * this.client.view.camera.aspect);
-      placePalm(hum.R, q, dir, k * 1.88 * size, fit.reach[0]);
+      const { rotation, elbow } = this.gait.right;
+      placePalm(hum.R, _qa.copy(m.wrist).multiply(rotation), elbow, palmScale(hum.heldScale, fit.scale, size), fit.reach[0]);
     } else if (gun && fit.bend[0] > 0) placeBent(hum.R, _fa.set(0, 0, 0), itemQ, this.inHand(this.shoulders[0], _fb), this.elbowPole(1, _fc), k, this.uppers[0], fit.hands);
     else {
       // Give the empty hand a closer, foreshortened silhouette. Item poses retain their authored fit.
@@ -513,22 +560,27 @@ export class FirstPersonKit implements ClientKit {
     }
     const two = r.twoHanded && this.supportShown > 0;
     const L: ViewArm = hum.L;
-    const loose = free && this.gait && L.freeHand ? this.gait.left : null;
-    L.occupied = two;
+    const brace = this.both && carry?.pose === 'block' && !!L.freeHand;
+    const loose = this.both && !brace && !r.twoHanded && !gun && this.side === 1 && !!L.freeHand;
+    L.occupied = brace || two;
     const parent = loose ? this.freeArm : this.hand;
     if (L.fist.parent !== parent) {
       parent.add(L.fist);
       parent.add(L.forearm);
       parent.add(L.upper);
     }
-    L.fist.visible = L.forearm.visible = L.upper.visible = two || !!loose;
-    L.freeHand?.(!!loose);
+    L.fist.visible = L.forearm.visible = L.upper.visible = two || loose || brace;
+    if (brace) {
+      carry.place(L, -1, itemQ, fit.reach[1]);
+      return;
+    }
+    L.freeHand?.(loose);
     if (loose) {
-      const size = palmSize(this.client.view.camera.aspect);
-      this.freeArm.position.copy(loose.position).addScaledVector(m.left.offset, size);
+      const { position, rotation, elbow } = this.gait.left;
+      this.freeArm.position.copy(position).addScaledVector(m.left.offset, size);
       this.freeArm.quaternion.copy(m.left.rot);
       const scale = palmScale(hum.heldScale, fit.scale, size);
-      placePalm(L, loose.rotation, loose.elbow, scale, fit.reach[1]);
+      placePalm(L, rotation, elbow, scale, fit.reach[1]);
       return;
     }
     if (!two) return;
@@ -825,7 +877,6 @@ export class FirstPersonKit implements ClientKit {
   }
 
   private relaxed = 0;
-  private relaxedLeft = 0;
 
   private update(rawDt: number, gun: GunView | undefined) {
     const me = this.client.me;
@@ -836,8 +887,6 @@ export class FirstPersonKit implements ClientKit {
       this.root.visible = this.apiVisible;
       if (cam.fov !== 70) cam.fov = 70;
     }
-    const l = this.side;
-
     // Minecraft's hand height: dips to swap items, and after each hit as the attack recharges.
     // (The melee kit's word on the swing's readiness: `me.items.melee`; full without one.)
     const strength = (me.items.melee as MeleeOwn | undefined)?.strength ?? 1;
@@ -854,6 +903,7 @@ export class FirstPersonKit implements ClientKit {
     this.drop = (1 - this.height) * 0.6 + down * 0.8;
 
     // Rest pose: Minecraft's arm holding the item; a bow swings into Java's aiming pose as it's drawn.
+    const l = this.side;
     const r = this.rest;
     this.supportShown = 1;
     const bow = this.styleName === 'bow';
@@ -877,19 +927,23 @@ export class FirstPersonKit implements ClientKit {
       attachedRest(this.style, this.hold.model, this.grid, l, this.drop, r);
     }
 
+    // Fit ordinary items to the shared palm. Imported rigs and authored
+    // grips keep their own pose unless the creator asks for support.
     const free = this.held.kind === 'empty' && !!this.humanoid?.R.freeHand;
-    if (free && this.gait) {
+    const support = this.styleName === 'item' && restsOnPalm(this.hold, !!this.hold.model);
+    const carried = (this.held.kind === 'block' || (this.held.kind === 'sprite' && support)) && this.humanoid?.R.freeHand ? this.held.item : null;
+    const size = palmSize(cam.aspect);
+    if (this.humanoid?.R.freeHand || this.humanoid?.L.freeHand) {
       const half = Math.tan(cam.fov * DEG / 2);
-      const drop = !this.pending ? (1 - this.height) * .064 + down * .8 : this.drop;
-      this.gait.frame(me, dt, this.time, half, cam.aspect, palmSize(cam.aspect), drop, drop, false);
-      r.grip.copy(this.gait.right.position);
-    } else if (free) {
-      // Anchor in the layer's frustum before sampling the motion so it can return
-      // to the same point after an action, including in a narrow portrait window.
-      const depth = 1.02;
-      const half = Math.tan(cam.fov * DEG / 2) * depth;
-      const x = Math.min(cam.aspect, 1.9) * .595;
-      r.grip.set(half * x, -half * .654 - this.drop, -depth);
+      if (carried) this.carry.frame(carried, r, half, cam.aspect, size, this.drop);
+      // A one-handed item change should not pull both hands out of view.
+      const next = this.pending;
+      const needGrip = next?.kind === 'sprite' && (next.style === 'polearm' || next.style === 'gun' || next.hold.hand === 'left');
+      const away = r.twoHanded || this.side < 0 || needGrip || (next?.kind === 'block' && !next.cross) || (!!carried && this.carry.pose === 'block');
+      this.tuck += MathUtils.clamp(Number(away) - this.tuck, -8 * dt, 8 * dt);
+      const drop = free && !this.pending ? (1 - this.height) * .064 + down * .8 : this.drop;
+      this.gait.frame(me, dt, this.time, half, cam.aspect, size, drop, this.tuck * .6 + down * .8, !free);
+      if (free) r.grip.copy(this.gait.right.position);
     }
 
     // Animation (turn about a pivot, shift, turn the item), cross-faded from the previous one.
@@ -918,7 +972,17 @@ export class FirstPersonKit implements ClientKit {
     this.eatT = this.eatOn ? this.eatT + dt : 0;
     if (this.eatW > 0) {
       const w = this.eatW * this.eatW * (3 - 2 * this.eatW);
-      eatPose(this.eatT, m, { side: l, power: 1, grip: r.grip, drop: this.drop, axis: r.axis });
+      if (carried && this.carry.pose === 'support') {
+        // Bring the whole palm inward. A short bite lifts it, keeping the base on the pads.
+        const bite = Math.sin(Math.max(0, this.eatT - .11) * Math.PI / .22) ** 4;
+        const depth = .86 - .05 * bite;
+        const half = Math.tan(cam.fov * DEG / 2);
+        m.pivot.copy(r.grip);
+        m.offset.set(.14 * size, -half * depth * (.76 - .055 * bite) - this.drop, -depth).sub(r.grip).divideScalar(size);
+        m.rot.setFromEuler(_bite.set(.14 + .08 * bite, .16, .18, 'YXZ'));
+      } else {
+        eatPose(this.eatT, m, { side: l, power: 1, grip: r.grip, drop: this.drop, axis: r.axis });
+      }
       m.rot.copy(_qa.identity().slerp(m.rot, w));
       m.offset.multiplyScalar(w);
       m.pivot.lerp(r.grip, 1 - w);
@@ -930,7 +994,7 @@ export class FirstPersonKit implements ClientKit {
       if (p.t >= 1) this.playing = null;
       else p.anim.sample(p.t, m, { side: l, power: p.power, grip: r.grip, drop: this.drop, axis: r.axis });
     }
-    if (free && this.gait) m.offset.multiplyScalar(palmSize(cam.aspect));
+    if (free || carried) m.offset.multiplyScalar(size);
     const hp = this.hand.position.copy(r.grip).sub(m.pivot).applyQuaternion(m.rot).add(m.pivot).add(m.offset);
     this.hand.quaternion.copy(m.rot);
     if (this.fadeT < 1) {
@@ -967,16 +1031,16 @@ export class FirstPersonKit implements ClientKit {
     if (this.styleName === 'gun' && this.gunPts) this.gunAfter(dt, gun);
     // A humanoid's own arms, last: a bent arm reaches from where the hand now is to its shoulder.
     if (this.humanoid) {
-      this.placeHumanoid(r, m);
-      const idle = this.held.kind === 'empty' && (!this.playing || (free && this.gait));
+      this.placeHumanoid(r, m, carried ? this.carry : null, size);
+      const idle = this.held.kind === 'empty' && (!this.playing || free);
       const breath = Math.sin(this.time * 2.2);
-      const rest = free && this.gait ? this.gait.right.open : free ? (!me.onGround ? 1 : me.sprinting ? .34 : .91 + .036 * breath) : .77 + .095 * breath;
-      const target = idle ? rest : this.held.kind === 'block' ? .38 : 0;
-      const ease = 1 - Math.exp(-(this.playing && this.gait ? 32 : 18) * dt);
+      const rest = free ? this.gait.right.open : .77 + .095 * breath;
+      const target = idle ? rest : carried ? Number(this.carry.pose !== 'stem') : this.held.kind === 'block' ? .38 : 0;
+      const ease = 1 - Math.exp(-(this.playing ? 32 : 18) * dt);
       this.relaxed += (curl(target, m.curl) - this.relaxed) * ease;
       this.humanoid.R.relax?.(this.relaxed);
-      const left = free && this.gait ? curl(this.gait.left.open, m.left.curl) : target;
-      this.relaxedLeft += (left - this.relaxedLeft) * ease;
+      const loose = this.humanoid.L.fist.parent === this.freeArm;
+      this.relaxedLeft += ((loose ? curl(this.gait.left.open, m.left.curl) : target) - this.relaxedLeft) * ease;
       this.humanoid.L.relax?.(this.relaxedLeft);
       if (idle && !free) {
         this.hand.position.y += .088 * this.relaxed;

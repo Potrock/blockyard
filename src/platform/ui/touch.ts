@@ -53,6 +53,8 @@ export class TouchControls {
   private lookDX = 0;
   private lookDY = 0;
   private taps: string[] = [];
+  // A fast press and release can both arrive between animation frames.
+  private presses: PadAction[] = [];
   private sprinting = false;
   /** Since when the stick's been all the way ahead (null: it isn't). */
   private aheadSince: number | null = null;
@@ -113,7 +115,8 @@ export class TouchControls {
       ...buttons.filter((b) => b.slot !== 'more').map((b) => {
         const el = h(`div.touch-btn.${b.slot}`, { title: b.title });
         el.dataset.index = String(b.index);
-        const icon = b.action === 'next' ? ICONS.switch : ICONS[b.slot];
+        const icon = b.action === 'next' ? ICONS.switch :
+          (b.slot === 'fire' && b.action !== 'LMB' || b.slot === 'aim' && b.action !== 'RMB') ? undefined : ICONS[b.slot];
         if (icon) el.innerHTML = icon;
         el.append(h('span.touch-label', {}, b.label));
         (el as HTMLElement & { touchButton?: TouchButton }).touchButton = b;
@@ -151,6 +154,8 @@ export class TouchControls {
    * whole screen, held sideways, where the browser allows it (Android; an iPhone keeps its bars).
    */
   static async fill() {
+    // An embedded game can start after its parent consumed the Play tap.
+    if (!document.fullscreenElement && navigator.userActivation?.isActive === false) return;
     const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
     try {
       if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
@@ -190,10 +195,11 @@ export class TouchControls {
       this.aheadSince = null;
     }
     this.base.classList.toggle('sprinting', this.sprinting);
-    const out: TouchState = { held, move, sprint: this.sprinting, look: [this.lookDX, this.lookDY], looking, taps: this.taps };
+    const out: TouchState = { held, presses: this.presses, move, sprint: this.sprinting, look: [this.lookDX, this.lookDY], looking, taps: this.taps };
     this.lookDX = 0;
     this.lookDY = 0;
     this.taps = [];
+    this.presses = [];
     return out;
   }
 
@@ -205,6 +211,7 @@ export class TouchControls {
     // One of the game's buttons.
     const btn = (e.target as HTMLElement).closest('.touch-btn') as (HTMLElement & { touchButton?: TouchButton }) | null;
     if (btn?.touchButton) {
+      if (!btn.classList.contains('held')) this.presses.push(btn.touchButton.action);
       btn.classList.add('held');
       this.fingers.set(e.pointerId, { role: 'button', button: btn.touchButton, el: btn, x, y, moved: 0 });
       this.capture(e);
@@ -332,6 +339,7 @@ export class TouchControls {
     this.lookDX = 0;
     this.lookDY = 0;
     this.taps = [];
+    this.presses = [];
     this.root.classList.remove('drawer-open');
     this.rest();
   }

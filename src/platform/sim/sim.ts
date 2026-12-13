@@ -1,6 +1,7 @@
 import * as engine from '@engine/voxel_engine.js';
 import type { Actor, Anchor, AudioApi, BlockRef, Bot, BotApi, DamageCause, DestructibleOptions, Entity, GameContext, GameDefinition, GameEvents, Player, PlayerAccount, ReplayApi, ReplayClip, ReplayHandle, ReplayOptions, Rng, StoreApi, Vec3, VehicleWorld, WorldApi } from '../api/types';
 import { Commands } from '../commands';
+import { emotes } from '../character/emotes';
 import type { Content } from '../content';
 import { IDLE_INPUT, type ClientMessage, type PlayerInput } from '../net/protocol';
 import { blockIdOf, blockShape, collisionBoxes, type Registry } from '../world/registry';
@@ -160,7 +161,7 @@ export class Sim {
   /** Time of day and how it moves. */
   readonly env = { time: 0.3, frozen: false, dayLength: 1200 };
   /** Where `restart` puts the players back. */
-  spawn = { x: 0.5, y: 80, z: 0.5, yaw: 0 };
+  spawn: { x:number; y:number; z:number; yaw:number; pitch?:number } = { x: 0.5, y: 80, z: 0.5, yaw: 0 };
   started = false;
   private listeners = new Map<string, Set<(e: unknown) => void>>();
   private timers: Timer[] = [];
@@ -226,6 +227,7 @@ export class Sim {
     };
     // A widget's button names who pressed it.
     this.presentation.playerOf = (id) => this.players.find((p) => p.id === id && !p.vacant)?.api;
+    this.presentation.propOf = (id) => this.props.byId(id);
     this.entities = new EntitySim({
       world,
       content: o.content,
@@ -481,13 +483,13 @@ export class Sim {
       p.vacant = false;
       this.roster.unshift(p.api);
       const sp = this.spawn;
-      p.fresh(sp.x, sp.y, sp.z, sp.yaw);
+      p.fresh(sp.x, sp.y, sp.z, sp.yaw, sp.pitch);
     } else {
       p = this.newPlayer(`p${this.nextPlayer++}`, name);
       this.players.push(p);
       this.roster.push(p.api);
       const sp = this.spawn;
-      p.place(sp.x, sp.y, sp.z, sp.yaw);
+      p.place(sp.x, sp.y, sp.z, sp.yaw, sp.pitch);
     }
     p.name = name;
     this.identify(p, account);
@@ -543,8 +545,8 @@ export class Sim {
     this.players.push(p);
     this.roster.push(p.api);
     const sp = this.spawn;
-    p.place(sp.x, sp.y, sp.z, sp.yaw);
-    p.bot.look(sp.yaw, 0);
+    p.place(sp.x, sp.y, sp.z, sp.yaw, sp.pitch);
+    p.bot.look(sp.yaw, sp.pitch ?? 0);
     this.host.world.set_frozen(p.slot, false);
     this.botList.push(bot);
     this.emit('playerJoin', { player: bot });
@@ -563,6 +565,7 @@ export class Sim {
    * the game froze them as they joined), the game starts, and the game hears `playerReady`.
    */
   play(p: PlayerSim) {
+    p.inPlay = true;
     this.host.world.set_frozen(p.slot, (p.health.dead && !p.spectating) || p.held);
     // Their client's camera turned on the title screen: face where they were placed.
     p.setView(p.yaw, p.pitch);
@@ -731,7 +734,7 @@ export class Sim {
       p.clip = null;
       p.health.configure(this.def.player ?? {});
       p.health.revive();
-      p.place(sp.x, sp.y, sp.z, sp.yaw);
+      p.place(sp.x, sp.y, sp.z, sp.yaw, sp.pitch);
     }
     this.env.time = this.def.world?.time ?? this.env.time;
     this.def.start?.(this.ctx);
@@ -1060,7 +1063,7 @@ export class Sim {
         explode: (c, r, opts) => sim.explode(c, r, opts),
         carve: (point, dir, opts) => sim.carve(point, dir, opts),
         carved: (x, y, z) => 1 - world.damage_left(Math.floor(x), Math.floor(y), Math.floor(z)) / 4096,
-        fits: (p) => world.player_fits(p.x, p.y, p.z),
+        fits: (p, body) => body ? world.body_fits(p.x, p.y, p.z, body.width, body.height) : world.player_fits(p.x, p.y, p.z),
         breakBlock: (x, y, z, opts) => sim.breakBlockAt(Math.floor(x), Math.floor(y), Math.floor(z), opts?.by ?? 'world'),
         placeBlock: (x, y, z, block, opts) => {
           const f = opts?.facing && FACING_DIR[opts.facing];
@@ -1101,7 +1104,7 @@ export class Sim {
           return { ...sim.spawn };
         },
         set spawn(s) {
-          sim.spawn = { x: s.x, y: s.y, z: s.z, yaw: s.yaw ?? 0 };
+          sim.spawn = { x: s.x, y: s.y, z: s.z, yaw: s.yaw ?? 0, pitch:s.pitch };
         },
       },
       players,
@@ -1189,7 +1192,7 @@ export class Sim {
     };
   }
 
-  /** Built-in commands: `/help` always; the cheats when allowed. */
+  /** Built-in commands: help, gestures for walkers, and development tools when allowed. */
   private registerCommands() {
     const c = this.commands;
     c.register('help', {
@@ -1200,6 +1203,22 @@ export class Sim {
           .map(([n, s]) => `/${n}${s.usage ? ` ${s.usage}` : ''}${s.help ? `  ${s.help}` : ''}`)
           .join('\n'),
     });
+    if (this.def.player?.emotes !== false && this.def.player?.controller !== 'none') {
+      const choices = emotes.map(e => e.key);
+      c.register('emote', {
+        usage: '<' + choices.join('|') + '>',
+        help: 'Make a gesture other players can see',
+        complete: args => args.length <= 1 ? choices : [],
+        run: (args, _game, player) => {
+          const gesture = emotes.find(e => e.key === args[0]?.toLowerCase());
+          if (!gesture || args.length !== 1) throw Error('Choose one gesture.');
+          const p = this.players.find(q => q.api === player);
+          if (!p) throw Error('Join the game first.');
+          p.emote(gesture);
+          return gesture.label;
+        },
+      });
+    }
     if (!this.o.cheats) return;
     const num = (v: string | undefined, name: string) => {
       const n = Number(v);

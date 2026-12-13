@@ -2,7 +2,7 @@ import type { PalmPose } from '../api/client/view';
 import { palm } from './palm';
 import { detailsFor, type DetailJoint } from './tailoring';
 import { PLAIN_LOOK, type CharacterLook, type TopStyle } from './look';
-import { DIRS, Palette, Voxels, atlas, cellKey, cellOf, faces, quadCorners, type Colouring, type Face, type Atlas } from './voxels';
+import { DIRS, Palette, Voxels, atlas, cellKey, cellOf, characterFaces, type Colouring, type Face, type Atlas } from './voxels';
 
 /**
  * The platform's characters, built from a look (`CharacterLook`) as micro-voxel figures on the
@@ -442,7 +442,7 @@ function headwear(hv: Voxels, hat: Required<CharacterLook>['hat']) {
     }
     return;
   }
-  const y0 = hat === 'cap' ? 8 : 10;
+  const y0 = hat === 'cap' || hat === 'hockey' ? 8 : 10;
   hv.recolour('head', (_i, j, _k, c) => (HAIR.has(c) && j >= y0 ? false : undefined));
   if (hat !== 'fedora' && hat !== 'cap') return;
   if (hat === 'fedora') {
@@ -722,7 +722,7 @@ function dress(vox: Voxels, s: Spec) {
       const x = Math.abs(C(i));
       const strap = x > 2 && x < 4.6;
       if (j >= Y.chestTop - 1 && !strap) return 'skin';
-      if (k >= F - 1 && x < 2.6 && j >= Y.chestTop - 4) return 'skin';
+      if (k >= F - 1 && x < 2.6 && j >= Y.chestTop - (look.outerwear === 'jersey' ? 2 : 4)) return 'skin';
       if (x > b.sh - 1.5 && j >= Y.chest + 3) return 'skin';
     });
   // The house tee has a two-tone collar, bound sleeve ends and an inset hem.
@@ -942,6 +942,10 @@ function palette(s: Spec): Palette {
   P.add('felt', felt);
   P.add('feltDark', shade(felt,.56));
   P.add('feltEdge', mix(felt, 0xffdda0, .12));
+  if (look.hat === 'hockey') {
+    const contrast = Math.abs(lightness(felt) - lightness(accent)) < 0.22;
+    P.add('decal', contrast ? (lightness(felt) > 0.54 ? 0x172447 : 0xf6f7ff) : accent);
+  }
   P.add('outerEdge', mix(top, 0xffca78, .31));
   P.add('outerShade', shade(top,.74));
   P.add('hem', mix(shade(top,.54), 0x340e2e, .27));
@@ -1089,20 +1093,47 @@ export function characterVoxels(look: Required<CharacterLook>): { vox: Voxels; p
 
 /** Build a character from its look (the plain look's where it's silent). */
 export function buildCharacter(look: CharacterLook, includeDistance = false): CharacterMesh {
+  return restoreCharacter(bakeCharacter(look, includeDistance));
+}
+
+/** Plain structured-clone data for the worker and its local cache. A function can't cross either. */
+export type BakedCharacter = Omit<CharacterMesh, 'palm'> & { gloves: Required<CharacterLook>['gloves']; swatch: Atlas['swatch'] };
+
+export function restoreCharacter({ gloves, swatch, ...body }: BakedCharacter): CharacterMesh {
+  return { ...body, palm: palmBuilder(gloves, swatch) };
+}
+
+/** The authored garment and face geometry is shared with CPU creator previews. */
+export function characterTailoring(full: Required<CharacterLook>, far: boolean) {
+  const build = BUILDS[full.build + (full.curvy ? 'Curvy' : '')] ?? BUILDS.broad;
+  return detailsFor(full, build.sh, 4 + Math.max(build.belly, build.bust), build.leg, TOPS[full.top]?.sleeves === 'long', far);
+}
+
+export function bakeCharacter(look: CharacterLook, includeDistance = true): BakedCharacter {
   const full = { ...PLAIN_LOOK, ...look } as Required<CharacterLook>;
   const { vox, palette, joints: rest, wear } = characterVoxels(full);
-  const list = faces(vox);
+  // Detailed forearms follow the contour of the wrist and sleeve.
+  const { near, far } = characterFaces(vox, includeDistance);
+  const list = near.filter(f => !f.part.startsWith('lowerArm'));
   const tiles = atlas(list, palette);
   const joints = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, v.map(x => x * VOXEL) as P3])) as Record<CharacterJoint, P3>;
   const build = BUILDS[full.build + (full.curvy ? 'Curvy' : '')] ?? BUILDS.broad;
   const depth = 4 + Math.max(build.belly, build.bust);
-  if (full.outerwear === 'poncho' || full.neckwear !== 'none') wear.back[2] = -(depth + 1.1) * VOXEL;
-  if (full.outerwear === 'plated' || full.outerwear === 'vest') wear.back[2] = -5.25 * VOXEL;
-  const make = (fs: Face[], far: boolean) => pack(fs, tiles, rest, detailsFor(full, build.sh, depth, build.leg, TOPS[full.top]?.sleeves === 'long', far), far);
-  const distant = includeDistance ? make(faces(vox, null, true), true) : undefined;
+  // A scarf or bow tie sits at the neck. Only outerwear changes the
+  // surface behind the shoulder blades where a bag rests.
+  if (full.outerwear === 'poncho') wear.back[2] = -(depth + .7) * VOXEL;
+  if (full.outerwear === 'plated' || full.outerwear === 'vest') wear.back[2] = -5 * VOXEL;
+  const make = (fs: Face[], far: boolean) => pack(fs, tiles, rest, characterTailoring(full, far), far);
+  const distant = far ? make(far, true) : undefined;
   const glows = [...palette.colours.values()].some(c => c.glow > 0);
   const { width, height, albedo, mr, glow } = tiles;
-  return { ...make(list, false), palm: palmBuilder(full.gloves, tiles.swatch), joints, grips: GRIPS, distant, atlas: { width, height, albedo, mr, glow }, glows, wear };
+  return { ...make(list, false), gloves: full.gloves, swatch: tiles.swatch, joints, grips: GRIPS, distant, atlas: { width, height, albedo, mr, glow }, glows, wear };
+}
+
+/** No vertex or image copies when the worker hands the renderer a finished figure. */
+export function characterBuffers(m: BakedCharacter): ArrayBuffer[] {
+  const buffers = (g: CharacterGeometry) => [g.position, g.normal, g.uv, g.bone, g.index];
+  return [...buffers(m), ...(m.distant ? buffers(m.distant) : []), m.atlas.albedo, m.atlas.mr, m.atlas.glow].map(a => a.buffer as ArrayBuffer);
 }
 
 function palmBuilder(gloves: Required<CharacterLook>['gloves'], swatch: Atlas['swatch']) {
@@ -1125,17 +1156,42 @@ function pack(list: Face[], atlas: Pick<Atlas, 'swatch' | 'uvs'>, rest: Record<C
   const bone = new Uint8Array(n);
   const index = new Uint32Array(count);
   let v = 0, k = 0;
-  function polygon(points: number[][], colour: string, part: string, direction: readonly number[], origin?: P3, tex?: [number, number][]) {
+  // Most of a figure is axis-aligned quads. Write corners directly into the
+  // buffers, avoiding four temporary point arrays and four palette lookups per face.
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    const { n: direction, u, v: up } = DIRS[f.dir];
+    const joint = boneOf.get(f.part)!;
+    const tex = far ? undefined : atlas.uvs[i];
+    const swatch = far ? atlas.swatch.get(f.colour) : undefined;
     const base = v;
+    for (let c = 0; c < 4; c++, v++) {
+      const du = c === 1 || c === 2 ? f.du : 0;
+      const dv = c >= 2 ? f.dv : 0;
+      for (let a = 0; a < 3; a++) {
+        position[v * 3 + a] = (f.cell[a] + (direction[a] > 0 ? 1 : 0) + u[a] * du + up[a] * dv) * VOXEL;
+        normal[v * 3 + a] = direction[a];
+      }
+      const sample = tex ? tex[c] : swatch!;
+      uv[v * 2] = sample[0];
+      uv[v * 2 + 1] = sample[1];
+      bone[v] = joint;
+    }
+    index[k++] = base; index[k++] = base + 1; index[k++] = base + 2;
+    index[k++] = base; index[k++] = base + 2; index[k++] = base + 3;
+  }
+  function polygon(points: number[][], colour: string, part: string, direction: readonly number[], origin?: P3) {
+    const base = v;
+    const joint = boneOf.get(part)!;
+    const sample = atlas.swatch.get(colour)!;
     for (let i = 0; i < points.length; i++, v++) {
       for (let a = 0; a < 3; a++) {
         position[v * 3 + a] = (points[i][a] + (origin?.[a] ?? 0)) * VOXEL;
         normal[v * 3 + a] = direction[a];
       }
-      const sample = tex ? tex[i] : atlas.swatch.get(colour)!;
       uv[v * 2] = sample[0];
       uv[v * 2 + 1] = sample[1];
-      bone[v] = boneOf.get(part)!;
+      bone[v] = joint;
       if (i > 1) {
         index[k++] = base;
         index[k++] = v - 1;
@@ -1143,7 +1199,6 @@ function pack(list: Face[], atlas: Pick<Atlas, 'swatch' | 'uvs'>, rest: Record<C
       }
     }
   }
-  list.forEach((f, i) => polygon(quadCorners(f), f.colour, f.part, DIRS[f.dir].n, undefined, far ? undefined : atlas.uvs[i]));
   const start: number[] = [];
   for (const { part, colour, points } of detail.patches) {
     start.push(v);

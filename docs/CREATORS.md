@@ -1,11 +1,14 @@
 # Make a Blockyard game
 
+For a playable example in the browser, open **Create → Postbird Bay**. To make one with your local assistant, pass `{"template":"postbird"}` to `create_game`. Follow the [MCP walkthrough](REMOTE.md#start-with-a-delivery-story) or [edit the script visually](LOGIC.md#write-and-test-a-conversation).
+
 ## Try the example
 
 Open **+ Create → Example scene**. This creates a new local copy of **Lantern Square**. Try moving a stall. Select **welcome** and change the guide's greeting range. Pick **supply** to see the mass of the crate, then compare the channel on **switch** and **portcullis**.
 
 Use **Download ZIP** for a backup. To play, sign in to a server with upload access, choose **Live → Start from local draft → Open preview**, then press **Play**. Choose an outfit. Walk straight into the crate and stop when it reaches the gold plate. The crate holds the gate open while you explore. Find the eight hearts together. Press **O** to change clothes.
 
+- [Co-op island voyage, trading, sailing and authored quests](VOYAGE.md)
 - [Studio workspace, keyboard shortcuts and ZIP imports](STUDIO.md)
 - [Remote file editing, team access and preview reloads](REMOTE.md)
 - [Game API and local tooling](PLATFORM.md)
@@ -16,7 +19,9 @@ In a fresh project, choose **Game → Rover relay** or type “a sunset rover re
 
 ## Objects and components
 
-The library combines 33 families with nine styles and eight finishes for 2,376 selectable variants. They share geometry, material palettes and the Blockyard character rig. Choose **Guide**, **Courier** or **Keeper** to place a character. Click a thumbnail to add an object. Drag to position it, then pick **+ Add component**. A scene can contain 64 objects, including up to eight characters.
+Use **Scene → Asset packs** to import a GLB, try a voxel example or install a pack from your private library. Mix them freely. Choose **Sky post → Try in hand** to fit [one prop on both palms](HANDS.md#one-object-on-both-palms). [Make an asset pack](ASSETS.md) covers local tools and MCP. The [optional art guide](ART.md) includes proportions, palettes and a playable example.
+
+The built-in library combines 33 families with nine styles and eight finishes for 2,376 selectable variants. They share geometry, material palettes and the Blockyard character rig. Choose **Guide**, **Courier** or **Keeper** to place a character. Click a thumbnail to add an object. Drag to position it, then pick **+ Add component**. A scene can contain 64 objects, including up to eight characters.
 
 | Component | Behavior and value |
 | --- | --- |
@@ -116,13 +121,27 @@ Keep the player's underlying avatar. Set the game's `uniform` or a `wardrobe` of
 
 ## Community and creator credits
 
+Press the bookmark beside **Play now** to keep a game in **Find a game → Saved**. Guest saves stay in the browser. Account saves follow you across devices. **For you** suggests games from the reviewed shelf using recent plays, tags, saves, ratings and public player counts. Signed-in players can like or dislike listed games after 15 seconds of play in the last 90 days. Return to the Play screen to vote. Press the active rating again to remove it. The public percentage appears after three ratings. Creators cannot vote on their own games.
+
 Open the account menu and choose **Community**. Find someone by their exact player name. Friends see a profile's achievement count and equipped cosmetics. **Share profile** allows other signed-in players to look you up. Blocking ends that friendship and removes you from a shared party.
 
-- **Party** lists eligible games with private rooms. Invite up to three friends or use **Find match** for a two-player pairing. Searches last one minute. Party membership lasts up to four hours and resets on server restart. Open the room in a new tab. Anyone with a room link can try to join the game, even after leaving the party.
+- **Share activity** is off by default. Turn it on to let mutual friends see you in the hub and join your public game from **Friends**. Private rooms, unlisted games and Studio previews stay hidden. A game only appears after you press Play. **Hide activity** takes effect immediately.
+- **Party** lists eligible games with private rooms. Invite up to three friends or use **Find match** for a two-player pairing. Searches last one minute. **Join room** opens the group's current game in this tab. The leader can change to a game all members can access. Everyone can follow when ready. The new room gets a fresh link and pending invites expire. Party membership lasts up to four hours from creation or the latest change of game and resets on server restart. Anyone with a room link can try to join that room, even after leaving the party.
 - **Join voice** is opt-in for mutual friends in a party. Keep the original tab open while you play. Use **Mute** or **Leave voice** on its microphone bar. Closing the panel keeps the call going. Voice is disabled in matchmade groups.
 - **Market** uses virtual credits. Accounts start with 100. There is no payment processor or cash withdrawal. Check the item, game and total before confirming. Bought scene packs remain downloadable under **Purchases**. Import the ZIP as a separate Studio project.
 - **Sell** requires ownership of an approved hosted game. List up to 16 product keys per game at 1–1,000 credits. Reuse a key to update its listing. Purchases transfer credits to the seller. An asset pack contains up to 32 validated scene objects from a Studio ZIP. Buyers get the objects without the seller's game scripts.
 - A cosmetic must use a key from the game's cosmetic definitions. A pass key appears in `player.account?.passes` when the buyer joins. Check it in server logic. A listed experience requires admission for new players, with an exception for the game's owners. Delisting admission opens the game again.
+
+For individual GLBs, animated models and voxel recipes, open **Market → Asset marketplace** or **Studio → Scene → Asset packs → Marketplace**. Review a pack before acquiring it. [Sharing a pack](ASSETS.md#share-or-acquire-a-pack) is optional. It gives other creators a versioned copy they can use in their games.
+
+## Game analytics
+
+Open **Your games → Analytics** or **Live → Game analytics** for a game you own. A connected editor can call `game_analytics` with the published game ID. The dashboard excludes Studio previews and shows aggregate figures. Choose a chart and time range, move across days with the arrow keys or export a CSV of daily totals.
+
+- Daily totals use UTC. Today is incomplete. Signed-in players are distinct within a day. The guest count measures sessions.
+- Return visits measure signed-in players who came back on day 1, 7 or 28 after their first recorded day in the last 90 days. Only arrivals in the last 30 complete days count. Each return day must have ended.
+- Session lengths and recent release totals cover 30 calendar days. A play belongs to the build that ran when the player joined. A release that predates version tracking can appear without a version.
+- Saves, ratings and virtual-credit sales show the current totals on record. Sales include paid packs associated with that game. Players’ names and account IDs stay out of reports and downloads.
 
 ## Host options
 
@@ -130,7 +149,7 @@ Forward GET and POST requests for `/community` (including unbuffered event strea
 
 **Studio AI** is off by default. Set `BLOCKYARD_STUDIO_AI=1` and `AI_GATEWAY_API_KEY` on the game server to offer it to draft owners. Set `STUDIO_AI_MODEL` to the gateway model ID you want. Provider usage may cost money. The owner saves changes, enters a request in Live and clicks **Edit and test**. The service can read draft files and platform types, apply exact source edits and check the preview. Relevant material goes to the configured provider. The first write replaces the project's checkpoint. One task can use up to 12 model steps and three build attempts. The server limits tasks to one per minute per account and three concurrent tasks. Inspect the result and play it before publishing. The agent cannot publish or manage collaboration.
 
-Studio's optional WebGPU renderer draws maps, scenes and GLB models. In games **WebGPU detail** adds a sharpening pass to WebGL2 output. WebGL2 still renders the world. Performance mode skips the extra pass. On slower devices, keep Performance mode on and use the standard renderer.
+Studio can use WebGPU to draw maps, scenes and GLB models. In a running game, try **Settings → Graphics → WebGPU renderer** to draw the world, characters, hands and effects on WebGPU. The setting is experimental. WebGL2 is still needed to start the game and provides a fallback. On slower devices start with **Performance mode**, which uses WebGL2. See [performance checks](PERFORMANCE.md#native-webgpu).
 
 ### Check your changes
 

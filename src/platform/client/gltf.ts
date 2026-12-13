@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import type { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { GltfSpec, HeldModelSpec, ModelSpec } from '../api/types';
@@ -10,8 +9,10 @@ import { Shaders } from '../render/shaders';
 import type { AnimState, Figure } from '../render/entities';
 import { itemAtlas, type PaintRange } from './item-atlas';
 import { CHARACTER_SCHEME } from '../character/look';
-import { characterModel, animateDetails, distantGeometry, openPalm } from './character';
-import { ClipLayer, type ClipPlay } from './clips';
+import { animateDetails } from '../character/pose';
+import { CharacterDetail, distantGeometry, isCharacterGeometry, openPalm } from './character';
+import { queueCharacter } from './character-queue';
+import { ClipLayer, type ClipPlay } from '../character/clips';
 import { HELD_SCALE, HumanoidRig, rigFrames, wearAnchor, type RigFrames } from './humanoid';
 
 /** Blocks a figure covers per turn of its walk phase at scale 1 (entities.ts: 2π / 4.2). */
@@ -101,6 +102,60 @@ const POINTS: ItemPoint[] = ['grip', 'grip2', 'muzzle', 'sight', 'mag'];
 const ARM_PARTS = ['upperArmL', 'lowerArmL', 'handL', 'upperArmR', 'lowerArmR', 'handR'] as const;
 type ArmPart = (typeof ARM_PARTS)[number];
 
+/**
+ * Generated avatars are already in bind pose, with one bone per polygon. Split the index
+ * directly so the first-person view can reuse corners and skip skinning the entire avatar.
+ * Finger bends stay on the GPU, in wrist space. Imported skins use the weighted path below.
+ */
+function characterArms(
+  skin: THREE.SkinnedMesh,
+  boneParts: (ArmPart | null)[],
+  toPart: Record<ArmPart, THREE.Matrix4>,
+  scale: number,
+  add: (part: ArmPart, geometry: THREE.BufferGeometry) => void,
+) {
+  const { position, normal, uv, skinIndex } = skin.geometry.attributes;
+  const index = skin.geometry.index!.array;
+  const pieces = new Map<ArmPart, { p: number[]; n: number[]; uv: number[]; index: number[]; fold?: number[] }>();
+  const byBone = boneParts.map((part) => {
+    if (!part) return;
+    if (!pieces.has(part)) pieces.set(part, { p: [], n: [], uv: [], index: [], fold: part.startsWith('hand') ? [] : undefined });
+    return pieces.get(part);
+  });
+  const remap = new Int32Array(position.count).fill(-1);
+  for (const v of index) {
+    const b = skinIndex.getX(v);
+    const part = byBone[b];
+    if (!part) continue;
+    if (remap[v] < 0) {
+      remap[v] = part.p.length / 3;
+      part.p.push(position.getX(v), position.getY(v), position.getZ(v));
+      part.n.push(normal.getX(v), normal.getY(v), normal.getZ(v));
+      part.uv.push(uv.getX(v), uv.getY(v));
+      if (part.fold) {
+        // The close-up grip has one GPU hinge per finger. The figure's
+        // knuckle is the same hinge even for vertices nearer the fingertip.
+        let joint: THREE.Object3D = skin.skeleton.bones[b];
+        while (joint.userData.motion?.bend) joint = joint.parent!;
+        const turn = joint.userData.motion?.kind === 'digit' ? joint.userData.motion.turn : 0;
+        part.fold.push(joint.position.x * scale, joint.position.z * scale, turn);
+      }
+    }
+    part.index.push(remap[v]);
+  }
+  for (const [name, part] of pieces) {
+    if (!part.index.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setIndex(part.index);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(part.p, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(part.n, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(part.uv, 2));
+    if (part.fold) g.setAttribute('fold', new THREE.Float32BufferAttribute(part.fold, 3));
+    g.applyMatrix4(toPart[name].clone().multiply(skin.matrixWorld));
+    add(name, g);
+  }
+}
+
 const DEG = Math.PI / 180;
 
 /**
@@ -111,8 +166,7 @@ const DEG = Math.PI / 180;
  */
 export class GltfLibrary {
   private files = new Map<string, File>();
-  /** Compressed files (EXT_meshopt_compression, as gltfpack writes them) decode as they load. */
-  private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  private loader?: Promise<GLTFLoader>;
   private shadows = new Map<THREE.Texture, THREE.RawShaderMaterial>();
   private skinShadows = new Map<THREE.Texture, THREE.RawShaderMaterial>();
   private swatches = new Map<string, THREE.Texture>();
@@ -125,41 +179,46 @@ export class GltfLibrary {
   /** Draws item icons (set by the client). */
   renderer: THREE.WebGLRenderer | null = null;
 
-  constructor(private shared: SharedUniforms) {}
+  /** Rest-pose item previews need no world light uniforms. */
+  constructor(private shared: SharedUniforms | null) {}
 
-  /** Start fetching a file (once); a character's (`character:`) is built here instead, one a turn. */
+  /** Fetch a file once. Characters are built locally in the shared worker pool. */
   load(url: string) {
     if (this.files.has(url)) return;
     const file: File = { gltf: null, failed: false };
     this.files.set(url, file);
     if (url.startsWith(CHARACTER_SCHEME)) {
-      this.toBuild.push(() => {
-        if (this.files.get(url) !== file) return;
-        file.gltf = characterModel(url);
-        file.failed = !file.gltf;
-        this.version++;
+      queueCharacter({
+        url,
+        current: () => this.files.get(url) === file,
+        ready: (gltf) => {
+          file.gltf = gltf;
+          file.failed = !gltf;
+          this.version++;
+        },
       });
-      if (this.toBuild.length === 1) setTimeout(this.buildNext, 0);
       return;
     }
-    this.loader
-      .loadAsync(url)
+    // Request bytes immediately. Load the parser and Meshopt in parallel
+    // with the first external model, keeping both out of code-only games.
+    this.loader ??= import('./gltf-loader').then(({ gltfLoader }) => gltfLoader());
+    const bytes = new THREE.FileLoader().setResponseType('arraybuffer').loadAsync(url);
+    Promise.all([this.loader, bytes])
+      .then(([loader, data]) => {
+        if (this.files.get(url) !== file) return;
+        return loader.parseAsync(data, THREE.LoaderUtils.extractUrlBase(url));
+      })
       .then((g) => {
+        if (!g || this.files.get(url) !== file) return;
         file.gltf = g;
         this.version++;
       })
       .catch((err: unknown) => {
+        if (this.files.get(url) !== file) return;
         file.failed = true;
         console.error(`Couldn't load the model ${url}: ${err instanceof Error ? err.message : String(err)}`);
       });
   }
-
-  /** Characters to build, a turn each (so a room of new faces doesn't stall a frame). */
-  private toBuild: (() => void)[] = [];
-  private buildNext = () => {
-    this.toBuild.shift()?.();
-    if (this.toBuild.length) setTimeout(this.buildNext, 0);
-  };
 
   /** A model already in hand under an address (one made in code, a test's): as if fetched. */
   adopt(url: string, gltf: GLTF) {
@@ -202,6 +261,7 @@ export class GltfLibrary {
     let map: THREE.Texture | null = null;
     let emissive: THREE.Texture | null = null;
     const ranges: PaintRange[] = [];
+    const paint: { start: number; colors: THREE.BufferAttribute | THREE.InterleavedBufferAttribute }[] = [];
     let vertices = 0;
     let color: THREE.Color | null = null;
     let surface: Surface | null = null;
@@ -223,6 +283,8 @@ export class GltfLibrary {
         if (src.getAttribute('normal')) geo.setAttribute('normal', src.getAttribute('normal').clone());
         else geo.computeVertexNormals();
         const uv = src.getAttribute('uv');
+        const colors = src.getAttribute('color');
+        if (colors && colors.itemSize >= 3) paint.push({ start: vertices, colors });
         const count = src.getAttribute('position').count;
         const tex = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
         if (uv) for (let i = 0; i < count; i++) tex.setXY(i, uv.getX(i), uv.getY(i));
@@ -242,6 +304,16 @@ export class GltfLibrary {
     visit(g.scene);
     const merged = parts.length ? mergeGeometries(parts) : new THREE.BufferGeometry();
     for (const p of parts) p.dispose();
+    // GLB COLOR_0 is a linear multiplier, independent of UV and base colour.
+    // Model Studio uses it for the entire palette. Mixed primitives default
+    // to white, and ordinary textured items need no extra vertex stream.
+    if (paint.length) {
+      const tint = new THREE.BufferAttribute(new Float32Array(vertices * 3).fill(1), 3);
+      for (const { start, colors } of paint)
+        for (let i = 0; i < colors.count; i++)
+          tint.setXYZ(start + i, colors.getX(i), colors.getY(i), colors.getZ(i));
+      merged.setAttribute('color', tint);
+    }
     const turn = new THREE.Matrix4();
     if (src.rotation) turn.makeRotationFromEuler(new THREE.Euler(src.rotation[0] * DEG, src.rotation[1] * DEG, src.rotation[2] * DEG));
     if (src.scale) turn.premultiply(new THREE.Matrix4().makeScale(src.scale, src.scale, src.scale));
@@ -325,10 +397,17 @@ export class GltfLibrary {
     const key = `arms|${src.url}|${JSON.stringify(src.joints ?? null)}|${k}`;
     const hit = this.arms.get(key);
     if (hit !== undefined) return hit;
-    const f = rigFrames(g.scene, src.joints);
+    const out = GltfLibrary.extractArms(g, src.joints, k, c => this.swatch(c));
+    this.arms.set(key, out);
+    return out;
+  }
+
+  /** Extract the same arm meshes for a live player or an isolated outfit preview. */
+  static extractArms(g: GLTF, joints: GltfSpec['joints'], k: number, swatch: (c: THREE.Color) => THREE.Texture) {
+    const f = rigFrames(g.scene, joints);
     let out: HumanoidArms | null = null;
     if (f) {
-      const pieces = this.armPieces(g.scene, f, k);
+      const pieces = GltfLibrary.armPieces(g.scene, f, k, swatch);
       // In the close-up, roll the articulated palms around the attachment points. This
       // exposes the knuckles and keeps the sleeve behind the wrist. Imported rigs retain
       // the artist's attachment frames. The shared third-person rig stays unchanged.
@@ -369,7 +448,6 @@ export class GltfLibrary {
         }
       }
     }
-    this.arms.set(key, out);
     return out;
   }
 
@@ -387,7 +465,7 @@ export class GltfLibrary {
    * a geometry per material: a rigid part goes with the joint it hangs from, a skin's triangles
    * each with the bone that weighs most on them (where the skin rests).
    */
-  private armPieces(root: THREE.Object3D, f: RigFrames, k: number): Record<ArmPart, ItemMesh[]> {
+  private static armPieces(root: THREE.Object3D, f: RigFrames, k: number, swatch: (c: THREE.Color) => THREE.Texture): Record<ArmPart, ItemMesh[]> {
     root.updateMatrixWorld(true);
     const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
     // From the world into each part's space standing straight.
@@ -437,6 +515,11 @@ export class GltfLibrary {
         add(part, mat, geo);
         return;
       }
+      const boneParts = skin.skeleton.bones.map((b) => partOf(b));
+      if (isCharacterGeometry(src)) {
+        characterArms(skin, boneParts, toPart, k, (part, geometry) => add(part, mat, geometry));
+        return;
+      }
       // A skin: each triangle to the part of the bone that weighs most on its corners.
       const pos = src.getAttribute('position');
       const nor = src.getAttribute('normal');
@@ -444,8 +527,7 @@ export class GltfLibrary {
       const bones = src.getAttribute('skinIndex');
       const weights = src.getAttribute('skinWeight');
       const index = src.index;
-      const boneParts = skin.skeleton.bones.map((b) => partOf(b));
-      const out = new Map<ArmPart, { p: number[]; n: number[]; t: number[]; fold: number[] }>();
+      const out = new Map<ArmPart, { p: number[]; n: number[]; t: number[] }>();
       const normalOf = new Map<ArmPart, THREE.Matrix3>();
       const tris = (index ? index.count : pos.count) / 3;
       const weigh = new Map<number, number>();
@@ -470,18 +552,12 @@ export class GltfLibrary {
         if (!part) continue;
         let into = out.get(part);
         if (!into) {
-          out.set(part, (into = { p: [], n: [], t: [], fold: [] }));
+          out.set(part, (into = { p: [], n: [], t: [] }));
           normalOf.set(part, new THREE.Matrix3().getNormalMatrix(toPart[part].clone().multiply(skin.matrixWorld)));
         }
         for (const c of corners) {
           skin.getVertexPosition(c, v).applyMatrix4(skin.matrixWorld).applyMatrix4(toPart[part]);
           into.p.push(v.x, v.y, v.z);
-          // Keep the generated finger pivots through the first-person arm split. Imported
-          // models still work with rigid hands and need no extra vertex attributes.
-          if (distantGeometry.has(src) && part.startsWith('hand')) {
-            const joint = skin.skeleton.bones[best];
-            into.fold.push(joint.position.x * k, joint.position.z * k, joint.userData.motion?.turn ?? 0);
-          }
           if (nor) n.fromBufferAttribute(nor, c).applyNormalMatrix(normalOf.get(part)!);
           else n.set(0, 1, 0);
           into.n.push(n.x, n.y, n.z);
@@ -493,7 +569,6 @@ export class GltfLibrary {
         geo.setAttribute('position', new THREE.Float32BufferAttribute(a.p, 3));
         geo.setAttribute('normal', new THREE.Float32BufferAttribute(a.n, 3));
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(a.t, 2));
-        if (a.fold.length) geo.setAttribute('fold', new THREE.Float32BufferAttribute(a.fold, 3));
         if (!nor) geo.computeVertexNormals();
         add(part, mat, geo);
       }
@@ -503,10 +578,10 @@ export class GltfLibrary {
       pieces[p] = [];
       for (const [mat, parts] of byPart.get(p) ?? []) {
         const m = mat as THREE.MeshStandardMaterial;
-        const geometry = mergeGeometries(parts);
-        for (const g of parts) g.dispose();
+        const geometry = parts.length === 1 ? parts[0] : mergeGeometries(parts);
+        if (parts.length > 1) for (const g of parts) g.dispose();
         geometry.computeBoundingSphere();
-        pieces[p].push({ geometry, albedo: m.map ?? this.swatch(m.color ?? new THREE.Color(1, 1, 1)), emissive: m.emissiveMap ?? BLACK, surface: surfaceOf(m) });
+        pieces[p].push({ geometry, albedo: m.map ?? swatch(m.color ?? new THREE.Color(1, 1, 1)), emissive: m.emissiveMap ?? BLACK, surface: surfaceOf(m) });
       }
     }
     return pieces;
@@ -524,7 +599,9 @@ export class GltfLibrary {
     const r = this.renderer;
     if (!look || !r) return '';
     const scene = new THREE.Scene();
-    const material = new THREE.MeshLambertMaterial({ map: look.albedo, alphaTest: 0.5, side: THREE.DoubleSide });
+    const material = new THREE.MeshLambertMaterial({
+      map: look.albedo, vertexColors: look.geometry.hasAttribute('color'), alphaTest: 0.5, side: THREE.DoubleSide,
+    });
     const mesh = new THREE.Mesh(look.geometry, material);
     scene.add(mesh, new THREE.AmbientLight(0xffffff, 1.4));
     const sun = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -696,16 +773,12 @@ export class GltfFigure implements Figure {
   private anchors = new Map<string, THREE.Object3D>();
 
   private expression=0;
-  private smile=0;
   private detailTime=0;
-  private detail?: { mesh: THREE.SkinnedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry; parts: THREE.Bone[] };
+  private detail?: CharacterDetail;
 
   /** Hysteresis keeps a player walking along the edge from changing meshes every frame. */
   detailAt(distanceSquared: number) {
-    const d = this.detail;
-    if (!d) return;
-    if (distanceSquared > 23 * 23) d.mesh.geometry = d.far;
-    else if (distanceSquared < 19 * 19) d.mesh.geometry = d.near;
+    this.detail?.update(distanceSquared);
   }
 
   constructor(gltf: GLTF, spec: GltfSpec, scale: number, lib: GltfLibrary) {
@@ -734,10 +807,20 @@ export class GltfFigure implements Figure {
       const map = src.map ?? lib.swatch(src.color ?? new THREE.Color(1, 1, 1));
       const surface = surfaceOf(src);
       const skin = (mesh as THREE.SkinnedMesh).isSkinnedMesh === true;
-      const key = `${map.uuid}|${src.emissiveMap?.uuid ?? ''}|${surface.map?.uuid ?? ''}|${surface.metal}|${surface.rough}|${src.side ?? 0}${skin ? '|skin' : ''}`;
+      const painted = mesh.geometry.hasAttribute('color');
+      // GLTFLoader gives us linear RGB. A solid swatch already contains this factor.
+      const factor = src.map && src.color && (src.color.r !== 1 || src.color.g !== 1 || src.color.b !== 1) ? src.color : null;
+      let key = `${map.uuid}|${src.emissiveMap?.uuid ?? ''}|${surface.map?.uuid ?? ''}|${surface.metal}|${surface.rough}|${src.side ?? 0}${skin ? '|skin' : ''}`;
+      if (painted) key += '|color';
+      if (factor) key += `|rgb:${factor.r},${factor.g},${factor.b}`;
       let m = byMap.get(key);
       if (!m) {
         m = lib.material(map, src.emissiveMap ?? null, src.side ?? THREE.FrontSide, own, surface, skin);
+        if (painted) m.defines.VERTEX_COLOR = 1;
+        if (factor) {
+          m.defines.BASE_COLOR_FACTOR = 1;
+          m.uniforms.uBaseColorFactor = { value: factor };
+        }
         byMap.set(key, m);
         this.materials.push(m);
       }
@@ -750,7 +833,10 @@ export class GltfFigure implements Figure {
         // scale it, as a quantized mesh's or a scaled armature's do).
         const sm = mesh as THREE.SkinnedMesh;
         const far = distantGeometry.get(sm.geometry);
-        if (far) this.detail = { mesh: sm, near: sm.geometry, far, parts: sm.skeleton.bones.filter(b => b.userData.motion) };
+        if (far) this.detail = new CharacterDetail(sm, far);
+        // Generated rigs carry conservative bounds for both detail levels.
+        // A custom skin may have arbitrary bind matrices and needs the full path.
+        if (isCharacterGeometry(sm.geometry) && sm.boundingSphere) return;
         let rest = restSpheres.get(sm.geometry);
         if (!rest) {
           scene.updateMatrixWorld(true);
@@ -777,6 +863,9 @@ export class GltfFigure implements Figure {
       if (this.head) this.headRest.copy(this.head.quaternion);
     }
     if (gltf.animations.length) {
+      // GLTFLoader returns the clips alongside the scene. A mixer resolving a prop
+      // loop by name looks on its local root, which otherwise has an empty list.
+      scene.animations = gltf.animations;
       this.mixer = new THREE.AnimationMixer(scene);
       const byName = new Map(gltf.animations.map((c) => [c.name, c]));
       // A swing or a cast goes on top of whatever the figure is doing (it can swing mid-stride):
@@ -816,15 +905,16 @@ export class GltfFigure implements Figure {
    * the rig: the pose client code gave its skeleton onto the model, its clips over that.
    */
   animate(s: AnimState, held: THREE.Object3D | null = null) {
-    if (this.detail && this.detail.mesh.geometry === this.detail.near) {
+    // Gesture tracks set hand shapes on the same clock as the wrist pose.
+    this.rig?.apply(s.time, held);
+    if (this.detail && !this.detail.distant) {
       const dt=Math.min(.15,Math.max(0,s.time-this.detailTime));
       this.detailTime=s.time;
-      this.smile=Math.max(0,this.smile-dt);
-      const mood=this.smile>0?Math.min(this.smile*4,1):s.air?.65:s.dying?-.9:-(s.sights??0);
+      const mood=s.dying?-.9:s.air?.65:-(s.sights??0);
       this.expression+=(mood-this.expression)*(1-Math.exp(-12*dt));
-      animateDetails(this.detail.parts, s.time + this.root.id * .319, s.walkPhase, s.walkAmount, !!held,this.expression);
+      animateDetails(this.detail.parts, s.time + this.root.id * .319, s.walkPhase, s.walkAmount, !!held, this.expression, s.carried, s);
     }
-    if (this.rig) return this.rig.apply(s.time, held);
+    if (this.rig) return;
     const dt = this.last < 0 ? 0 : Math.max(0, Math.min(0.25, s.time - this.last));
     this.last = s.time;
     this.layer?.reset();
@@ -868,7 +958,6 @@ export class GltfFigure implements Figure {
 
   /** Play one of its clips over its animation (`player.animate`, `entity.animate`), or null: fade out what's playing. */
   play(clip: ClipPlay | null) {
-    this.smile=clip&&['victory','wave','cheer','nod'].includes(clip.name)?1.25:0;
     if (this.rig) this.rig.play(clip);
     else this.layer?.play(clip);
   }
@@ -889,6 +978,7 @@ export class GltfFigure implements Figure {
 
   dispose() {
     this.mixer?.stopAllAction();
+    this.detail?.disposeInactive();
     this.root.traverse(o => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) (o as THREE.SkinnedMesh).skeleton.dispose(); });
     for (const m of this.materials) m.dispose();
     this.root.removeFromParent();

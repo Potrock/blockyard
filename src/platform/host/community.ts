@@ -7,12 +7,24 @@ import type { Auth } from './auth';
 import type { GameLibrary } from './library';
 import type { GameDefinition } from '../api/types';
 import { readScene } from '../api/scene';
-import type { CommunityState, Listing, Party, Person, VoiceState } from '../community';
+import type { CommunityState, Destination, Friend, Listing, Party, Person, SocialSummary, VoiceState } from '../community';
+import { FriendActivity } from './friend-activity';
+import { DiscoverGames } from './discovery';
+import { PackMarket } from './pack-market';
+import type { Stats } from './stats';
 import { PREVIEW_ID } from '../package/link';
 
 const input = z.strictObject({
   action: z.enum([
     'view',
+    'summary',
+    'discovery',
+    'save',
+    'rate',
+    'activity',
+    'follow',
+    'move',
+    'visit',
     'profile',
     'visibility',
     'friend',
@@ -37,6 +49,7 @@ const input = z.strictObject({
   target: z.string().min(1).max(80).optional(),
   game: z.string().max(32).optional(),
   enabled: z.boolean().optional(),
+  vote: z.number().int().min(-1).max(1).optional(),
   description: z.strictObject({ type: z.enum(['offer', 'answer']), sdp: z.string().min(1).max(16384) }).optional(),
   kind: z.enum(['pass', 'cosmetic', 'experience', 'asset']).optional(),
   sku: z
@@ -48,6 +61,8 @@ const input = z.strictObject({
   pieces: z.array(z.unknown()).max(32).optional(),
 });
 interface World {
+  stats?: Stats;
+  canJoin?: (id: string, shard: number) => boolean;
   builtIn?: GameDefinition[];
   library?: GameLibrary;
   game: (id: string) => GameDefinition | undefined;
@@ -89,6 +104,9 @@ export function voiceServers(env: NodeJS.ProcessEnv = process.env, now = Date.no
 }
 
 export class Community {
+  readonly activity: FriendActivity;
+  readonly discovery: DiscoverGames;
+  readonly packs: PackMarket;
   private groups = new Map<string, Group>();
   private invited = new Map<string, Group>();
   private queue = new Map<string, { game: string; expires: number }>();
@@ -112,6 +130,9 @@ export class Community {
       CREATE TABLE IF NOT EXISTS receipts (buyer TEXT REFERENCES accounts(id) ON DELETE CASCADE,item TEXT NOT NULL,game TEXT NOT NULL,
         price INTEGER NOT NULL,kind TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP,asset TEXT,PRIMARY KEY(buyer,item));
     `);
+    this.activity = new FriendActivity(db, (id) => this.changed(id));
+    this.discovery = new DiscoverGames(db);
+    this.packs = new PackMarket(db, accounts);
   }
   private state(a: string, b: string) {
     return this.db.prepare('SELECT state FROM relationships WHERE sender=? AND target=?').get(a, b)?.state;
@@ -147,6 +168,7 @@ export class Community {
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
     this.feeds.set(res, id);
+    const release = new URL(req.url ?? '/', 'http://server').searchParams.get('hub') === '1' ? this.activity.connect(id) : undefined;
     res.write('retry: 4000\n: open\n\n');
     const alive = setInterval(() => {
       if (auth.who(req)?.id !== id || !res.write(': live\n\n')) res.end();
@@ -154,6 +176,7 @@ export class Community {
     res.once('close', () => {
       clearInterval(alive);
       this.feeds.delete(res);
+      release?.();
     });
   }
   stopStreams() {
@@ -177,6 +200,9 @@ export class Community {
     if (g.leader === id) g.leader = [...g.members][0];
   }
   forget(id: string) {
+    this.activity.forget(id);
+    this.discovery.forget(id);
+    this.packs.forget(id);
     for (const [res, owner] of this.feeds) if (owner === id) res.end();
     this.leave(id);
     this.limits.delete(id);
@@ -244,6 +270,44 @@ export class Community {
       throw e;
     }
   }
+  /** A private upload or a no-longer-listed game must disappear even if its
+   * original connection is still alive. Recheck on display and at join time. */
+  private listed(w: World, game: string) {
+    if (PREVIEW_ID.test(game)) return;
+    const record = w.library?.record(game);
+    if (record && (!record.current || record.home !== 'approved' || w.library?.broken(game))) return;
+    if (!record && w.builtIn && !w.builtIn.some((def) => def.id === game)) return;
+    return w.game(game);
+  }
+  sales(game: string) {
+    return this.db.prepare(`SELECT kind, count(*) AS units, sum(price) AS credits FROM (
+      SELECT kind,price FROM receipts WHERE game=? UNION ALL
+      SELECT 'pack', o.paid FROM pack_orders o JOIN pack_releases r ON o.version=r.version WHERE r.game=? AND o.paid>0
+    ) GROUP BY kind ORDER BY credits DESC`).all(game,game)
+      .map((r) => ({ kind: String(r.kind), units: Number(r.units), credits: Number(r.credits) }));
+  }
+
+  private online(id: string, w: World) {
+    const active = this.activity.visibleTo(id);
+    for (const [peer, item] of active) if (item.game && !this.listed(w, item.game)) active.delete(peer);
+    return active;
+  }
+
+  /** Lightweight hub update. No list of accounts, room codes, wallets or products. */
+  private summary(id: string, w: World): SocialSummary {
+    const active = this.online(id, w);
+    const pending = this.db.prepare(`SELECT COUNT(*) AS total FROM relationships a
+      WHERE target=? AND state='friend' AND NOT EXISTS
+      (SELECT 1 FROM relationships b WHERE b.sender=a.target AND b.target=a.sender AND b.state='friend')`).get(id)!;
+    const group = this.groups.get(id);
+    const invite = this.invited.get(id);
+    return {
+      account: id, online: active.size, playing: [...active.values()].filter((p) => p.game).length,
+      requests: Number(pending.total), invitation: invite && this.accounts.get(invite.leader)?.name,
+      party: group && { game: group.game, members: group.members.size, matched: group.matched },
+    };
+  }
+
   private view(a: Account, w: World): CommunityState {
     const id = a.id,
       wallet = this.wallet(id);
@@ -252,10 +316,23 @@ export class Community {
         .prepare(query)
         .all(id)
         .map((r) => person(this.accounts.get(String(r.person))!));
-    const friends: Person[] = [],
+    const friends: Friend[] = [],
       outgoing: Person[] = [];
-    for (const p of list("SELECT target AS person FROM relationships WHERE sender=? AND state='friend'"))
-      (this.friends(id, p.id) ? friends : outgoing).push(p);
+    const active = this.online(id, w);
+    for (const p of list("SELECT target AS person FROM relationships WHERE sender=? AND state='friend'")) {
+      if (!this.friends(id, p.id)) {
+        outgoing.push(p);
+        continue;
+      }
+      const live = active.get(p.id);
+      const game = live?.game;
+      const playing = game && live.shard ? {
+        game, title: w.game(game)!.title,
+        available: this.allowed(id, game, w.library) && (w.canJoin?.(game, live.shard) ?? true),
+      } : undefined;
+      friends.push({ ...p, avatar: this.accounts.look(p.id).avatar ?? undefined, online: !!live, playing });
+    }
+    friends.sort((a, b) => Number(!!b.playing) - Number(!!a.playing) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
     const g = this.groups.get(id),
       pending = this.invited.get(id);
     const receipts = this.db
@@ -279,6 +356,7 @@ export class Community {
     return {
       self: person(a),
       public: this.profile(id),
+      sharing: this.activity.shares(id),
       friends,
       outgoing,
       incoming: list("SELECT sender AS person FROM relationships WHERE target=? AND state='friend'").filter((p) => !this.friends(id, p.id)),
@@ -310,6 +388,24 @@ export class Community {
     if (++limit.count > 80) throw Error('Slow down.');
     this.limits.set(id, limit);
     const g = this.groups.get(id);
+    if (action === 'summary') return this.summary(id, w);
+    if (action === 'discovery') return this.discovery.view(id, w);
+    if (action === 'rate' || action === 'save') {
+      if (!r.game || (action === 'rate' ? r.vote === undefined : r.enabled === undefined)) throw Error('Choose a game and an action.');
+      return this.discovery.choose(id, w, r.game, action === 'rate' ? { vote: r.vote! } : { save: r.enabled! });
+    }
+    if (action === 'follow') {
+      const current = this.online(id, w).get(r.target ?? '');
+      if (!current?.game || !current.shard || current.game !== r.game ||
+          !this.allowed(id, current.game, w.library) || w.canJoin?.(current.game, current.shard) === false)
+        throw Error('This friend’s room is no longer available. Refresh to see where they are.');
+      return { game: current.game, shard: current.shard } satisfies Destination;
+    }
+    if (action === 'visit') {
+      if (!g || g.game !== r.game || !w.privateRooms || !this.listed(w, g.game)?.instances || !this.allowed(id, g.game, w.library))
+        throw Error('That party room is unavailable. Refresh to check your party.');
+      return { game: g.game, room: g.code } satisfies Destination;
+    }
     if (
       action === 'profile' ||
       action === 'friend' ||
@@ -361,6 +457,8 @@ export class Community {
         }
       }
       if (action !== 'unblock') this.changed(to);
+    } else if (action === 'activity') {
+      this.activity.share(id, !!r.enabled);
     } else if (action === 'visibility') {
       this.db.prepare(r.enabled ? 'INSERT OR IGNORE INTO profiles VALUES (?)' : 'DELETE FROM profiles WHERE account=?').run(id);
     } else if (action === 'leave') this.leave(id);
@@ -371,7 +469,7 @@ export class Community {
       if (
         !p ||
         !this.allowed(id, p.game, w.library) ||
-        !w.game(p.game)?.instances ||
+        !w.privateRooms || !this.listed(w, p.game)?.instances ||
         p.members.size >= 4 ||
         !this.friends(id, p.leader) ||
         [...p.members].some((m) => this.blocked(m, id))
@@ -381,9 +479,23 @@ export class Community {
       p.members.add(id);
       this.groups.set(id, p);
       for (const peer of p.members) if (peer !== id) this.changed(peer);
+    } else if (action === 'move') {
+      const game = r.game ?? '';
+      if (!g || g.matched || g.leader !== id) throw Error('Only the party leader can change games.');
+      if (game === g.game || !w.privateRooms || !this.listed(w, game)?.instances ||
+          [...g.members].some((peer) => !this.allowed(peer, game, w.library)))
+        throw Error('Choose another game that everyone in your party can play.');
+      g.game = game;
+      g.code = room();
+      g.expires = Date.now() + 4 * 3600000;
+      for (const [target, pending] of this.invited) if (pending === g) {
+        this.invited.delete(target);
+        this.changed(target);
+      }
+      for (const peer of g.members) if (peer !== id) this.changed(peer);
     } else if (action === 'party' || action === 'match') {
       const game = r.game ?? '';
-      if (!w.privateRooms || PREVIEW_ID.test(game) || !w.game(game)?.instances || !this.allowed(id, game, w.library))
+      if (!w.privateRooms || !this.listed(w, game)?.instances || !this.allowed(id, game, w.library))
         throw Error('Choose a game with private rooms that you can play.');
       if (g) throw Error('Leave your current party first.');
       this.queue.delete(id);
@@ -459,6 +571,7 @@ export class Community {
         .run(key, id, game, kind, title, price, pieces ? JSON.stringify(pieces) : null);
     } else if (action === 'delist') this.db.prepare('UPDATE offers SET active=0 WHERE id=? AND seller=?').run(r.target ?? '', id);
     else if (action === 'buy') this.buy(id, r.target ?? '', r.price, w);
+    if (action !== 'view') this.changed(id);
     return this.view(a, w);
   }
 

@@ -11,6 +11,26 @@ export interface Person {
   id: string;
   name: string;
 }
+export interface Friend extends Person {
+  avatar?: string;
+  online?: boolean;
+  playing?: { game: string; title: string; available: boolean };
+}
+
+export interface Destination {
+  game: string;
+  room?: string;
+  shard?: number;
+}
+
+export interface SocialSummary {
+  account: string;
+  online: number;
+  playing: number;
+  requests: number;
+  invitation?: string;
+  party?: { game: string; members: number; matched: boolean };
+}
 export interface Party {
   matched: boolean;
   code: string;
@@ -21,7 +41,8 @@ export interface Party {
 export interface CommunityState {
   self: Person;
   public: boolean;
-  friends: Person[];
+  sharing: boolean;
+  friends: Friend[];
   incoming: Person[];
   outgoing: Person[];
   blocked: Person[];

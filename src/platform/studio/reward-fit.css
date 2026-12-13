@@ -1,0 +1,39 @@
+.studio .reward-fit { width: min(980px,96vw); }
+.reward-fit .fit-view { min-width: 0; min-height: 0; }
+.reward-turntable {
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
+  background: radial-gradient(ellipse at 52% 45%, #393d4b 0, #23252c 62%, #191b21);
+}
+.reward-turntable canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none;
+}
+.reward-turntable canvas:active { cursor: grabbing; }
+.reward-range {
+  position:absolute; bottom:9px; left:12px; padding:5px 10px; color:#d4d5d9;
+  background:#18191ee6; border:1px solid #ffffff30; border-radius:5px; font:500 12px var(--sans); cursor:pointer;
+}
+.reward-range:hover { border-color:#ffffff75; }
+.reward-range[aria-pressed=true] { color:#eef6ff; background:#325d98; border-color:#619aeb; }
+.reward-turntable > span { position: absolute; bottom: 12px; right: 14px; font: 11px var(--ed-mono); color:#acadb5; pointer-events:none; }
+.reward-name { position: absolute; left: 15px; top: 14px; display:flex; gap:6px; align-items:center; font-size: 12px; pointer-events:none; }
+.reward-name[hidden] { display: none; }
+.reward-name svg { color:#ffbf50; }
+.reward-name strong { max-width: 18ch; overflow-wrap:anywhere; }
+.reward-fit .fit-row.reward-size select { width: 32%; }
+.reward-fit .fit-vector { margin-top: 7px; }
+.reward-fit .fit-panel > * { flex: none; }
+.studio .reward-fit .fit-toolbar select { margin-left: 0; min-width: 0; }
+.studio .reward-fit .fit-toolbar select:first-of-type { margin-left:auto; }
+@media (max-width:780px) and (orientation:portrait){
+  .reward-turntable { flex: none; height: min(34dvh,320px); }
+  .studio .reward-fit .fit-toolbar select { max-width: 23%; padding-left:5px; }
+  .reward-fit .fit-panel { min-height:0; }
+  .reward-name { left:8px; top:9px; font-size:11px; }
+  .reward-name strong { max-width:11ch; }
+  .reward-range { bottom:6px; left:8px; }
+  .reward-turntable > span { right:8px;bottom:8px; }
+}
+@media(max-width:575px){
+  .studio .reward-fit .fit-toolbar .studio-tool[title="Recenter avatar"] { display:none }
+  .studio .reward-fit .fit-toolbar .fit-tabs button { padding-inline:5px; }
+}

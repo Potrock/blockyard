@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { basename, extname, join, relative, resolve, sep } from 'node:path';
 import * as esbuild from 'esbuild';
 import { skipped } from './zip';
+import { checkCover, coverFile, coverLimit, coverName, templateCover } from '../cover';
 import { BuildError, CLIENT_MODULES, GAME_ID, GLOBAL, SERVER_MODULES, WORKER_MODULES, type PackageManifest, type PlatformModule } from './link';
 
 export interface BuildOptions {
@@ -92,6 +93,24 @@ async function buildFrom(root: string, o: BuildOptions): Promise<BuiltGame> {
   if (typeof id !== 'string' || !GAME_ID.test(id)) throw new BuildError([`meta.ts: the id "${String(id)}" must be 2 to 32 lowercase letters, digits and dashes, starting with a letter`]);
 
   const b: Build = { root, id, dev: o.dev ?? false, assets: new Map(), workers: new Map() };
+  let cover: string | undefined, starter: string | undefined;
+  const photo = join(root,coverFile);
+  if (existsSync(photo)) {
+    try {
+      if (statSync(photo).size > coverLimit) throw Error('Use a JPEG up to 512 KB.');
+      const bytes = readFileSync(photo);
+      checkCover(bytes);
+      cover = 'blockyard.cover-' + hash(bytes).slice(0,8) + '.jpg';
+      b.assets.set(cover,bytes);
+    } catch (e) { throw new BuildError([coverFile + ' — ' + (e as Error).message]); }
+  }
+  const settings = join(root,'blockyard.studio.json');
+  if (existsSync(settings) && statSync(settings).size <= 2 * 1024 * 1024) {
+    try {
+      const data = JSON.parse(readFileSync(settings,'utf8'));
+      if (data?.version === 1) starter = templateCover(coverName(data.project));
+    } catch { /* Custom games may use their own format. */ }
+  }
   const [server, client] = await Promise.all([bundle(b, 'server', join(root, 'server.ts')), bundle(b, 'client', join(root, 'client.ts'))]);
   const workers = [...b.workers.entries()].sort(([a], [z]) => a.localeCompare(z));
   const version = hash([server.code, client.code, ...workers.map(([, w]) => w.code), ...[...b.assets.keys()].sort()].join('\0')).slice(0, 12);
@@ -122,6 +141,8 @@ async function buildFrom(root: string, o: BuildOptions): Promise<BuiltGame> {
     modules: { server: server.modules, client: client.modules },
     workers: workers.map(([name]) => name),
     assets: [...b.assets.keys()].sort(),
+    ...(cover && {cover}),
+    ...(starter && {starter}),
   };
   writeFileSync(join(dir, 'game.json'), JSON.stringify(manifest, null, 1));
   return { id, version, dir, manifest };

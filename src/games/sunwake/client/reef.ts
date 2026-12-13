@@ -1,26 +1,7 @@
-import { MicroModel } from '@platform/art';
+import { Micro, MicroModel } from '@platform/art';
 import { bevel, cream, gardenNoise, gold, honey, iron, navy, sea, steel, teal, vermilion, white } from './craft';
 
-export function gull() {
-  const m = new MicroModel(40);
-  bevel(m, 0, -0.038, 0, 0.225, 0.193, 0.521, white, 0.049);
-  m.box(0, -0.066, -0.236, 0.113, 0.125, 0.214, cream);
-  m.box(0, 0.06, 0.199, 0.159, 0.17, 0.174, white);
-  m.box(0, 0.086, 0.314, 0.082, 0.062, 0.121, gold);
-  m.box(0, 0.14, 0.235, 0.179, 0.039, 0.049, iron);
-  for (const s of [-1, 1]) {
-    m.box(0.071 * s, -0.042, -0.28, 0.132, 0.064, 0.239, 0xc8d8df);
-    for (let j = 0; j < 10; ++j) {
-      const t = j * 0.1,
-        x = s * (j + 1) * 0.079,
-        y = 0.056 + 0.203 * Math.sin(t * 3.941);
-      m.box(x, y, -0.174 * t, 0.118, 0.09, 0.26 - 0.127 * t, j < 6 ? 0xf5f0de : navy);
-      m.box(x, y + 0.031, 0.065 - 0.152 * t, 0.108, 0.084, 0.129 - 0.074 * t, j < 8 ? white : iron);
-      if (j > 3) m.box(x, y - 0.017, -0.18 - 0.122 * t, 0.079, 0.061, 0.196, j < 6 ? 0xa4c4d3 : steel);
-    }
-  }
-  return m;
-}
+export const gull = Micro.gull;
 
 export function float() {
   const m = new MicroModel(64);

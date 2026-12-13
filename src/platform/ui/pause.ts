@@ -1,8 +1,10 @@
 import { h } from './dom';
+import { GestureMenu } from './emotes';
 import { hintTable, keyHints, type GameControls } from './controls';
 import { copyInvite } from './home';
 import { ACTIONS, actionLabel, canBind, keyFor, keyLabel, normalize, rebind, resolve, type Action, type KeyDefaults } from '../player/keys';
 import type { Settings, ShadowQuality } from '../settings';
+import type { RenderBackend } from '../preview';
 
 type Change = (s: Settings) => void;
 
@@ -41,7 +43,10 @@ type Tab = 'graphics' | 'controls' | 'controller' | 'touch' | 'sound' | 'world';
  */
 export class PauseMenu {
   readonly root: HTMLElement;
+  readonly gestures: GestureMenu;
   private settings: Settings;
+  private gpuNote?: HTMLElement;
+  private backend?: RenderBackend;
   private timeSlider!: HTMLInputElement;
   private title!: HTMLElement;
   private padKeys = h('div.pad-only');
@@ -188,13 +193,18 @@ export class PauseMenu {
 
     const group = (title: string, ...rows: (HTMLElement | null)[]) => h('section.set-group', {}, h('h3', {}, title), ...rows);
     const performanceToggle = toggle('Performance mode', 'performanceMode', 'Lighter water and lighting. Caps resolution at 80% and ordinary worlds at 6 chunks.');
+    const gpu = navigator.gpu ? toggle('WebGPU renderer', 'webgpu', 'Experimental. WebGL is active.') : null;
+    if (gpu) {
+      this.gpuNote = gpu.querySelector('small')!;
+      this.gpuNote.setAttribute('aria-live', 'polite');
+    }
     const effects = h('div.toggles', {},
       toggle('Anti-aliasing (MSAA)', 'msaa'),
       toggle('Bloom', 'bloom'),
       toggle('God rays', 'godrays'),
       toggle('Water reflections', 'ssr'),
       toggle('Clouds', 'clouds'),
-      navigator.gpu ? toggle('WebGPU detail', 'webgpu', 'Experimental adaptive sharpening. Uses extra GPU time.') : null,
+      gpu,
     );
     const shadowRow = h('div.row', {}, h('span.name', {}, 'Shadows'), seg);
     const refreshGraphics = () => {
@@ -283,10 +293,12 @@ export class PauseMenu {
       this.tabs[t] = { button, body };
     }
 
+    this.gestures = new GestureMenu(parent);
     this.panes = {
       help: h(
         'div.pause-pane',
         {},
+        this.gestures.card,
         h('section.pause-card', {}, h('h3', {}, 'How to play'), h('div.keys-only.help-keys'), this.padKeys, this.touchKeys),
         h('section.pause-card', {}, h('h3', {}, 'In this game'), this.players),
         game.achievements && Object.keys(game.achievements).length ? h('section.pause-card', {}, this.featsHead, this.feats) : null,
@@ -344,6 +356,17 @@ export class PauseMenu {
   /** What the touch controls do in this game (shown on a touch screen). */
   setTouchHints(hints: [string, string][]) {
     this.touchKeys.replaceChildren(hintTable(hints));
+  }
+
+  setRenderer(backend: RenderBackend) {
+    if (!this.gpuNote || this.backend === backend) return;
+    this.backend = backend;
+    this.gpuNote.textContent = {
+      webgl: 'Experimental. WebGL is active.',
+      'webgpu-loading': 'Preparing WebGPU…',
+      webgpu: 'WebGPU is active.',
+      'webgl-fallback': 'Using WebGL. Turn off and on to retry.',
+    }[backend];
   }
 
   /** Who's in the game (kept fresh while the menu is up): people by name, bots counted. */
@@ -435,6 +458,7 @@ export class PauseMenu {
   }
 
   hide() {
+    this.gestures.stop();
     this.stopRebinding();
     this.root.classList.add('hidden');
   }

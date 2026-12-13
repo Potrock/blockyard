@@ -305,6 +305,23 @@ export class Course {
         }
       }
     }
+    // A second, irregular treeline beyond each green. Keep every original
+    // tree and play corridor intact. The new trunks use the same collision
+    // and clearance checks as the rest of the course.
+    const left = Math.floor(this.box.x0 / CHUNK) * CHUNK;
+    const right = Math.ceil(this.box.x1 / CHUNK) * CHUNK;
+    const north = Math.floor(this.box.z0 / CHUNK) * CHUNK;
+    const south = Math.ceil(this.box.z1 / CHUNK) * CHUNK;
+    for (const h of this.holes) {
+      for (let u = -40; u < 40; u += 7 + rnd() * 9) {
+        const p = pointAt(h, h.len + 31 + rnd() * 20, u);
+        for (let i = 0; i < 6; i++) {
+          const x = p.x + (rnd() - 0.5) * 17, z = p.z + (rnd() - 0.5) * 17;
+          if (x < left || x >= right || z < north || z >= south) continue;
+          if (this.ground(x, z).surf === Surf.Out) plant(h, x, z, 3.5);
+        }
+      }
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -623,10 +640,13 @@ function greenHeight(g: Green, x: number, z: number): number {
   return y;
 }
 
-/** How far outside the green's edge a point is (blocks; negative inside). */
+/** Signed edge distance within the sculpted band. Beyond it, the
+ * unperturbed radial bound is sufficient for every caller. */
 function greenEdge(g: Green, x: number, z: number): number {
   const px = x - g.x;
   const pz = z - g.z;
+  const limit = Math.max(g.ra, g.rc) * 1.06 + FRINGE + 7.5;
+  if (px * px + pz * pz > limit * limit) return Infinity;
   const a = px * g.ex + pz * g.ez;
   const c = px * -g.ez + pz * g.ex;
   const dn = Math.sqrt((a / g.ra) ** 2 + (c / g.rc) ** 2);
@@ -640,6 +660,9 @@ function greenEdge(g: Green, x: number, z: number): number {
 function blobDist(b: Blob, x: number, z: number): number {
   const px = x - b.x;
   const pz = z - b.z;
+  // The largest test is the 1.7 clearance around a hazard when planting.
+  const limit = 1.7 * 1.09 * Math.max(b.ra, b.rc);
+  if (px * px + pz * pz > limit * limit) return Infinity;
   const a = px * b.ex + pz * b.ez;
   const c = px * -b.ez + pz * b.ex;
   const d = Math.sqrt((a / b.ra) ** 2 + (c / b.rc) ** 2);
@@ -647,9 +670,7 @@ function blobDist(b: Blob, x: number, z: number): number {
 }
 
 /** The land of a hole before anything's built on it: its rise and fall along the way, and a roll (gentler on the fairway). */
-function landAt(h: Hole, x: number, z: number, v: number, u: number): number {
-  const fw = fairwayHalf(h, v);
-  const off = Math.abs(u - fairwayShift(h, v));
+function landAt(h: Hole, x: number, z: number, v: number, u: number, fw = fairwayHalf(h, v), off = Math.abs(u - fairwayShift(h, v))): number {
   const onFw = fw > 0 ? smooth(fw + 5, fw - 2, off) : 0;
   // Rolling land: long swells, humps and hollows, stronger out in the rough.
   const roll = noise2(x / 43, z / 43, 3) * 1.9 + noise2(x / 17, z / 17, 9) * 0.55 + noise2(x / 7.5, z / 7.5, 13) * 0.12;
@@ -674,7 +695,7 @@ function sampleHole(h: Hole, x: number, z: number) {
   // The land: the hole's rise and fall, and a roll to it (less on the fairway).
   const fw = fairwayHalf(h, v);
   const off = Math.abs(u - fairwayShift(h, v));
-  let y = landAt(h, x, z, v, u);
+  let y = landAt(h, x, z, v, u, fw, off);
 
   // The tee box: a level pad, a little proud of the land.
   const tl = h.legs[0];

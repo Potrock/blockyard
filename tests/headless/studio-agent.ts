@@ -1,4 +1,7 @@
 import { MockLanguageModelV4 } from 'ai/test';
+import { EventEmitter } from 'node:events';
+import type { ServerResponse } from 'node:http';
+import { rejects } from 'node:assert/strict';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -66,8 +69,41 @@ export default async function agentTest() {
     check(!lib.record(game), 'agent has no release');
     await d.restoreBackup(a, game, answer.revision);
     check(server().includes("'Hearts'"), 'recovery restores original sources');
+    await queuedReview(d,a);
   } finally {
     d.close();
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+/** A different project can occupy the owner's build queue between an Apply
+ * click and the write. Simulate a lost browser connection in that window. */
+async function queuedReview(d: Drafts, a: EditorAccess) {
+  const game='waiting-review';
+  const {revision,previewId}=await d.create(a,game,false,{template:'hunt'});
+  let session='';
+  const response=Object.assign(new EventEmitter(),{
+    writeHead(){return this;},end(){},
+    write(line:string){
+      const event=JSON.parse(line.slice(6));
+      if(event.type==='open')session=event.session;
+      return true;
+    },
+  });
+  d.chats.attach(a.account,previewId,response as unknown as ServerResponse,()=>true);
+  const request='c'.repeat(32);
+  const keys=[a.account,previewId,session] as const;
+  check(d.chats.send(...keys,{revision,request,message:'Try a change',propose:true}),'attached a review request');
+  await d.chats.next(...keys,0,()=>true,new AbortController().signal);
+  const before=d.read(a,game,'server.ts','utf8',0,9000).content;
+  const staged=await d.chats.propose(...keys,request,revision,'Review this edit',async()=>({
+    files:[{path:'server.ts',before,after:before+'\n// proposed\n'}],
+    test:{seed:1,ticks:60,checks:[],distances:[0,0]},
+  }));
+  check(staged?.files===1,'one changed file');
+  const first=d.create(a,'other-project',false,{template:'sprint'});
+  const waiting=d.applyProposal(a,game,revision,session,request);
+  response.emit('close');
+  await Promise.all([first,rejects(waiting,{status:409})]);
+  check(d.read(a,game,'server.ts','utf8',0,9000).revision===revision,'detached proposals cannot change a queued project');
 }

@@ -104,6 +104,11 @@ export function firstGameBlock(): number {
   return builtin().first;
 }
 
+/** Texture indices in engine face order for the Studio terrain preview. */
+export function builtinFaces(name: string): readonly number[] | undefined {
+  return builtin().byName.get(name)?.tex;
+}
+
 /** What `engine.set_game_blocks` takes for one variant. */
 interface Variant {
   name: string;
@@ -147,6 +152,11 @@ const isTexture = (t: BlockTexture | BlockFaces): t is BlockTexture => typeof t 
 /** The "missing" look: a block a server has that this screen's game doesn't (an older version). */
 const MISSING: BlockTexture = { paint: (x, y) => (((x >> 2) + (y >> 2)) & 1 ? '#f0f' : '#111') };
 
+// A new painter can close over a new palette even if the block IDs and layer numbers
+// stay fixed. Preserve source identity across game switches, not across a hot reload.
+const objectIds = new WeakMap<object, number>();
+let nextObject = 1;
+
 /**
  * A game's blocks as the engine and renderer take them. `palette`: keys whose ids are fixed
  * already (a server's), in id order; a key this game doesn't define keeps its id as a "missing"
@@ -158,8 +168,6 @@ export function gameBlocks(def: Pick<GameDefinition, 'id' | 'blocks'>, palette?:
   const textures: TextureLayer[] = [];
   const textureNames: string[] = [];
   const layerOf = new Map<string, number>();
-  const objectIds = new WeakMap<object, number>();
-  let nextObject = 1;
   const sourceKey = (s: BlockTexture | BuiltinTexture): string => {
     if (typeof s === 'string') return `s:${s}`;
     if ('layer' in s) return `b:${s.layer}`;
@@ -227,7 +235,7 @@ export function gameBlocks(def: Pick<GameDefinition, 'id' | 'blocks'>, palette?:
     textures,
     textureNames,
     defs,
-    textureKey: textures.length ? `${def.id}:${json}` : '',
+    textureKey: textures.length ? `${def.id}:${json}:${JSON.stringify([...layerOf.keys()])}` : '',
     looks,
   };
 }

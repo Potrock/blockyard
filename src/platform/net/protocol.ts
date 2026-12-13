@@ -309,7 +309,7 @@ export interface ServerWelcome {
   /** Null: watching until the client sends `start` (then `joined` names the player). */
   player: string | null;
   /** Where players start: where a watching client's camera looks on. */
-  spawn: { x: number; y: number; z: number; yaw: number };
+  spawn: { x: number; y: number; z: number; yaw: number; pitch?: number };
   /** Steps per second. */
   tickRate: number;
   /**
@@ -336,6 +336,8 @@ export interface TimedBatch extends HostBatch {
  * A `FrameReader` turns it back into a `TimedBatch`.
  */
 export interface WireBatch {
+  /** Initial public definitions only. A compact snapshot for clients that requested it. */
+  content?: { bytes: number; data: Uint8Array };
   events: HostEvent[];
   /** The frame's patch (absent: no frame this batch). */
   f?: unknown;

@@ -29,6 +29,22 @@ interface Way {
 
 /** Procedurally synthesised sound effects (no audio assets), positional relative to the camera. */
 export class Sfx {
+  private static primed = false;
+
+  /**
+   * On a cold browser the first AudioContext can synchronously wait for the
+   * OS audio service. Preload four local, silent PCM samples while loading
+   * the world. No playback or live context until the player's gesture.
+   */
+  static prepare() {
+    if (this.primed || typeof Audio === 'undefined') return;
+    this.primed = true;
+    const clip = new Audio();
+    clip.preload = 'auto';
+    clip.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQQAAACAgICA';
+    clip.load();
+  }
+
   private ctx: BaseAudioContext | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
@@ -68,10 +84,13 @@ export class Sfx {
   unlock() {
     if (!this.ctx) {
       const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.attach(new Ctor());
+      // A missing or unavailable output device must not block entering a game.
+      let context: AudioContext;
+      try { context = new Ctor(); } catch { return; }
+      this.attach(context);
     }
     const live = this.live;
-    if (live?.state === 'suspended') void live.resume();
+    if (live?.state === 'suspended') void live.resume().catch(() => {});
   }
 
   /** The graph on a context: the master (through a compressor), the noise, the reverb; loops waiting start. */

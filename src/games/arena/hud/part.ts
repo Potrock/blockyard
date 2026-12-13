@@ -250,7 +250,7 @@ function endRun(game: GameContext, run: EndRun, results: RunResult[]) {
 function keepFighting(game: GameContext, p: Player) {
   if (!ended?.run.won || ended.run.endless) return;
   ended = null;
-  for (const q of game.players) q.hud.widget(END.name).remove();
+  for (const q of game.players) q.hud.widgetHandle(END.name).remove();
   bus.emit('keepFighting', { player: p });
   call(game, 'all', { k: 'endless', q: `${p.name} chose to fight on`, t: 'Endless', s: 'How far can you go?' });
   crowd(game, { v: 1, r: 'roar' });

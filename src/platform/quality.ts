@@ -7,6 +7,16 @@ export interface Look {
   dpr: number;
 }
 
+/** Scale authored detail distances with the projected screen size. On the
+ * lean renderer leave more room for moving figures and nearby gameplay.
+ * Keep the bounds finite during resize and transient camera transitions. */
+export function detailScale(height:number,fov:number,performance:boolean) {
+  const pixels=Math.min(1,Math.sqrt(Math.max(1,height)/720));
+  const focal=Math.tan(75*Math.PI/360)/Math.tan(Math.min(160,Math.max(10,fov))*Math.PI/360);
+  const zoom=Math.min(1.55,Math.max(1,focal));
+  return (performance ? Math.max(.27,.4*pixels) : Math.max(.75,pixels))*zoom;
+}
+
 // Keep the browser UI at its native resolution. Bound the 3D canvas even on a 4K monitor.
 export function canvasRatio(look: Look, width: number, height: number): number {
   if (!look.settings.performanceMode) return look.dpr;
@@ -47,6 +57,11 @@ const NOTCHES: ((l: Look) => void)[] = [
   (l) => (l.settings.renderScale = Math.min(l.settings.renderScale, 0.75)),
   (l) => (l.settings.renderScale = Math.min(l.settings.renderScale, 0.6)),
 ];
+const LIGHT_NOTCHES = PERFORMANCE_SCALE.slice(1).map(scale =>
+  (l: Look) => (l.settings.renderScale = Math.min(l.settings.renderScale, scale)),
+);
+const GRAPHICS_FIELDS = ['renderScale', 'msaa', 'godrays', 'shadows', 'ssr', 'bloom', 'clouds'] as const;
+const ALL_LEVELS = Array.from({ length: NOTCHES.length + 1 }, (_, i) => i);
 
 /** Seconds of frames judged at a time. */
 const WINDOW = 1.5;
@@ -73,9 +88,13 @@ const FUTILE = 3;
  * the graphics aren't holding back isn't worth a worse picture.
  */
 export class AutoQuality {
-  level = 0;
+  // Keep saved levels stable across different screens and user preferences.
+  // The feedback loop moves only between distinct visual settings.
+  private levels = ALL_LEVELS;
+  private position = 0;
+  get level(): number { return this.levels[this.position]; }
+  private get limit(): number { return this.levels.length - 1; }
   enabled = true;
-  private limit = NOTCHES.length;
   private severe = 0;
   private samples: number[] = [];
   private span = 0;
@@ -102,20 +121,37 @@ export class AutoQuality {
 
   /** The player's settings as drawn at this level. */
   apply(s: Settings, dpr: number): Look {
-    const look: Look = { settings: { ...s }, dpr };
+    let look: Look = { settings: { ...s }, dpr };
     // Skip the normal ladder's effects, already off in this profile. Preserve the player's
     // preferences so switching it off restores their exact configuration.
-    this.limit = s.performanceMode ? PERFORMANCE_SCALE.length - 1 : NOTCHES.length;
-    this.level = Math.min(this.level, this.limit);
     if (s.performanceMode) {
       look.dpr = Math.min(1, dpr);
       const v = look.settings;
       v.shadows = 'off';
       v.msaa = v.bloom = v.godrays = v.ssr = v.clouds = false;
-      v.renderScale = Math.min(s.renderScale, PERFORMANCE_SCALE[this.enabled ? this.level : 0]);
-      return look;
+      v.renderScale = Math.min(s.renderScale, PERFORMANCE_SCALE[0]);
     }
-    if (this.enabled) for (let i = 0; i < this.level; i++) NOTCHES[i](look);
+    if (!this.enabled) return look;
+
+    // Build this list on settings changes, never per frame. Trying to turn
+    // off three already-disabled effects used to trip the "no benefit" stop
+    // before a machine could try a single useful change.
+    const requested = this.level;
+    const notches = s.performanceMode ? LIGHT_NOTCHES : NOTCHES;
+    this.levels = [0];
+    this.position = 0;
+    let last = look;
+    for (let i = 0; i < notches.length; i++) {
+      const next = { settings: { ...last.settings }, dpr: last.dpr };
+      notches[i](next);
+      if (last.dpr === next.dpr && GRAPHICS_FIELDS.every(key => last.settings[key] === next.settings[key])) continue;
+      last = next;
+      this.levels.push(i + 1);
+      if (i + 1 <= requested) {
+        this.position = this.limit;
+        look = next;
+      }
+    }
     return look;
   }
 
@@ -124,7 +160,8 @@ export class AutoQuality {
    * their settings), measured afresh.
    */
   reset(level = 0) {
-    this.level = Math.max(0, Math.min(NOTCHES.length, Math.floor(level) || 0));
+    this.levels = ALL_LEVELS;
+    this.position = Math.max(0, Math.min(NOTCHES.length, Math.floor(level) || 0));
     this.samples = [];
     this.severe = 0;
     this.span = 0;
@@ -149,14 +186,14 @@ export class AutoQuality {
       return false;
     }
     this.severe = ms >= 100 ? this.severe + 1 : 0;
-    if (this.severe >= 5 && this.level < this.limit) {
+    if (this.severe >= 5 && this.position < this.limit) {
       this.severe = 0;
       this.samples.length = 0;
       this.span = 0;
       this.before = this.stalled = null;
       this.futile = 0;
       this.trying = false;
-      return this.change(Math.max(2, this.limit - 2 - this.level));
+      return this.change(Math.max(2, this.limit - 2 - this.position));
     }
     if (ms <= HITCH) this.hitches = 0;
     else if (++this.hitches < CRAWL) return false;
@@ -203,21 +240,21 @@ export class AutoQuality {
       this.stalled = mean;
       this.futile = 0;
       this.before = null;
-      return this.change(this.futileFrom - this.level);
+      return this.change(this.futileFrom - this.position);
     }
-    if (this.level >= this.limit) return false;
-    this.before = { mean, from: this.level };
+    if (this.position >= this.limit) return false;
+    this.before = { mean, from: this.position };
     // Far too slow (under about 23 fps): two notches at once.
     return this.change(mean > SLOW * 2 ? 2 : 1);
   }
 
   private change(by: number): boolean {
-    const was = this.level;
-    this.level = Math.max(0, Math.min(this.limit, this.level + by));
+    const was = this.position;
+    this.position = Math.max(0, Math.min(this.limit, this.position + by));
     if (by < 0 && this.stalled === null) this.trying = true;
     this.roomFor = 0;
     this.settle = 1;
-    return this.level !== was;
+    return this.position !== was;
   }
 }
 

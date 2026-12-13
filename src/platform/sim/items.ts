@@ -1,4 +1,4 @@
-import type { AtlasPixels, GameContext, GameEvents, ItemApi, ItemDefinition, ItemStack, InventoryApi, Pickup, Player, Vec3 } from '../api/types';
+import type { AtlasPixels, GameContext, GameEvents, ItemApi, ItemDefinition, ItemStack, InventoryApi, Pickup, PickupOptions, Player, Vec3 } from '../api/types';
 import type { Content } from '../content';
 import type { Presentation } from './present';
 import type { ItemKind } from '../api/items';
@@ -212,6 +212,7 @@ class PickupImpl implements Pickup {
     readonly delay = 0.5,
     /** Who threw it (their id): not pulled back to them until they've been out of its reach. */
     public from: string | null = null,
+    readonly reach = 3.2,
   ) {
     this.vel = { x: velocity?.x ?? 0, y: velocity?.y ?? 0, z: velocity?.z ?? 0 };
   }
@@ -262,8 +263,10 @@ export class ItemSim implements ItemApi {
     this.s.content.defineAtlas(name, source);
   }
 
-  spawnPickup(item: string, at: Vec3, opts: { count?: number; velocity?: Vec3; beam?: string; despawn?: number; for?: Player; delay?: number; from?: Player } = {}): Pickup {
+  spawnPickup(item: string, at: Vec3, opts: PickupOptions = {}): Pickup {
     if (!this.defs.has(item)) throw new Error(`items.spawnPickup: unknown item "${item}"`);
+    if (opts.reach !== undefined && (!Number.isFinite(opts.reach) || opts.reach <= 0))
+      throw RangeError('Pickup reach must be a positive distance');
     const p = new PickupImpl(
       this.nextId++,
       item,
@@ -276,6 +279,7 @@ export class ItemSim implements ItemApi {
       opts.for?.id ?? null,
       opts.delay ?? 0.5,
       opts.from?.id ?? null,
+      opts.reach,
     );
     this.pickups.push(p);
     return p;
@@ -327,7 +331,7 @@ export class ItemSim implements ItemApi {
       // collected.
       const owner = p.owner !== null && players.some((pl) => pl.id === p.owner) ? p.owner : null;
       let who: Player | null = null;
-      let d = 3.2;
+      let d = p.reach;
       let dx = 0;
       let dy = 0;
       let dz = 0;
@@ -340,7 +344,7 @@ export class ItemSim implements ItemApi {
         const e = Math.hypot(ex, ey, ez);
         // Its thrower, until they've stepped out of its reach once.
         if (pl.id === p.from) {
-          if (e < 3.2) continue;
+          if (e < p.reach) continue;
           p.from = null;
         }
         if (e < d) {
@@ -352,10 +356,10 @@ export class ItemSim implements ItemApi {
         }
       }
       if (!who) continue;
-      const step = Math.min(d, dt * 9);
-      p.pos.x += (dx / d) * step;
-      p.pos.y += (dy / d) * step;
-      p.pos.z += (dz / d) * step;
+      const part = d > 0 ? Math.min(1, dt * 9 / d) : 0;
+      p.pos.x += dx * part;
+      p.pos.y += dy * part;
+      p.pos.z += dz * part;
       p.settled = false;
       p.ride = null;
       p.vel.x = p.vel.y = p.vel.z = 0;

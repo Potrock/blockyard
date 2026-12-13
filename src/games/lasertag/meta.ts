@@ -10,6 +10,11 @@ export default defineMeta({
   title: 'Laser Tag',
   tagline: 'Tag them before they tag you',
   accent: '#39f3ff',
+  uniform: {
+    top: 'track', topColor: '#38296d', accent: '#39f3ff', trim: '#ff73c6', outerwear: 'vest',
+    bottom: 'joggers', bottomColor: '#282142', shoes: 'sneakers', shoeColor: '#8c5ec3',
+    gloves: 'padded', gloveColor: '#191c39',
+  },
   controls: [
     ['LMB', 'tag'],
     ['1 2', 'taggers'],

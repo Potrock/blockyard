@@ -66,11 +66,35 @@ const gzipped = promisify(gzip);
 /** Each file's compressed copies, made once: a build's files never change while it's served. */
 const packs = new Map<string, Promise<Buffer>>();
 
-function pack(file: string, body: Buffer, encoding: 'br' | 'gzip'): Promise<Buffer> {
+type Encoding = 'br' | 'gzip';
+
+/** Prefer Brotli on a tie. Do not serve encodings the browser declined. */
+function encodingFor(header = ''): Encoding | undefined {
+  const quality = new Map<string, number>();
+  for (const coding of header.toLowerCase().split(',')) {
+    const [name, weight] = coding.trim().split(/\s*;\s*q\s*=\s*/);
+    quality.set(name, weight === undefined ? 1 : Number(weight) || 0);
+  }
+  const br = quality.get('br') ?? 0;
+  const gzip = quality.get('gzip') ?? 0;
+  return br > 0 && br >= gzip ? 'br' : gzip > 0 ? 'gzip' : undefined;
+}
+
+async function encoded(file: string, packed: string, encoding: Encoding) {
+  // Production frame builds include both variants. A regular site build
+  // or an older directory can still be served by compressing on first use.
+  if (existsSync(packed)) return readFile(packed);
+  const body = await readFile(file);
+  return encoding === 'br'
+    ? brotli(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 9, [constants.BROTLI_PARAM_SIZE_HINT]: body.length } })
+    : gzipped(body, { level: 9 });
+}
+
+function pack(file: string, packed: string, encoding: Encoding): Promise<Buffer> {
   const key = `${encoding}\0${file}`;
   let p = packs.get(key);
   if (!p) {
-    p = encoding === 'br' ? brotli(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 9, [constants.BROTLI_PARAM_SIZE_HINT]: body.length } }) : gzipped(body, { level: 9 });
+    p = encoded(file, packed, encoding);
     packs.set(key, p);
     p.catch(() => packs.delete(key));
   }
@@ -108,16 +132,15 @@ async function send(req: IncomingMessage, res: ServerResponse, files: FrameFiles
       : // Hashed names never change: kept for good. (Any origin may load them: the frame is `null`.)
         { 'Content-Type': TYPES[ext] ?? 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable' };
   headers['X-Content-Type-Options'] = 'nosniff';
-  let body: Buffer = await readFile(file);
+  let encoding: Encoding | undefined;
   if (PACKED.has(ext)) {
     headers['Vary'] = 'Accept-Encoding';
-    const takes = String(req.headers['accept-encoding'] ?? '');
-    const encoding = /\bbr\b/.test(takes) ? 'br' : /\bgzip\b/.test(takes) ? 'gzip' : null;
-    if (encoding) {
-      body = await pack(file, body, encoding);
-      headers['Content-Encoding'] = encoding;
-    }
+    encoding = encodingFor(req.headers['accept-encoding']);
+    if (encoding) headers['Content-Encoding'] = encoding;
   }
+  const body = encoding
+    ? await pack(file, join(files.dir, 'encoded', name + '.' + encoding), encoding)
+    : await readFile(file);
   res.writeHead(200, { ...headers, 'Content-Length': String(body.length) });
   res.end(req.method === 'HEAD' ? undefined : body);
 }

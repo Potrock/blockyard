@@ -47,6 +47,10 @@ function buildStructures(plan: SeaChart, overrides?: IslandOptions['builders']) 
   ];
 }
 
+export function islandStart() {
+  return { spawn: { x: 0.5, y: 65.08, z: 9.5 } };
+}
+
 /** A playable island world. Every part can be used independently, including in uploaded games. */
 export function archipelago(meta: GameMeta, options: IslandOptions = {}) {
   const plan = chart(options);
@@ -59,7 +63,7 @@ export function archipelago(meta: GameMeta, options: IslandOptions = {}) {
     world: {
       seed: plan.seed, terrain: 'map', map: () => islandMap(plan),
       structures: buildStructures(plan, options.builders),
-      spawn: { x: 0.5, y: 65.08, z: 9.5 },
+      ...islandStart(),
       showcase: {
         eye: { x: -14, y: 72, z: 23 },
         target: { x: 0, y: 71.6, z: -6 },

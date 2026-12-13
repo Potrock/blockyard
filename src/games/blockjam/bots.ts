@@ -49,7 +49,7 @@ const minds = new Map<Baller, Mind>();
 export const bots = {
   add(m: Match, b: Baller) {
     const level = levelOf(m, b);
-    minds.set(b, { talent: Math.random(), skill: 0.5, level, boost: true, boostAt: 0, shooting: false, releaseAt: 0, tap: 0, thinkAt: 0, spot: null, spotUntil: 0, leaptAt: -9, plan: 'drive', planSpot: null, had: false });
+    minds.set(b, { talent: m.rng.next(), skill: 0.5, level, boost: true, boostAt: 0, shooting: false, releaseAt: 0, tap: 0, thinkAt: 0, spot: null, spotUntil: 0, leaptAt: -9, plan: 'drive', planSpot: null, had: false });
   },
   forget(b: Baller) {
     minds.delete(b);
@@ -104,8 +104,8 @@ function think(game: Game, m: Match, b: Baller, bot: Bot, mind: Mind, now: numbe
   mind.level = level;
   mind.skill = level.skill[0] + mind.talent * (level.skill[1] - level.skill[0]);
   if (now >= mind.boostAt) {
-    mind.boostAt = now + 0.8 + Math.random();
-    mind.boost = Math.random() < level.turbo;
+    mind.boostAt = now + 0.8 + m.rng.next();
+    mind.boost = m.rng.next() < level.turbo;
   }
   // A tap of shoot lasts one tick.
   if (mind.tap > 0) {
@@ -132,7 +132,7 @@ function think(game: Game, m: Match, b: Baller, bot: Bot, mind: Mind, now: numbe
   }
   const ball = m.ball;
   const holder = ball.mode === 'held' ? ball.holder : null;
-  if (holder === b && !mind.had) newPlan(b, mind);
+  if (holder === b && !mind.had) newPlan(m, b, mind);
   mind.had = holder === b;
   if (holder === b) return offenseWithBall(game, m, b, bot, mind, now);
   if (ball.mode === 'flight' || (ball.mode === 'dead' && !ball.inbound && m.phase === 'tip')) return chase(game, m, b, bot, mind, now);
@@ -165,15 +165,15 @@ function tap(bot: Bot, mind: Mind) {
 }
 
 /** A possession's idea: mostly at the rim, often a pull-up, now and then from downtown. */
-function newPlan(b: Baller, mind: Mind) {
-  const r = Math.random();
+function newPlan(m: Match, b: Baller, mind: Mind) {
+  const r = m.rng.next();
   const side = b.team.side;
   const c = rim(side);
   mind.plan = r < 0.45 ? 'drive' : r < 0.78 ? 'jumper' : 'three';
   if (mind.plan === 'drive') mind.planSpot = null;
   else {
-    const ang = (Math.random() - 0.5) * Math.PI * 0.85;
-    const dist = mind.plan === 'three' ? 7.2 : 4.2 + Math.random() * 1.8;
+    const ang = (m.rng.next() - 0.5) * Math.PI * 0.85;
+    const dist = mind.plan === 'three' ? 7.2 : 4.2 + m.rng.next() * 1.8;
     mind.planSpot = { x: c.x - side * Math.cos(ang) * dist, z: Math.max(-HALF_WIDTH + 0.8, Math.min(HALF_WIDTH - 0.8, Math.sin(ang) * dist)) };
   }
 }
@@ -212,20 +212,20 @@ function offenseWithBall(_game: Game, m: Match, b: Baller, bot: Bot, mind: Mind,
     const hurry = m.shotClock < 3.5 || (m.clock < 3 && m.phase === 'live');
     // The lane's open (or they're on fire): to the rim for a dunk.
     const fire = s.fire === 1;
-    const laneOpen = guard > 1.6 || fire || Math.random() < 0.08;
-    if (mind.plan === 'drive' && d < DUNK_RANGE * 0.92 && laneOpen && (s.turbo > 0.15 || fire) && (fire || Math.random() < 0.3 + 0.7 * mind.level.turbo)) {
+    const laneOpen = guard > 1.6 || fire || m.rng.next() < 0.08;
+    if (mind.plan === 'drive' && d < DUNK_RANGE * 0.92 && laneOpen && (s.turbo > 0.15 || fire) && (fire || m.rng.next() < 0.3 + 0.7 * mind.level.turbo)) {
       bot.controls.hold('ShiftLeft', true);
       tap(bot, mind);
       return;
     }
     // Room for a jumper: at their spot (a pull-up, a three), or anywhere in range when it's open.
-    const range = fire ? 9 : guard > 2.4 && Math.random() < 0.45 ? 8.6 : 7.2;
+    const range = fire ? 9 : guard > 2.4 && m.rng.next() < 0.45 ? 8.6 : 7.2;
     const atSpot = mind.planSpot ? Math.hypot(p.x - mind.planSpot.x, p.z - mind.planSpot.z) < 0.9 : false;
-    const wide = mind.plan !== 'drive' && (atSpot ? guard > 1.1 || Math.random() < 0.3 : false);
-    if (wide || (mind.plan === 'drive' && d < range && guard > 2.2 && Math.random() < 0.18 + mind.skill * 0.2) || hurry) {
+    const wide = mind.plan !== 'drive' && (atSpot ? guard > 1.1 || m.rng.next() < 0.3 : false);
+    if (wide || (mind.plan === 'drive' && d < range && guard > 2.2 && m.rng.next() < 0.18 + mind.skill * 0.2) || hurry) {
       mind.shooting = true;
       // Let go near the top, as well as their skill allows.
-      const miss = (Math.random() - 0.5) * 0.3 * (1.2 - mind.skill);
+      const miss = (m.rng.next() - 0.5) * 0.3 * (1.2 - mind.skill);
       mind.releaseAt = now + SHOT_APEX + miss;
       bot.controls.hold('ShiftLeft', false);
       bot.controls.hold('Space', true);
@@ -234,7 +234,7 @@ function offenseWithBall(_game: Game, m: Match, b: Baller, bot: Bot, mind: Mind,
       return;
     }
     // Hounded, and the teammate's open: pass.
-    if (mate && guard < 1.2 && Math.random() < 0.4) {
+    if (mate && guard < 1.2 && m.rng.next() < 0.4) {
       const mp = mate.player.position;
       let open = Infinity;
       for (const f of foes) open = Math.min(open, Math.hypot(f.player.position.x - mp.x, f.player.position.z - mp.z));
@@ -254,21 +254,21 @@ function offenseWithBall(_game: Game, m: Match, b: Baller, bot: Bot, mind: Mind,
   let tx = r.x - side * 0.8;
   let tz = r.z;
   if (guard < 2.5) {
-    const away = Math.sign(p.z - guardAt.z) || (Math.random() < 0.5 ? 1 : -1);
+    const away = Math.sign(p.z - guardAt.z) || (m.rng.next() < 0.5 ? 1 : -1);
     tz += away * 2.2;
   }
   tz = Math.max(-HALF_WIDTH + 1, Math.min(HALF_WIDTH - 1, tz));
   runTo(bot, mind, { x: tx, z: tz }, s.turbo > 0.35 && (guard > 1.5 || d > 9), 0.5);
 }
 
-function offenseOffBall(_game: Game, _m: Match, b: Baller, bot: Bot, mind: Mind, now: number, holder: Baller) {
+function offenseOffBall(_game: Game, m: Match, b: Baller, bot: Bot, mind: Mind, now: number, holder: Baller) {
   const side = b.team.side;
   const r = rim(side);
   const p = bot.position;
   const s = jamOf(bot);
   // A cut to the rim, and a leap for the lob when the holder's driving or stuck.
   const near = fromRim(side, p.x, p.z);
-  if (near < 3 && s.air === 0 && now - mind.leaptAt > 2.5 && Math.random() < 0.02 + mind.skill * 0.02) {
+  if (near < 3 && s.air === 0 && now - mind.leaptAt > 2.5 && m.rng.next() < 0.02 + mind.skill * 0.02) {
     mind.leaptAt = now;
     bot.controls.hold('ShiftLeft', true);
     tap(bot, mind);
@@ -285,9 +285,9 @@ function offenseOffBall(_game: Game, _m: Match, b: Baller, bot: Bot, mind: Mind,
       { x: r.x - side * 1.6, z: 0.8 },
     ];
     const hp = holder.player.position;
-    const scored = spots.map((q) => Math.hypot(q.x - hp.x, q.z - hp.z) + Math.random() * 3);
+    const scored = spots.map((q) => Math.hypot(q.x - hp.x, q.z - hp.z) + m.rng.next() * 3);
     mind.spot = spots[scored.indexOf(Math.max(...scored))];
-    mind.spotUntil = now + 2 + Math.random() * 2.5;
+    mind.spotUntil = now + 2 + m.rng.next() * 2.5;
   }
   runTo(bot, mind, mind.spot, false, 0.6);
 }
@@ -319,15 +319,15 @@ function defend(_game: Game, m: Match, b: Baller, bot: Bot, mind: Mind, now: num
   const close = Math.hypot(hp.x - p.x, hp.z - p.z);
   // A leap at a shot going up, or a dunk coming in.
   if (s.air === 0 && now - mind.leaptAt > 0.8) {
-    if ((hs.air === 1 && hs.t < 0.22 && close < 1.6 && Math.random() < (0.08 + mind.skill * 0.08) * L.leap) || (hs.air === 3 && close < 2.6 && Math.random() < (0.03 + mind.skill * 0.04) * L.leap)) {
+    if ((hs.air === 1 && hs.t < 0.22 && close < 1.6 && m.rng.next() < (0.08 + mind.skill * 0.08) * L.leap) || (hs.air === 3 && close < 2.6 && m.rng.next() < (0.03 + mind.skill * 0.04) * L.leap)) {
       mind.leaptAt = now;
       tap(bot, mind);
       return;
     }
   }
   // A swipe, now and then; a shove, more rarely.
-  if (close < 1.5 && hs.air === 0 && Math.random() < (0.006 + mind.skill * 0.01) * L.steal) bot.controls.press('KeyE');
-  else if (close < 1.8 && Math.random() < (0.004 + mind.skill * 0.004) * L.shove && s.turbo > 0.3) {
+  if (close < 1.5 && hs.air === 0 && m.rng.next() < (0.006 + mind.skill * 0.01) * L.steal) bot.controls.press('KeyE');
+  else if (close < 1.8 && m.rng.next() < (0.004 + mind.skill * 0.004) * L.shove && s.turbo > 0.3) {
     bot.controls.hold('ShiftLeft', true);
     bot.controls.press('KeyE');
   }

@@ -1,10 +1,9 @@
 import type { Client, ClientKit } from '@platform/client';
 import { CLUBS, clubOf, lieEffect, strike, type Club, type Swing } from '../clubs';
 import { course, Surf, SURF_NAMES } from '../course';
-import { mph } from '../course/wind';
 import { puttSpeed, simulate } from '../physics';
 import { MSG, type AddressMsg } from '../protocol';
-import { S, clamp, dirOf, feet, yards, yawOf } from '../scale';
+import { S, clamp, dirOf, feet, yards } from '../scale';
 import { flightAt, restAt, type GolfState } from './state';
 
 /**
@@ -81,7 +80,16 @@ export function swingKit(st: GolfState): ClientKit {
   let pathCanvas: HTMLCanvasElement;
   let el: HTMLElement;
   let unstyle: (() => void) | null = null;
-  const q = (s: string) => el.querySelector(s) as HTMLElement;
+  let ticksKey = '', pathKey = '';
+  const nodes = new Map<string, HTMLElement>();
+  const q = (s: string) => {
+    if (!nodes.has(s)) nodes.set(s, el.querySelector(s) as HTMLElement);
+    return nodes.get(s)!;
+  };
+  const label = (s: string, text: string) => {
+    const node = q(s);
+    if (node.textContent !== text) node.textContent = text;
+  };
 
   const clubNow = (client: Client): Club => clubOf(client.me.hand.item) ?? CLUBS[0];
 
@@ -188,6 +196,7 @@ export function swingKit(st: GolfState): ClientKit {
   const release = (client: Client) => {
     phase = 'idle';
     addr = null;
+    st.landing = null;
     watching = null;
     el.classList.remove('on', 'putting', 'back', 'down', 'watch');
     client.hud.marker('golf:ring', null);
@@ -199,6 +208,8 @@ export function swingKit(st: GolfState): ClientKit {
   return {
     name: 'golf.swing',
     setup(client) {
+      nodes.clear();
+      ticksKey = pathKey = '';
       unstyle = client.hud.style(CSS);
       el = document.createElement('div');
       el.className = 'gs';
@@ -214,6 +225,7 @@ export function swingKit(st: GolfState): ClientKit {
         </div>
         <canvas class="gs-path" width="96" height="190"></canvas>
         <div class="gs-help"></div>
+        <div class="gs-keys"><b>Wheel</b> Club   <b>↑ ↓ ← →</b> Spin   <b>Q</b> View   <b>E</b> Step away</div>
         <div class="gs-strike"><div class="gs-ball"><div class="gs-dot"></div></div><div class="gs-strike-label"></div></div>
         <div class="gs-quality"></div>`;
       client.hud.layer('golf.swing', 'panels').append(el);
@@ -366,6 +378,9 @@ export function swingKit(st: GolfState): ClientKit {
         q('.gs-quality').className = 'gs-quality';
       }
 
+      const follow = Math.max(0, (now - sentAt) / 1000);
+      st.stroke = phase === 'back' || phase === 'down' ? -Math.max(0, m) :
+        phase === 'sent' || phase === 'watch' ? Math.min(1, follow * 4.5) * Math.min(1, power + 0.23) : 0;
       // The camera.
       if (phase === 'aim' || phase === 'back' || phase === 'down' || phase === 'sent') {
         if (!addr) return;
@@ -374,11 +389,17 @@ export function swingKit(st: GolfState): ClientKit {
         const d = dirOf(yaw);
         const pitch = client.me.look.pitch;
         // Behind the ball, looking down the line: the ball two thirds of the way down the view.
-        const back = putt ? 2.2 : 3.2;
-        const up = putt ? 1 : 1.35;
+        const portrait = clamp((1 - client.view.camera.aspect) * 1.88, 0, 1);
+        const back = (putt ? 2.8 : 3.5) + 1.35 * portrait;
+        const up = (putt ? 1.17 : 1.46) + .36 * portrait;
         let p = { x: b.x - d.x * back, y: b.y + up, z: b.z - d.z * back };
         const ahead = putt ? 6 : 14;
         let t = { x: b.x + d.x * ahead, y: b.y + (putt ? -1.26 : -2.9) + Math.tan(clamp(pitch + 0.25, -0.6, 0.9)) * ahead, z: b.z + d.z * ahead };
+        // Include the full golfer and ball on a tall screen. Keep the camera parallel to the shot.
+        p.x += d.z * portrait * .43;
+        t.x += d.z * portrait * .43;
+        p.z -= d.x * portrait * .43;
+        t.z -= d.x * portrait * .43;
         // Q: a look at where it's going (the ring, or the hole).
         const pin = course.pin(addr.hole);
         const aimAt = putt ? { x: pin.x, y: pin.y, z: pin.z } : landing(client, club);
@@ -439,24 +460,28 @@ export function swingKit(st: GolfState): ClientKit {
     el.classList.toggle('putting', putt);
     el.classList.toggle('back', phase === 'back');
     el.classList.toggle('down', phase === 'down');
+    el.classList.toggle('tracing', mode === 'mouse' && (phase === 'back' || phase === 'down'));
     // The club and what it does from here.
     const effect = lieEffect(addr.lie, club);
-    q('.gs-club-name').textContent = club.name;
-    const ticks = q('.gs-ticks');
-    if (putt) {
-      q('.gs-club-carry').textContent = `meter ${Math.round(feet(scale))} ft`;
+    const key = `${club.id}/${addr.hole}/${addr.lie}/${scale}/${spin}/${curve}/${dist}`;
+    if (key !== ticksKey) {
+      ticksKey = key;
+      label('.gs-club-name', club.name);
       const ft = Math.round(feet(scale));
-      ticks.innerHTML = [0.25, 0.5, 0.75, 1].map((f) => `<span style="left:${at(f) * 100}%">${Math.round(ft * f)} ft</span>`).join('');
-    } else {
-      const c = carries(club, addr.lie);
-      q('.gs-club-carry').textContent = `${c[3]} yds carry`;
-      ticks.innerHTML = [0.25, 0.5, 0.75, 1].map((f, i) => `<span style="left:${at(f) * 100}%">${c[i]}</span>`).join('');
+      const c = putt ? null : carries(club, addr.lie);
+      label('.gs-club-carry', c ? `${c[3]} yds` : `${ft} ft`);
+      q('.gs-ticks').innerHTML = [0.25, 0.5, 0.75, 1].map((f, i) =>
+        `<span style="left:${at(f) * 100}%">${c ? c[i] : Math.round(ft * f) + ' ft'}</span>`,
+      ).join('');
+      const lie = SURF_NAMES[addr.lie];
+      const lost = Math.round((1 - effect.speed * (club.wood ? effect.woods : 1)) * 100);
+      label('.gs-lie', `${lie.replace(/^./, (s) => s.toUpperCase())}${!putt && lost > 2 ? ` · ${lost}% shorter` : ''}`);
+      label('.gs-read', putt ? readPutt(addr, dist) : `${Math.round(yards(dist))} yds to pin · ${elev(pin.y - addr.ball.y)}`);
+      const dot = q('.gs-dot');
+      dot.style.left = `${50 + curve * 34}%`;
+      dot.style.top = `${50 - spin * 34}%`;
+      label('.gs-strike-label', putt ? (spin > 0 ? 'Rolling' : spin < 0 ? 'Skidding' : 'Centred') : strikeLabel(spin, curve));
     }
-    const lie = SURF_NAMES[addr.lie];
-    const lost = Math.round((1 - effect.speed * (club.wood ? effect.woods : 1)) * 100);
-    q('.gs-lie').textContent = `${lie.replace(/^./, (s) => s.toUpperCase())}${!putt && lost > 2 ? ` · about ${lost}% shorter` : ''} · wind ${mph(addr.wind)} mph ${arrow(yawOf(addr.wind.x, addr.wind.z) - client.me.look.yaw, mph(addr.wind))}`;
-    // Reading it: how far, up or down, which way it breaks.
-    q('.gs-read').textContent = putt ? readPutt(addr, dist) : `${Math.round(yards(dist))} yds to the pin · ${elev(pin.y - addr.ball.y)}`;
     // The meter (the notch only for the clicks).
     const notch = mode === 'meter' ? WINDOW * (power > 1 ? 1 - (power - 1) * 5 : 1) : 0.012;
     q('.gs-notch').style.left = `${at(-notch) * 100}%`;
@@ -468,30 +493,21 @@ export function swingKit(st: GolfState): ClientKit {
     q('.gs-fill').style.left = `${at(0) * 100}%`;
     q('.gs-power').style.left = `${at(mode === 'mouse' && phase === 'down' ? sw.peak : power) * 100}%`;
     q('.gs-power').style.display = phase === 'down' || phase === 'sent' ? 'block' : 'none';
-    q('.gs-help').textContent =
-      phase === 'aim'
-        ? client.input.device === 'touch'
-          ? 'HOLD SWING, PULL DOWN, FLICK UP THROUGH THE BALL · DRAG OR THE STICK TO AIM · TAP A CLUB'
-          : 'HOLD CLICK, PULL BACK, SWING UP THROUGH THE BALL · MOUSE / A D AIM · WHEEL CLUB · ARROWS STRIKE POINT · Q LOOK · E STEP AWAY'
-        : mode === 'mouse'
-          ? phase === 'back'
-            ? 'PULL BACK FOR POWER · THEN SWING UP, STRAIGHT'
-            : phase === 'down'
-              ? 'THROUGH THE BALL…'
-              : ''
-          : phase === 'back'
-            ? 'SPACE TO SET THE POWER'
-            : phase === 'down'
-              ? 'SPACE IN THE NOTCH'
-              : '';
-    drawPath(putt);
-    // The strike point.
-    const dot = q('.gs-dot');
-    dot.style.left = `${50 + curve * 34}%`;
-    dot.style.top = `${50 - spin * 34}%`;
-    q('.gs-strike-label').textContent = putt ? (spin > 0 ? 'Rolling' : spin < 0 ? 'Skidding' : 'Centred') : strikeLabel(spin, curve);
+    const touch = client.input.device === 'touch';
+    label('.gs-help', phase === 'aim'
+      ? (touch ? 'Hold Swing, drag down, then flick up' : 'Hold click, pull back and swing up   ·   Space for meter')
+      : mode === 'mouse'
+        ? phase === 'back' ? 'Pull back for power, then swing up' : phase === 'down' ? 'Follow through' : ''
+        : phase === 'back' ? (touch ? 'Tap Meter to set power' : 'Press Space to set power')
+        : phase === 'down' ? (touch ? 'Tap Meter in the green' : 'Press Space in the green') : '');
+    const path = `${mode}/${putt}/${sw.trail.length}/${sw.x}/${sw.y}`;
+    if (mode === 'mouse' && (phase === 'back' || phase === 'down') && pathKey !== path) {
+      drawPath(putt);
+      pathKey = path;
+    }
     // Where it's going: the ring (a full swing), and the pin.
     const r = landing(client, club);
+    st.landing = r;
     if (r && !putt) client.hud.marker('golf:ring', r, { shape: 'ring', color: '#ffffff', size: { world: 3.2, min: 10, max: 120 }, label: `${Math.round(yards(Math.hypot(r.x - addr.ball.x, r.z - addr.ball.z)))}` });
     else client.hud.marker('golf:ring', null);
     client.hud.marker('golf:pin', { x: pin.x, y: pin.y + 3.2, z: pin.z }, { shape: 'diamond', color: '#ff5a4a', size: 11, edge: true, label: putt ? `${Math.round(feet(dist))} ft` : `${Math.round(yards(dist))} yds` });
@@ -511,7 +527,7 @@ export function swingKit(st: GolfState): ClientKit {
     const px = (x: number) => W / 2 + x * unit * 0.9;
     const py = (y: number) => top + y * unit;
     g.clearRect(0, 0, W, H);
-    g.fillStyle = '#0d1a10aa';
+    g.fillStyle = '#0e302fef';
     g.fillRect(0, 0, W, H);
     // The overswing past full.
     g.fillStyle = '#ff5a4a33';
@@ -581,14 +597,6 @@ function elev(dy: number): string {
   return Math.abs(ft) < 2 ? 'level' : ft > 0 ? `${ft} ft uphill` : `${-ft} ft downhill`;
 }
 
-/** An arrow for the wind, turned from where you look (up: behind you, helping). */
-function arrow(rel: number, speed: number): string {
-  if (speed < 1) return '';
-  const a = ((rel % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
-  const arrows = ['↑', '↖', '←', '↙', '↓', '↘', '→', '↗'];
-  return arrows[(Math.round(a / (Math.PI / 4)) + 8) % 8];
-}
-
 /** A putt read: its length, the rise or fall, and which way and how much it breaks along the line. */
 function readPutt(a: AddressMsg, dist: number): string {
   const pin = course.pin(a.hole);
@@ -615,14 +623,14 @@ const CSS = `
 .gs { position: absolute; inset: 0; display: none; font-family: var(--sans); color: #f3f7ef; pointer-events: none; }
 .gs.on { display: block; }
 .gs.watch .gs-meter, .gs.watch .gs-info, .gs.watch .gs-strike { display: none; }
-.gs-info { position: absolute; left: 18px; bottom: 84px; display: flex; flex-direction: column; gap: 3px; padding: 10px 14px; border-radius: 6px; background: linear-gradient(160deg, #0d1a10dd, #173022cc); border: 1px solid #9be26b33; box-shadow: 0 4px 18px #0007; max-width: 300px; }
-.gs-club { display: flex; align-items: baseline; gap: 10px; }
+.gs-info { position: absolute; left: 18px; bottom: 24px; display: flex; flex-direction: column; gap: 4px; padding: 11px 14px; max-width: min(256px, 24vw); }
+.gs-club { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .gs-club-name { font: 700 26px/1 var(--pixel); letter-spacing: 0.08em; text-transform: uppercase; }
-.gs-club-carry { font: 600 14px/1 var(--sans); opacity: 0.85; }
+.gs-club-carry { font: 700 15px/1 var(--sans); color: #c0f378; white-space: nowrap; }
 .gs-lie, .gs-read { font: 600 13px/1.35 var(--sans); opacity: 0.92; }
 .gs-read { color: #d8f5c6; }
-.gs-meter { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); width: min(620px, 56vw); }
-.gs-track { position: relative; height: 20px; border-radius: 4px; background: linear-gradient(#0d1a10cc, #173022cc); border: 2px solid #f3f7ef55; overflow: hidden; box-shadow: 0 2px 10px #0008; }
+.gs-meter { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); width: min(548px, 48vw); }
+.gs-track { position: relative; height: 18px; border-radius: 9px; background: #0d2b28e6; border: 2px solid #edf4d7a1; overflow: hidden; box-shadow: 0 2px 8px #0005; }
 .gs-over { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(135deg, #ff5a4a55 0 6px, #ff5a4a22 6px 12px); }
 .gs-notch { position: absolute; top: 0; bottom: 0; background: #9be26b; box-shadow: 0 0 10px #9be26b; }
 .gs-fill { position: absolute; top: 4px; bottom: 4px; background: linear-gradient(90deg, #f3f7ef33, #ffd84dcc); border-radius: 2px; }
@@ -630,17 +638,48 @@ const CSS = `
 .gs-mark { position: absolute; top: -2px; bottom: -2px; width: 4px; margin-left: -2px; background: #fff; box-shadow: 0 0 6px #fff; }
 .gs-ticks { position: relative; height: 15px; font: 600 12px/15px var(--sans); color: #f3f7efcc; text-shadow: 0 1px 2px #000c; }
 .gs-ticks span { position: absolute; transform: translateX(-50%); }
-.gs-help { position: absolute; bottom: 128px; left: 50%; transform: translateX(-50%); font: 600 11px/1 var(--pixel); letter-spacing: 0.14em; opacity: 0.8; text-align: center; white-space: nowrap; text-shadow: 0 1px 2px #000c; }
-.gs-path { position: absolute; left: calc(50% + min(310px, 28vw) + 14px); bottom: 70px; width: 96px; height: 190px; border-radius: 6px; box-shadow: 0 4px 18px #0007; }
-.gs.watch .gs-path { display: none; }
-.gs-strike { position: absolute; right: 22px; bottom: 84px; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px; border-radius: 6px; background: #0d1a10aa; }
+.gs-help { position: absolute; bottom: 128px; left: 50%; transform: translateX(-50%); font: 600 14px/1.25 var(--sans); padding: 7px 13px; text-align: center; white-space: pre; }
+.gs-path { position: absolute; right: 139px; bottom: 24px; width: 96px; height: 190px; border-radius: 12px; box-shadow: 0 4px 18px #0007; }
+.gs:not(.tracing) .gs-path, .gs.watch .gs-path, .gs-help:empty { display: none; }
+.gs-keys { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); border-radius: 10px; padding: 7px 14px; white-space: pre; color: #fff; background: #102e2bd6; font: 500 13px/1.3 var(--sans); }
+.gs-keys b { color: #c5f98b; padding-right: 3px; }
+.gs:is(.back,.down,.watch) .gs-keys, .gs.watch .gs-help, body.touch-mode .gs-keys { display: none; }
+@media (max-width: 1020px) { .gs-keys { display: none; } }
+.gs-strike { position: absolute; right: 18px; bottom: 24px; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 12px; }
 .gs-ball { width: 54px; height: 54px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff, #d9dde2 70%, #aab0b8); position: relative; box-shadow: 0 2px 8px #0009; }
 .gs-dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #e8322b; box-shadow: 0 0 0 2px #fff8; }
 .gs-strike-label { font: 600 11px/1.2 var(--sans); text-align: center; max-width: 110px; text-shadow: 0 1px 2px #000a; }
+@media (max-width: 1030px) {
+  body:not(.touch-mode) .gs-info { max-width: 20vw; bottom: 88px; padding: 9px; }
+  .gs-club-name { font-size: 21px; letter-spacing: .02em; }
+  .gs-club { gap: 5px; }
+  .gs-lie, .gs-read { font-size: 12px; }
+  .gs-help { font-size: 12px; padding: 6px 10px; white-space: normal; max-width: 48vw; }
+  body:not(.touch-mode) .gs-path { width: 76px; height: 150px; right: 114px; bottom: 88px; }
+  body:not(.touch-mode) .gs-strike { bottom: 88px; }
+}
+@media (max-width: 750px) {
+  body:not(.touch-mode) .gs-info { left: 12px; bottom: auto; top: 137px; max-width: 44vw; }
+  .gs-read, .gs-lie { display: none; }
+  .gs-meter { width: 80vw; }
+  .gs-help { width: max-content; max-width: 88vw; }
+  body:not(.touch-mode) .gs-strike { bottom: auto; top: 185px; right: 12px; }
+  body:not(.touch-mode) .gs-path { right: 12px; bottom: 176px; }
+}
 body.touch-mode :is(.gs-info, .gs-meter, .gs-help, .gs-path, .gs-strike, .gs-quality) { zoom: var(--hud-zoom, 1); }
 body.touch-playing .gs-strike { bottom: auto; top: calc((env(safe-area-inset-top, 0px) + 60px * var(--touch-zoom, 1)) / var(--hud-zoom, 1)); right: calc((env(safe-area-inset-right, 0px) + 12px * var(--touch-zoom, 1)) / var(--hud-zoom, 1)); }
 body.touch-playing .gs-path { left: auto; bottom: auto; top: calc((env(safe-area-inset-top, 0px) + 60px * var(--touch-zoom, 1)) / var(--hud-zoom, 1)); right: calc((env(safe-area-inset-right, 0px) + 92px * var(--touch-zoom, 1)) / var(--hud-zoom, 1)); }
 body.touch-playing .gs-info { left: calc((env(safe-area-inset-left, 0px) + 12px * var(--touch-zoom, 1)) / var(--hud-zoom, 1)); bottom: calc(150px / var(--hud-zoom, 1)); }
+body.touch-playing .gs-help { width: max-content; zoom: 1; font-size: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 100px); }
+body.touch-playing .gs-meter { zoom: 1; bottom: calc(env(safe-area-inset-bottom, 0px) + 62px); width: min(540px, 49vw); }
+@media (orientation: portrait) {
+  body.touch-playing .gs-info { top: calc((env(safe-area-inset-top, 0px) + 108px * var(--touch-zoom, 1) + 62px) / var(--hud-zoom, 1)); bottom: auto; max-width: 66vw; }
+  body.touch-playing .gs-help { bottom: calc(env(safe-area-inset-bottom, 0px) + 266px * var(--touch-zoom, 1)); }
+  body.touch-playing .gs-meter { bottom: calc(env(safe-area-inset-bottom, 0px) + 214px * var(--touch-zoom, 1)); width: 88vw; }
+  body.touch-playing .touch-btn.action[data-index='0'] { bottom: calc(var(--b) + 116px); right: calc(var(--r) + 132px); }
+  body.touch-playing .touch-btn.action[data-index='1'] { bottom: calc(var(--b) + 36px); right: calc(var(--r) + 114px); }
+  body.touch-playing .touch-btn.action[data-index='2'] { bottom: calc(var(--b) + 116px); right: calc(var(--r) + 38px); }
+}
 .gs-quality { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font: 700 28px/1 var(--pixel); letter-spacing: 0.12em; opacity: 0; transition: opacity 0.3s; text-shadow: 0 2px 6px #000c; white-space: nowrap; }
 .gs-quality.on { opacity: 1; }
 .gs-quality.pure { color: #ffd84d; }

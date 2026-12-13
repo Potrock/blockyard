@@ -9,7 +9,7 @@
 //! Meshes store vertices ordered by section, so a column's visible sections collapse to one
 //! contiguous index range per layer (`[start, count]` in index units, 6 per quad).
 
-use crate::mesher::{ALL_CONNECTED, MESH_HEADER};
+use crate::mesher::{ALL_CONNECTED, BOUNDS, MESH_HEADER, PILLARS};
 
 const GRID: usize = 128;
 const GRID_MASK: i32 = GRID as i32 - 1;
@@ -42,6 +42,8 @@ struct Slot {
     /// Quad start per layer per section (17 entries).
     starts: [[u32; 17]; 3],
     info: [u32; 16],
+    bounds: [u32; 48],
+    pillars: [u32; 16],
     geo: u16,
     sun_geo: u16,
     vmin: i32,
@@ -50,7 +52,39 @@ struct Slot {
 
 impl Slot {
     fn empty() -> Self {
-        Slot { cx: 0, cz: 0, used: false, starts: [[0; 17]; 3], info: [ALL_CONNECTED; 16], geo: 0, sun_geo: 0, vmin: 16, vmax: -1 }
+        Slot {
+            cx: 0, cz: 0, used: false, starts: [[0; 17]; 3], info: [ALL_CONNECTED; 16],
+            bounds: [0; 48], pillars: [0; 16], geo: 0, sun_geo: 0, vmin: 16, vmax: -1,
+        }
+    }
+
+    /// Keep a single contiguous draw per column and layer. Only the two
+    /// ends of the visible range need testing, never its interior.
+    fn range(&self, layer: usize, mut first: usize, mut last: usize, planes: &[[f64; 4]], cover: Option<&Cover>) -> [u32; 2] {
+        let starts = &self.starts[layer];
+        let visible = |s: usize| {
+            if starts[s] == starts[s + 1] {
+                return false;
+            }
+            let packed = self.bounds[3 * s + layer];
+            if packed == 0 {
+                return true;
+            }
+            let origin = [self.cx as f64 * 16.0, s as f64 * 16.0, self.cz as f64 * 16.0];
+            let lo = std::array::from_fn(|i| origin[i] + ((packed >> (i * 5)) & 31) as f64 - 1.0);
+            let hi = std::array::from_fn(|i| origin[i] + ((packed >> (15 + i * 5)) & 31) as f64 + 1.0);
+            aabb_visible(planes, lo, hi) && !cover.is_some_and(|c| c.hidden(lo, hi))
+        };
+        while first <= last && !visible(first) {
+            first += 1;
+        }
+        if first > last {
+            return [0, 0];
+        }
+        while last > first && !visible(last) {
+            last -= 1;
+        }
+        [starts[first] * 6, (starts[last + 1] - starts[first]) * 6]
     }
 }
 
@@ -78,8 +112,46 @@ fn planes(m: &[f64]) -> Planes {
     p
 }
 
+/// Clip the shadow pass to the volume swept by the main view towards the sun.
+/// For each inward-facing view plane a caster at x can reach a visible
+/// receiver x - t * sun only if plane(x) >= t * dot(normal, sun), t >= 0.
+/// Keep the nonnegative planes and combine each lower bound with each upper
+/// bound on t. No divisions by near-parallel directions or corner inversions.
+fn caster_planes(light: &[f64], view: &[f64]) -> ([[f64; 4]; 18], usize) {
+    let mut out = [[0.0; 4]; 18];
+    out[..6].copy_from_slice(&planes(light));
+    // The orthographic projection reverses the light camera's depth row.
+    let sun = normalize([-light[2], -light[6], -light[10]]);
+    let p = planes(view);
+    let q = p.map(|a| dot([a[0], a[1], a[2]], sun));
+    let mut count = 6;
+    // k upper bounds add at most k + k*(6-k) <= 12 planes.
+    for (i, a) in p.iter().enumerate() {
+        if q[i] < 0.0 {
+            continue;
+        }
+        out[count] = *a;
+        count += 1;
+        if q[i] < 1e-9 {
+            continue;
+        }
+        for (j, b) in p.iter().enumerate() {
+            if q[j] >= -1e-9 {
+                continue;
+            }
+            let plane: [f64; 4] = std::array::from_fn(|k| q[i] * b[k] - q[j] * a[k]);
+            // Opposite clip planes may combine to a constant.
+            if plane[0].abs() + plane[1].abs() + plane[2].abs() > 1e-9 {
+                out[count] = plane;
+                count += 1;
+            }
+        }
+    }
+    (out, count)
+}
+
 #[inline(always)]
-fn aabb_visible(p: &Planes, min: [f64; 3], max: [f64; 3]) -> bool {
+fn aabb_visible(p: &[[f64; 4]], min: [f64; 3], max: [f64; 3]) -> bool {
     for pl in p {
         let x = if pl[0] > 0.0 { max[0] } else { min[0] };
         let y = if pl[1] > 0.0 { max[1] } else { min[1] };
@@ -97,6 +169,75 @@ fn section_box(cx: i32, sy: i32, cz: i32, pad: f64) -> ([f64; 3], [f64; 3]) {
     let y = sy as f64 * 16.0;
     let z = cz as f64 * 16.0;
     ([x - pad, y - pad, z - pad], [x + 16.0 + pad, y + 16.0 + pad, z + 16.0 + pad])
+}
+
+/// A conservative terrain sight test. At a fixed distance along X or Z
+/// project the whole target box onto a vertical plane. A section may be
+/// skipped only if *one* plane is completely filled by opaque blocks over
+/// that projection. Never accumulate coverage from different depths. Holes,
+/// damage and missing columns leave a sight line open.
+struct Cover<'a> {
+    eye: [f64; 3],
+    grid: &'a [i32],
+    slots: &'a [Slot],
+}
+
+impl Cover<'_> {
+    #[inline]
+    fn solid(&self, x: i32, z: i32, low: f64, high: f64) -> bool {
+        // x and z are in four-block units, including at negative coordinates.
+        let (cx, cz) = (x >> 2, z >> 2);
+        let i = self.grid[Culler::cell(cx, cz)];
+        if i < 0 {
+            return false;
+        }
+        let sl = &self.slots[i as usize];
+        let run = sl.pillars[((z & 3) * 4 + (x & 3)) as usize];
+        sl.used && sl.cx == cx && sl.cz == cz && low > (run & 511) as f64 && high < (run >> 9) as f64
+    }
+
+    fn hidden(&self, lo: [f64; 3], hi: [f64; 3]) -> bool {
+        let eye = self.eye;
+        let gap = |i: usize| (lo[i] - eye[i]).max(eye[i] - hi[i]);
+        let axis = if gap(0) > gap(2) { 0 } else { 2 };
+        let near = gap(axis);
+        if !near.is_finite() || near < 8.0 {
+            return false;
+        }
+        let far = near + hi[axis] - lo[axis];
+        let sign = if eye[axis] < lo[axis] { 1 } else { -1 };
+        let side = 2 - axis;
+        let slopes = |i: usize| {
+            let a = lo[i] - eye[i];
+            let b = hi[i] - eye[i];
+            (a / if a < 0.0 { near } else { far }, b / if b > 0.0 { near } else { far })
+        };
+        let (left, right) = slopes(side);
+        let (down, up) = slopes(1);
+        // Try only nearby pillars. A farther hill that might also suffice
+        // is never required for correctness.
+        let mut along = (eye[axis] / 4.0).floor() as i32 + sign;
+        let limit = near.min(64.0);
+        for _ in 0..16 {
+            let d = (along as f64 * 4.0 + 2.0 - eye[axis]).abs();
+            if d >= limit {
+                return false;
+            }
+            let low = eye[1] + d * down - 0.01;
+            let high = eye[1] + d * up + 0.01;
+            let a = ((eye[side] + d * left - 0.01) * 0.25).floor() as i32;
+            let b = ((eye[side] + d * right + 0.01) * 0.25).floor() as i32;
+            let covered = (a..=b).all(|across| {
+                let (x, z) = if axis == 0 { (along, across) } else { (across, along) };
+                self.solid(x, z, low, high)
+            });
+            if covered {
+                return true;
+            }
+            along += sign;
+        }
+        false
+    }
 }
 
 pub struct Culler {
@@ -184,6 +325,8 @@ impl Culler {
         sl.used = true;
         sl.geo = 0;
         sl.sun_geo = 0;
+        sl.bounds.copy_from_slice(&header[BOUNDS..PILLARS]);
+        sl.pillars.copy_from_slice(&header[PILLARS..MESH_HEADER]);
         for s in 0..17 {
             for l in 0..3 {
                 sl.starts[l][s] = header[4 + s * 3 + l];
@@ -217,9 +360,10 @@ impl Culler {
         }
     }
 
-    fn write_ranges(&mut self) {
+    fn write_ranges(&mut self, p: &Planes, eye: Option<[f64; 3]>) {
         let mut visible = 0;
-        for (i, sl) in self.slots.iter_mut().enumerate() {
+        let cover = eye.map(|eye| Cover { eye, grid: &self.grid, slots: &self.slots });
+        for (i, sl) in self.slots.iter().enumerate() {
             let o = &mut self.out[i * 6..i * 6 + 6];
             if !sl.used || sl.vmin > sl.vmax {
                 o.fill(0);
@@ -227,17 +371,15 @@ impl Culler {
             }
             visible += (sl.vmax - sl.vmin + 1) as u32;
             for l in 0..3 {
-                let a = sl.starts[l][sl.vmin as usize];
-                let b = sl.starts[l][sl.vmax as usize + 1];
-                o[l * 2] = a * 6;
-                o[l * 2 + 1] = (b - a) * 6;
+                let range = sl.range(l, sl.vmin as usize, sl.vmax as usize, p, cover.as_ref());
+                o[l * 2..l * 2 + 2].copy_from_slice(&range);
             }
         }
         self.visible_sections = visible;
     }
 
     /// Main camera culling. `vp` = projection * view (column-major, world space).
-    pub fn cull(&mut self, vp: &[f64], cam: [f64; 3], radius: i32, occlusion: bool) {
+    pub fn cull(&mut self, vp: &[f64], cam: [f64; 3], radius: i32, occlusion: bool, open_eye: bool) {
         let p = planes(vp);
         for sl in self.slots.iter_mut() {
             sl.vmin = 16;
@@ -273,7 +415,7 @@ impl Culler {
                     }
                 }
             }
-            self.write_ranges();
+            self.write_ranges(&p, None);
             return;
         }
 
@@ -331,12 +473,14 @@ impl Culler {
                 self.queue.push((nx, ny, nz, dirs | (1 << d), d));
             }
         }
-        self.write_ranges();
+        self.write_ranges(&p, open_eye.then_some(cam));
     }
 
-    /// Shadow caster selection: sections that have sun-exposed geometry inside the light frustum.
-    pub fn cull_shadow(&mut self, vp: &[f64], cam: [f64; 3], radius_chunks: i32) {
-        let p = planes(vp);
+    /// Sun-exposed sections that can cast into the view. The one-block
+    /// section padding also covers vertex sway and the shadow filter taps.
+    pub fn cull_shadow(&mut self, vp: &[f64], view: &[f64], cam: [f64; 3], radius_chunks: i32) {
+        let (clip, count) = caster_planes(vp, view);
+        let p = &clip[..count];
         let ccx = (cam[0] / 16.0).floor() as i32;
         let ccz = (cam[2] / 16.0).floor() as i32;
         for (i, sl) in self.slots.iter().enumerate() {
@@ -352,7 +496,7 @@ impl Culler {
             let hi = 15 - sl.sun_geo.leading_zeros() as i32;
             let (mn, _) = section_box(sl.cx, lo, sl.cz, 1.0);
             let (_, mx) = section_box(sl.cx, hi, sl.cz, 1.0);
-            if !aabb_visible(&p, mn, mx) {
+            if !aabb_visible(p, mn, mx) {
                 continue;
             }
             let mut vmin = 16;
@@ -362,17 +506,15 @@ impl Culler {
                     continue;
                 }
                 let (mn, mx) = section_box(sl.cx, s, sl.cz, 1.0);
-                if aabb_visible(&p, mn, mx) {
+                if aabb_visible(p, mn, mx) {
                     vmin = vmin.min(s);
                     vmax = vmax.max(s);
                 }
             }
             if vmin <= vmax {
                 for l in 0..2 {
-                    let a = sl.starts[l][vmin as usize];
-                    let b = sl.starts[l][vmax as usize + 1];
-                    o[l * 2] = a * 6;
-                    o[l * 2 + 1] = (b - a) * 6;
+                    let range = sl.range(l, vmin as usize, vmax as usize, p, None);
+                    o[l * 2..l * 2 + 2].copy_from_slice(&range);
                 }
             }
         }
@@ -482,13 +624,93 @@ mod tests {
         }
         let eye = [8.0, 70.0, 8.0];
         let vp = perspective_vp(eye, 0.7);
-        c.cull(&vp, eye, 6, false);
+        c.cull(&vp, eye, 6, false, true);
         let frustum = c.visible_sections;
-        c.cull(&vp, eye, 6, true);
+        c.cull(&vp, eye, 6, true, true);
         let occl = c.visible_sections;
         assert!(frustum > 50, "frustum sees {frustum}");
         // Ranges are contiguous per column, so occlusion may only equal or trim what frustum shows.
         assert!(occl >= frustum * 9 / 10 && occl <= frustum, "frustum {frustum} occlusion {occl}");
+    }
+
+    #[test]
+    fn terrain_only_hides_a_fully_covered_projection() {
+        let mut c = Culler::new();
+        let mut header = [0; MESH_HEADER];
+        header[PILLARS..].fill(40 | (82 << 9));
+        // A solid wall at negative X. A box farther west spans two
+        // pillars at the nearest face of this column.
+        c.set_column(-1, 0, &header);
+        let eye = [2.0, 68.0, 8.0];
+        let hidden = |c: &Culler, top| {
+            let cover = Cover { eye, grid: &c.grid, slots: &c.slots };
+            cover.hidden([-50.0, 62.0, 0.0], [-32.0, top, 16.0])
+        };
+        assert!(hidden(&c, 74.0));
+        assert!(!hidden(&c, 200.0));
+        // Remove one of the pillars across the entire depth. A sliver
+        // visible through it must keep the whole section drawable.
+        header[PILLARS + 4..PILLARS + 8].fill(0);
+        c.set_column(-1, 0, &header);
+        assert!(!hidden(&c, 74.0));
+        c.remove_column(-1, 0);
+        assert!(!hidden(&c, 74.0));
+        // A reused grid slot belongs to its new coordinates.
+        header[PILLARS..].fill(40 | (82 << 9));
+        c.set_column(GRID as i32 - 1, 0, &header);
+        assert!(!hidden(&c, 74.0));
+    }
+
+    #[test]
+    fn shadows_reach_screen_from_behind_the_camera() {
+        let eye = [0.0, 64.0, 0.0];
+        let view = perspective_vp(eye, 0.0);
+        let caster = [0.0, 75.0, 6.0];
+        assert!(!aabb_visible(&planes(&view), caster, caster));
+        for (sun, visible) in [([0.0, 1.0, 1.0], true), ([0.0, 1.0, 0.0], false), ([0.0, 1.0, -1.0], false)] {
+            let light = shadow_vp(sun, eye);
+            assert!(aabb_visible(&planes(&light), caster, caster));
+            let (p, n) = caster_planes(&light, &view);
+            assert_eq!(aabb_visible(&p[..n], caster, caster), visible);
+        }
+    }
+
+    fn shadow_vp(sun: [f64; 3], eye: [f64; 3]) -> [f64; 16] {
+        let m = shadow_camera(sun, eye, 96.0, 400.0, 2048.0);
+        std::array::from_fn(|i| (0..4).map(|k| m[16 + k * 4 + i % 4] * m[i / 4 * 4 + k]).sum())
+    }
+
+    #[test]
+    fn keeps_every_caster_between_sun_and_visible_sample() {
+        let eye = [1017.0, 84.3, -553.0];
+        let mut tested = 0;
+        for yaw in [0.0, 0.41, 1.57, 2.3, 3.14, 4.0, 5.9] {
+            let view = perspective_vp(eye, yaw);
+            for sun in [[0.0, 1.0, 0.0], [1.0, 0.02, -0.6], [0.0, 0.4, 0.3], [-0.62, 0.35, 0.87], [0.0, 0.0, -1.0]] {
+                let light = shadow_vp(sun, eye);
+                let (p, n) = caster_planes(&light, &view);
+                for depth in [0.2, 2.0, 42.0, 89.0] {
+                    for x in [-0.684, -0.4, 0.1, 0.684] {
+                        for y in [-0.684, 0.0, 0.684] {
+                            let receiver = [
+                                eye[0] + depth * (x * yaw.cos() - yaw.sin()),
+                                eye[1] + depth * y,
+                                eye[2] - depth * (x * yaw.sin() + yaw.cos()),
+                            ];
+                            assert!(aabb_visible(&planes(&view), receiver, receiver));
+                            for t in [0.0, 1.1, 16.0, 60.0, 190.0] {
+                                let caster = std::array::from_fn(|k| receiver[k] + t * sun[k]);
+                                if aabb_visible(&planes(&light), caster, caster) {
+                                    assert!(aabb_visible(&p[..n], caster, caster), "sun {sun:?}, yaw {yaw}, caster {caster:?}");
+                                    tested += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(tested > 6500);
     }
 
     #[test]

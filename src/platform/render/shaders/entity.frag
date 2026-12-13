@@ -5,12 +5,20 @@ uniform vec2 uMaterial;         // metalness and roughness factors (0, 1: the pl
 uniform vec2 uProbe;     // sky, block light at the entity (0..1)
 uniform vec4 uTint;      // rgb + strength: hurt flash / wind-up glow
 uniform float uOpacity;  // dithered fade-out on death
+#ifdef VERTEX_COLOR
+in vec3 vColor;
+#endif
+#ifdef BASE_COLOR_FACTOR
+uniform vec3 uBaseColorFactor;
+#endif
 
 in vec3 vViewPos;
 in vec3 vRelPos;
 in vec3 vWorldPos;
 in vec3 vNormal;
-in vec2 vUv;
+// Keep the sample inside a covered pixel fragment. The next tile in a
+// character atlas may be an unrelated swatch on a subpixel voxel face.
+centroid in vec2 vUv;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -18,6 +26,12 @@ void main() {
   vec4 albedo = texture(uAtlas, vUv);
   if (albedo.a < 0.5) discard;
   if (uOpacity < 0.999 && ign(gl_FragCoord.xy) > uOpacity) discard;
+#ifdef VERTEX_COLOR
+  albedo.rgb *= vColor;
+#endif
+#ifdef BASE_COLOR_FACTOR
+  albedo.rgb *= uBaseColorFactor;
+#endif
   vec3 N = normalize(vNormal);
   if (!gl_FrontFacing) N = -N;
   float sky = uProbe.x;

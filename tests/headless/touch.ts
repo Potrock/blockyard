@@ -83,6 +83,19 @@ export default async function touch() {
     input.applyTouch(fingers({}), true);
     s = input.snapshot(true, 0, 0, 0);
     check(s.buttons === 0 && s.down.length === 0 && !s.move, 'let go: nothing held');
+    // Down + up between frames, twice in a row, then a sustained press. A
+    // synthetic press lasts one read. No release frame is required to re-tap.
+    for (let i = 0; i < 2; i++) {
+      input.applyTouch(fingers({ presses: ['KeyM', 'jump', 'RMB', 'next'] }), true);
+      s = input.snapshot(true, 0, 0, 0);
+      check(s.pressed.includes('KeyM') && s.down.includes('Space') && s.clicked === 4 && s.wheel === 1, 'quick tap registered');
+    }
+    input.applyTouch(fingers({ presses: ['KeyM'], held: ['KeyM'] }), true);
+    s = input.snapshot(true, 0, 0, 0);
+    check(s.pressed.includes('KeyM') && s.buttons === 0 && s.wheel === 0 && !s.down.includes('Space'), 'tap released and new press registered');
+    input.applyTouch(fingers({ held: ['KeyM'] }), true);
+    s = input.snapshot(true, 0, 0, 0);
+    check(!s.pressed.includes('KeyM') && s.down.includes('KeyM') && keys.filter(k => k === 'KeyM').length === 3, 'no duplicate events for a hold');
     // The device: a touch has the game without the pointer (lock and unlock as a controller's).
     let locked: boolean | null = null;
     input.onLockChange = (l) => (locked = l);

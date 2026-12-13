@@ -10,6 +10,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { GameStats, StatsRow, StatsSpan } from '../package/link';
+import { ratingSeconds } from '../discovery';
+import { playMetrics } from './analytics';
 
 /** How long each play is kept (days); then only its day's totals are. */
 const KEEP_DAYS = 90;
@@ -24,9 +26,11 @@ const SETUP = `
     game TEXT NOT NULL,
     account TEXT,
     started INTEGER NOT NULL,
-    seconds INTEGER NOT NULL DEFAULT 0
+    seconds INTEGER NOT NULL DEFAULT 0,
+    version TEXT
   );
   CREATE INDEX IF NOT EXISTS plays_game ON plays (game, started);
+  CREATE INDEX IF NOT EXISTS plays_by_player ON plays (account, game, started) WHERE account IS NOT NULL;
   CREATE TABLE IF NOT EXISTS daily (
     game TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -49,6 +53,8 @@ export class Stats {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path, { timeout: 5000 });
     this.db.exec(SETUP);
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('plays') WHERE name='version'").get())
+      this.db.exec('ALTER TABLE plays ADD COLUMN version TEXT');
     this.prune();
   }
 
@@ -57,9 +63,9 @@ export class Stats {
   }
 
   /** A player started a game (`account`: null for a guest): the play, to `end` when they leave. */
-  start(game: string, account: string | null): number {
+  start(game: string, account: string | null, version?: string): number {
     const at = now();
-    const id = Number(this.db.prepare('INSERT INTO plays (game, account, started) VALUES (?, ?, ?)').run(game, account, at).lastInsertRowid);
+    const id = Number(this.db.prepare('INSERT INTO plays (game, account, started, version) VALUES (?, ?, ?, ?)').run(game, account, at, version ?? null).lastInsertRowid);
     this.open.set(id, at);
     return id;
   }
@@ -77,6 +83,17 @@ export class Stats {
     const t = now();
     const update = this.db.prepare('UPDATE plays SET seconds = ? WHERE id = ?');
     for (const [id, at] of this.open) update.run(Math.min(LONGEST, t - at), id);
+  }
+
+  /** Recent signed-in play time from the server, independent of the device's local history. */
+  played(account: string): string[] {
+    return this.db.prepare(`SELECT game FROM plays WHERE account=? AND started>=?
+      GROUP BY game HAVING SUM(seconds)>=?`).all(account, now() - KEEP_DAYS * 86400, ratingSeconds).map((r) => String(r.game));
+  }
+
+  /** More detailed than the account menu. Queried only when an owner opens a report. */
+  report(game: string) {
+    return playMetrics(this.db, game, now());
   }
 
   /** A game's stats. */

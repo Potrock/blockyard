@@ -125,12 +125,14 @@ export default function blockiceTest() {
     check(first.screen && !team('Pat'), 'a person coming in gets the team screen, and watches till they pick');
     const before = matchNow();
     press(first.c.id, 'level', 'rookie');
+    press(first.c.id, 'level', 'toString');
     press(first.c.id, 'team', 'jacks');
     const meter = steps(20, first.c.id, 'ice-turbo');
     const m1 = matchNow();
     check(m1 !== before && m1.phase === 'faceoff' && m1.period === 1, 'the first pick starts a new game');
     check(team('Pat') === m1.teams[0] && m1.teams[0].def.id === 'jacks' && meter, `Pat skates for the Lumberjacks, with the turbo meter (${meter})`);
     check(m1.teams.every((t) => t.skaters.length === 2 && t.goalie?.player.bot), 'bots fill the rest, a goalie in each net');
+    check(m1.teams.every((t) => t.goalie?.jerseyNumber === '01' && new Set([...t.skaters, t.goalie].map((s) => s.jerseyNumber)).size === 3), 'goalies and skaters have distinct numbers');
     check(m1.level === 'rookie' && everyone(m1).filter((s) => s.player.bot).every((s) => levelOf(m1, s).id === 'rookie'), 'with a person playing, every bot is a rookie');
     const second = arrive('Sam');
     press(second.c.id, 'team', m1.teams[1].def.id);

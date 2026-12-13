@@ -1,13 +1,16 @@
 import type { Client, ClientKit, Node, ViewArm, ViewLayer, ViewModel } from '@platform/client';
-import { Euler, MathUtils, Quat, Vec3 } from '@platform/client/math';
-import { handOnProp } from './carry';
+import { handMotion } from '@platform/client';
+import { Quat, Vec3 } from '@platform/client/math';
 
 type Triple = [number, number, number];
 
 export interface AttachmentOptions {
   hand?: 'left' | 'right';
-  /** Wrist follows the sleeve, palm follows the hand. Grip a handle along +Y or support a base on an open palm. */
-  mount?: 'wrist' | 'palm' | 'handle' | 'support';
+  /** Wrist follows the sleeve, palm follows the hand. Grip a handle along +Y,
+   * support a base on one open palm or carry one wide parcel on both. */
+  mount?: 'wrist' | 'palm' | 'handle' | 'support' | 'both';
+  /** Distance between contacts in metres for a two-handed load. */
+  span?: number;
   /** Local offsets in sixteenths of a block and turns in degrees. The prop retains its handedness. */
   offset?: Triple;
   rotation?: Triple;
@@ -20,38 +23,56 @@ export interface AttachmentOptions {
   show?: (client: Client) => boolean;
 }
 
-export const orient = ([x, y, z]: Triple) => new Euler(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z), 'YXZ');
+export const { orient, fitProp } = handMotion;
 
-/** These two transforms are shared by the live view layer and the Studio fitting room. */
-export function fitProp(prop: Node, opts: AttachmentOptions) {
-  prop.rotation.copy(orient(opts.rotation ?? [0, 0, 0]));
-  prop.position.set(...(opts.pivot ?? [0, 0, 0])).multiplyScalar(-(opts.scale ?? 1) / 16).applyQuaternion(prop.quaternion);
-  if (opts.offset) {
-    const [x, y, z] = opts.offset;
-    prop.position.x += x / 16;
-    prop.position.y += y / 16;
-    prop.position.z += z / 16;
-  }
-  prop.scale.setScalar(opts.scale ?? 1);
-}
+const center = new Vec3();
 
-export function placeAttachment(anchor: Node, arm: ViewArm, side: 1 | -1, mount: AttachmentOptions['mount'], angle: Quat) {
-  const { fist, forearm } = arm;
-  if (anchor.parent !== fist.parent) fist.parent!.add(anchor);
+export function placeAttachment(anchor: Node, arm: ViewArm, side: 1 | -1, mount: AttachmentOptions['mount'], angle: Quat, other?: ViewArm, span?: number) {
+  if (anchor.parent !== arm.fist.parent) arm.fist.parent!.add(anchor);
   anchor.visible = true;
-  anchor.scale.copy(fist.scale);
-  if (mount === 'handle' || mount === 'support') {
-    handOnProp(arm, side, angle, anchor.position, mount === 'support');
-    anchor.quaternion.copy(angle);
-  } else {
-    anchor.position.copy(fist.position);
-    anchor.quaternion.copy(mount === 'palm' ? fist.quaternion : forearm.quaternion);
+  if (mount === 'both') {
+    const primary = arm.fist.parent!, second = other?.fist.parent;
+    if (!other || !second || primary.parent !== second.parent) {
+      anchor.visible = false;
+      return;
+    }
+    handMotion.parcelCenter(center, primary.position, second.position, arm.fist.scale.x);
+    handMotion.braceParcel(arm, side, primary, center, span, anchor);
+    handMotion.braceParcel(other, side === 1 ? -1 : 1, second, center, span);
+    return;
+  }
+  handMotion.mountProp(anchor, arm, side, mount, angle);
+  if (mount !== 'handle' && mount !== 'support') {
+    const palm = mount === 'palm';
+    const previous = accessories.get(anchor);
+    if (previous?.arm !== arm || previous.palm !== palm) accessories.set(anchor, { arm, palm });
   }
 }
 
 // The last visible handle wins, so a temporary activity (e.g. fishing) can
 // take over one hand without having to know the project's base accessories.
 const handles = new WeakMap<ViewArm, Node>();
+const pairs = new WeakSet<Node>();
+const accessories = new WeakMap<Node, {arm: ViewArm; palm: boolean}>();
+
+export function hasHandle(arm: ViewArm) {
+  const handle = handles.get(arm);
+  const parent = arm.fist.parent;
+  return !!handle?.visible && !!parent && !!handle.parent && (handle.parent === parent || (pairs.has(handle) && handle.parent.parent === parent.parent));
+}
+
+/** Contact is resolved after the camera moves. Sibling attachments were
+ * already placed during frame(), possibly by an earlier kit. */
+export function followWrist(arm: ViewArm) {
+  const {fist, forearm} = arm;
+  if (!fist.parent) return;
+  for (const node of fist.parent.children) {
+    const attachment = accessories.get(node);
+    if (attachment?.arm !== arm || !node.visible) continue;
+    node.position.copy(fist.position);
+    node.quaternion.copy(attachment.palm ? fist.quaternion : forearm.quaternion);
+  }
+}
 
 /**
  * Add after firstPerson.standard(). The anchor is a sibling of the wrist so
@@ -74,6 +95,7 @@ export class HandAttachment implements ClientKit {
     this.view = client.view;
     this.anchor = client.view.node();
     this.anchor.visible = false;
+    if (this.opts.mount === 'both') pairs.add(this.anchor);
     this.load();
   }
 
@@ -89,17 +111,26 @@ export class HandAttachment implements ClientKit {
     const { hand, mount, show } = this.opts;
     const side = hand === 'left' ? -1 : 1;
     const arm = client.view.arms.humanoid?.[side === 1 ? 'R' : 'L'];
+    const other = mount === 'both' ? client.view.arms.humanoid?.[side === 1 ? 'L' : 'R'] : undefined;
     anchor.visible = false;
     if (!this.visible || !arm?.fist.parent || !arm.fist.visible || (show && !show(client))) return;
-    if ((mount === 'handle' || mount === 'support') && (!arm.freeHand || arm.occupied || client.view.held)) return;
+    const gripping = mount === 'handle' || mount === 'support' || mount === 'both';
+    if (gripping && (!arm.freeHand || arm.occupied || client.view.held)) return;
+    if (mount === 'both' && (!other?.freeHand || !other.fist.visible || !other.fist.parent?.visible ||
+      !arm.fist.parent.visible || other.occupied || arm.fist.parent.parent !== other.fist.parent.parent)) return;
     if (!this.prop) this.load();
     if (!this.prop) return;
-    if (mount === 'handle' || mount === 'support') {
+    if (gripping) {
       const previous = handles.get(arm);
       if (previous) previous.visible = false;
       handles.set(arm, anchor);
+      if (other) {
+        const previous = handles.get(other);
+        if (previous) previous.visible = false;
+        handles.set(other, anchor);
+      }
     }
-    placeAttachment(anchor, arm, side, mount, this.angle);
+    placeAttachment(anchor, arm, side, mount, this.angle, other, this.opts.span);
   }
 
   /** A local point in model texels as drawn in the view layer, for lines and effects. */

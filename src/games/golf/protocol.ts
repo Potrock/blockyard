@@ -23,14 +23,13 @@ export const MSG = {
   swing: 'golf.swing',
 } as const;
 
-/** A hole's flagstick, an item each screen draws (and takes out while its golfer is putting there). */
-export const flagItem = (hole: number) => `golf_flag_${hole + 1}`;
-
 export interface BallMsg {
   id: string;
   name: string;
   /** Where it rests (its bottom), or null: none on the course. */
   at: { x: number; y: number; z: number } | null;
+  /** At address, everyone sees this player's stance with the club grounded. */
+  addressing?: boolean;
   /** Its colour (the player's). */
   color: string;
 }
@@ -82,4 +81,15 @@ export interface RoundMsg {
   lie: Surf | null;
   /** Where their cart is parked (null: they're driving it). */
   cart: { x: number; y: number; z: number } | null;
+}
+
+/** Keep the server's use action and the controls on the player's screen in step. */
+type Point = { x: number; y: number; z: number };
+export function interaction(mode: RoundMsg['mode'], p: Point, ball: Point | null, cart: Point | null) {
+  if (mode === 'address') return 'Leave';
+  if (mode !== 'walk' && mode !== 'drive') return null;
+  const distance = ball ? Math.hypot(p.x - ball.x, p.z - ball.z) : Infinity;
+  if (mode === 'drive') return distance < 9 ? 'Play' : 'Exit';
+  if (ball && distance < 3.2 && Math.abs(p.y - ball.y) < 3) return 'Play';
+  return cart && Math.hypot(p.x - cart.x, p.z - cart.z) < 12 && Math.abs(p.y - cart.y) < 6 ? 'Drive' : null;
 }

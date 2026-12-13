@@ -16,14 +16,14 @@ const wasm = readFileSync('engine/pkg/voxel_engine_bg.wasm');
  * out, players who join late see what's up, buttons call back as the player who pressed them;
  * and the markup and CSS a game (or a server) sends can't run code or reach past the widget.
  */
-export default function widgets() {
+export default async function widgets() {
   hosting();
   menus();
   joining();
   copies();
   markup();
   css();
-  building();
+  await building();
   bound();
 }
 
@@ -89,7 +89,12 @@ function hosting() {
   check(score.shown && (score.data as { red: number }).red === 1, 'the handle knows what it shows');
 
   // One player's: only theirs.
+  const peek = pb.hud.widgetHandle('shop');
+  check(!peek.shown, 'inspecting a hidden widget does not show it');
+  step();
+  check(calls(bob.id).length === 0, 'a widget lookup sends no messages');
   const mine = pb.hud.widget('shop', { item: 'sword' });
+  check(peek === mine && peek.shown, 'the same handle reflects a later show');
   step();
   check(calls(bob.id, 'widget').length === 1 && calls(ann.id).length === 0, "Bob's shop went to Bob only");
   mine.set({ item: 'bow' });
@@ -459,6 +464,7 @@ class FakeNode {
 }
 
 class FakeElement extends FakeNode {
+  isConnected = true;
   attrs = new Map<string, string>();
   className = '';
   listeners: Record<string, (e: { stopPropagation(): void }) => void> = {};
@@ -489,7 +495,7 @@ class FakeElement extends FakeNode {
   }
 }
 
-function building() {
+async function building() {
   const g = globalThis as unknown as { document?: unknown };
   const had = g.document;
   g.document = {
@@ -506,6 +512,19 @@ function building() {
     portraits.data.options = [{index: 1}];
     portraits.update();
     check(pics[0].getAttribute('src')?.endsWith(',1'), 'a portrait follows its changing binding');
+    const pending: ((url: string) => void)[] = [];
+    const cards = new WidgetView(preview, { options: [{ index: 0 }, { index: 1 }] }, () => {}, {},
+      i => new Promise<string>(resolve => { pending[i] = resolve; }));
+    const [first, second] = (cards.root as unknown as FakeElement).all('img');
+    cards.data.options = [{ index: 2 }, { index: 1 }];
+    cards.update();
+    second.isConnected = false;
+    pending[2]('latest');
+    pending[1]('detached');
+    pending[0]('old');
+    await Promise.resolve();
+    check(first.getAttribute('src') === 'latest' && !second.getAttribute('src'),
+      'late portrait results never replace a newer team or fill a dismissed card');
     const def = compileWidget('board', {
       html: `<table><tr data-each="rows" class="row {{cls}}" data-if="name != ''"><td>{{$n}}</td><td>{{name}}</td><td style="--w: {{w}}">{{kills}}/{{limit}}</td></tr></table>
              <p data-if="!rows.length">Nobody yet</p><p data-if="leader == me">You lead</p>

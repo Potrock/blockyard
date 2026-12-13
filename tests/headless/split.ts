@@ -3,6 +3,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { GameDefinition } from '../../src/platform/api/types';
 import * as browser from '../../src/games/browser';
 import * as server from '../../src/games/server';
+import { loadRoom } from '../../src/games/rooms';
 import { check } from './_harness';
 
 const GAMES = resolve('src/games');
@@ -153,6 +154,8 @@ export default async function split() {
   }
 
   // The registries: the browser's catalog and the server's, the same games in the same order.
+  for (const game of server.games) check((await loadRoom(game.id)) === game, `room and catalog disagree for ${game.id}`);
+  check(!(await loadRoom('gallery')) && !(await loadRoom('toString')), 'only public games have built-in room loaders');
   const hosted: GameDefinition[] = [...server.games, ...(await server.devGames())];
   const listed = [...browser.games, ...(await browser.devGames())];
   check(listed.map((e) => e.meta.id).join() === hosted.map((d) => d.id).join(), `the browser lists ${listed.map((e) => e.meta.id).join(', ')}; the server hosts ${hosted.map((d) => d.id).join(', ')}`);

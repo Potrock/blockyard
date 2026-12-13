@@ -43,7 +43,7 @@ const minds = new Map<Skater, Mind>();
 
 export const bots = {
   add(m: Match, s: Skater) {
-    minds.set(s, { talent: Math.random(), skill: 0.5, level: levelOf(m, s), boost: true, boostAt: 0, winding: false, releaseAt: 0, thinkAt: 0, spot: null, spotUntil: 0, oneTimer: false, had: false, lane: 0 });
+    minds.set(s, { talent: m.rng.next(), skill: 0.5, level: levelOf(m, s), boost: true, boostAt: 0, winding: false, releaseAt: 0, thinkAt: 0, spot: null, spotUntil: 0, oneTimer: false, had: false, lane: 0 });
   },
   forget(s: Skater) {
     minds.delete(s);
@@ -112,8 +112,8 @@ function think(m: Match, s: Skater, bot: Bot, mind: Mind, now: number) {
   mind.level = level;
   mind.skill = level.skill[0] + mind.talent * (level.skill[1] - level.skill[0]);
   if (now >= mind.boostAt) {
-    mind.boostAt = now + 0.8 + Math.random();
-    mind.boost = Math.random() < level.turbo;
+    mind.boostAt = now + 0.8 + m.rng.next();
+    mind.boost = m.rng.next() < level.turbo;
   }
   // The faceoff: frozen at the dot, they take the draw as soon as they see the drop.
   if (m.phase === 'faceoff') {
@@ -130,7 +130,7 @@ function think(m: Match, s: Skater, bot: Bot, mind: Mind, now: number) {
   const pk = m.puck;
   const holder = pk.mode === 'held' ? pk.holder : null;
   if (holder === s && !mind.had) {
-    mind.lane = Math.random() < 0.5 ? -1 : 1;
+    mind.lane = m.rng.next() < 0.5 ? -1 : 1;
     mind.thinkAt = now + 0.25 + level.slow;
   }
   mind.had = holder === s;
@@ -142,7 +142,7 @@ function think(m: Match, s: Skater, bot: Bot, mind: Mind, now: number) {
       const side = s.team.side;
       const p = bot.position;
       const d = fromGoal(side, p.x, p.z);
-      if (!mind.oneTimer && d < 9 && side * (GOAL_X * side - p.x) > 1.2 && Math.random() < 0.15 + mind.skill * 0.35) mind.oneTimer = true;
+      if (!mind.oneTimer && d < 9 && side * (GOAL_X * side - p.x) > 1.2 && m.rng.next() < 0.15 + mind.skill * 0.35) mind.oneTimer = true;
       if (mind.oneTimer) {
         bot.controls.hold('Space', true);
         face(bot, goal(side).x - p.x, -p.z);
@@ -201,10 +201,10 @@ function carry(m: Match, s: Skater, bot: Bot, mind: Mind, now: number) {
     // A shot: a quick wrister in close, a slapper from out with time, anything when they're on fire.
     if (look) {
       let wind = -1;
-      if (d < 5.5 && (near > 1.1 || Math.random() < 0.45)) wind = 0.06 + Math.random() * 0.15;
-      else if (d < 11 && near > 2.8 && Math.random() < 0.35) wind = 0.55 + Math.random() * 0.3;
-      else if (d < 8.5 && Math.random() < 0.12 + mind.skill * 0.12) wind = 0.1 + Math.random() * 0.2;
-      else if (fire && d < 13 && Math.random() < 0.4) wind = 0.3;
+      if (d < 5.5 && (near > 1.1 || m.rng.next() < 0.45)) wind = 0.06 + m.rng.next() * 0.15;
+      else if (d < 11 && near > 2.8 && m.rng.next() < 0.35) wind = 0.55 + m.rng.next() * 0.3;
+      else if (d < 8.5 && m.rng.next() < 0.12 + mind.skill * 0.12) wind = 0.1 + m.rng.next() * 0.2;
+      else if (fire && d < 13 && m.rng.next() < 0.4) wind = 0.3;
       if (wind > 0) {
         mind.winding = true;
         mind.releaseAt = now + wind * 0.85;
@@ -221,7 +221,7 @@ function carry(m: Match, s: Skater, bot: Bot, mind: Mind, now: number) {
       for (const f of foes) open = Math.min(open, Math.hypot(f.player.position.x - mp.x, f.player.position.z - mp.z));
       const slot = fromGoal(side, mp.x, mp.z) < 6 && side * (g.x - mp.x) > 1;
       const lanes = clearLane(m, s, blade(bot), blade(mate.player));
-      if (lanes && ((near < 1.4 && open > 1.8 && Math.random() < 0.5) || (slot && open > 2.2 && d > 5 && Math.random() < 0.4))) {
+      if (lanes && ((near < 1.4 && open > 1.8 && m.rng.next() < 0.5) || (slot && open > 2.2 && d > 5 && m.rng.next() < 0.4))) {
         bot.controls.press('KeyE');
         return;
       }
@@ -270,9 +270,9 @@ function support(m: Match, s: Skater, bot: Bot, mind: Mind, now: number, holder:
     // Ahead of the carrier, apart from them, away from the foes.
     const foes = otherTeam(m, s.team).skaters.map((f) => f.player.position);
     const score = (q: { x: number; z: number }) =>
-      Math.min(6, Math.hypot(q.x - hp.x, q.z - hp.z)) + Math.min(...foes.map((f) => Math.hypot(f.x - q.x, f.z - q.z))) * 0.8 + Math.random() * 2.5 - (side * (hp.x - q.x) > 2 ? 4 : 0);
+      Math.min(6, Math.hypot(q.x - hp.x, q.z - hp.z)) + Math.min(...foes.map((f) => Math.hypot(f.x - q.x, f.z - q.z))) * 0.8 + m.rng.next() * 2.5 - (side * (hp.x - q.x) > 2 ? 4 : 0);
     mind.spot = spots.reduce((a, b) => (score(b) > score(a) ? b : a));
-    mind.spotUntil = now + 1.8 + Math.random() * 2;
+    mind.spotUntil = now + 1.8 + m.rng.next() * 2;
   }
   const p = bot.position;
   skateTo(bot, mind, mind.spot, Math.hypot(mind.spot.x - p.x, mind.spot.z - p.z) > 8, 0.7);
@@ -303,8 +303,8 @@ function defend(m: Match, s: Skater, bot: Bot, mind: Mind, holder: Skater) {
     const gap = close < 2.5 ? Math.max(0.6, L.gap - 0.6) : L.gap;
     skateTo(bot, mind, { x: lead.x + (dx / dd) * gap, z: lead.z + (dz / dd) * gap }, close > 3.5, 0.2);
     face(bot, hp.x - p.x, hp.z - p.z);
-    if (close < 1.9 && Math.random() < (0.012 + mind.skill * 0.02) * L.poke) bot.controls.press('KeyE');
-    else if (close < 2.2 && st.lungeCool <= 0 && (st.turbo > 0.25 || st.fire) && Math.random() < (0.006 + mind.skill * 0.008) * L.check) {
+    if (close < 1.9 && m.rng.next() < (0.012 + mind.skill * 0.02) * L.poke) bot.controls.press('KeyE');
+    else if (close < 2.2 && st.lungeCool <= 0 && (st.turbo > 0.25 || st.fire) && m.rng.next() < (0.006 + mind.skill * 0.008) * L.check) {
       bot.controls.hold('ShiftLeft', true);
       bot.controls.press('KeyE');
     }

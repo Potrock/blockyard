@@ -59,7 +59,7 @@ export default defineClient(shared, {
     ...sounds.standard(),
     figures.humanoid(),
     lazy(posesKit, 'ice.poses'),
-    lazy((v) => sceneKit(v, () => v.teams), 'ice.scene'),
+    lazy(sceneKit, 'ice.scene'),
     lazy(cameraKit, 'ice.camera'),
     lazy(hudKit, 'ice.hud'),
   ],

@@ -35,11 +35,14 @@ export function flyoverKit(st: GolfState): ClientKit {
   return {
     name: 'golf.flyover',
     setup() {
+      hole = -1;
+      t = -1;
       st.onRound((r) => {
         if (r.hole !== hole && r.mode === 'walk' && r.strokes === 0 && r.hole < 18) {
           hole = r.hole;
           plan(hole);
           t = 0;
+          st.flyover = true;
         }
       });
     },
@@ -49,11 +52,13 @@ export function flyoverKit(st: GolfState): ClientKit {
       // Up to the ball already: the swing has the camera.
       if (st.address) {
         t = -1;
+        st.flyover = false;
         return;
       }
       if ((t > 0.3 && SKIP.some((k) => client.input.isDown(k))) || t >= LENGTH) {
         t = -1;
-        client.camera.release(1.1);
+        st.flyover = false;
+        client.camera.release(0.7);
         return;
       }
       // Along the keys, eased.

@@ -59,6 +59,9 @@ export interface PackageManifest {
   workers: string[];
   /** Its files, in `<id>/assets/`. */
   assets: string[];
+  /** Optional content-addressed custom JPEG, or a first-party starter image. */
+  cover?: string;
+  starter?: string;
 }
 
 /**
@@ -196,6 +199,7 @@ export interface AdminReport {
 /** What an admin sees (`GET /admin`). */
 export interface AdminView {
   games: (MyGame & { reports: number })[];
+  packs: { reports: import('../market').MarketReport[]; removed: import('../market').MarketReview[] };
   /** Waiting: not resolved yet. */
   reports: AdminReport[];
   bans: { account: string; name: string; reason: string; at: string }[];

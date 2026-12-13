@@ -124,7 +124,26 @@ function armDelta(s: number, m: Motion, c: SampleContext) {
   m.pivot.set(0, 0, 0);
 }
 
-/** The built-in animations (a game's `hold.use`, `play` and `define` name them too). */
+/** The two alternating empty-hand reaches. The other hand follows the stride. */
+function reach(right: boolean) {
+  const pose = (x: number, y: number, z: number, pitch: number, yaw: number, curl: number): Channels => {
+    const s = right ? 1 : -1;
+    const arm = { move: [s * x, y, z] as V3, hand: [pitch, s * yaw, 0] as V3, curl };
+    return right ? arm : { left: arm };
+  };
+  return compile({
+    duration: .28,
+    keys: [
+      { t: 0 },
+      { t: .14, ...pose(.012, -.03, .028, -.07, .02, .46), ease: 'inOut' },
+      { t: .46, ...pose(-.39, .222, -.274, .029, -.17, 1), ease: 'out' },
+      { t: .64, ...pose(-.311, .134, -.198, -.041, -.115, .8), ease: 'inOut' },
+      { t: 1, ease: 'inOut' },
+    ],
+  });
+}
+
+export const REACH = [reach(true), reach(false)];
 /**
  * Minecraft's eating pose (`applyEatTransform`), held while they eat: the item at the mouth,
  * bobbing a bite every fifth of a second. `time`: seconds they've been eating.
@@ -139,6 +158,19 @@ export function eatPose(time: number, m: Motion, c: SampleContext) {
 }
 
 export const BUILTIN: Record<string, Anim> = {
+  // Slip the wrist below the frame to turn the palm, lift the prize, then pocket it.
+  reward: compile({
+    duration: 1.24,
+    keys: [
+      { t: 0 },
+      { t: .13, move: [.04, -.75, .04], left: { move: [.15, .1, -.12], curl: .4 }, ease: 'inOut' },
+      { t: .36, move: [-.18, .14, -.04], left: { move: [.08, .035, -.02] }, ease: 'out' },
+      { t: .48, move: [-.17, .11, -.04], ease: 'inOut' },
+      { t: .66, move: [-.156, .125, -.02], ease: 'inOut' },
+      { t: .83, move: [.09, -.75, .05], ease: 'inOut' },
+      { t: 1, ease: 'out' },
+    ],
+  }),
   // The left hand leads when gathering small objects, the right catches up.
   gather: compile({
     duration: .46,
@@ -158,6 +190,17 @@ export const BUILTIN: Record<string, Anim> = {
       { t: .5, move: [-.356, .216, -.27], hand: [.13, .16, .1], wrist: [-.36, .05, 0], curl: -.83, left: { move: [-.025, -.043, .02], curl: .7 }, ease: 'out' },
       { t: .73, move: [-.218, .024, -.162], hand: [-.05, .12, .06], curl: -.43, ease: 'inOut' },
       { t: 1, ease: 'inOut' },
+    ],
+  }),
+  // Extend a block toward the placement point while keeping the crosshair clear.
+  place: compile({
+    duration: .32,
+    keys: [
+      { t: 0 },
+      { t: .14, move: [.018, -.023, .025], wrist: [.063, 0, 0], ease: 'inOut' },
+      { t: .45, move: [-.128, .046, -.305], hand: [-.033, .013, .039], wrist: [-.104, -.082, 0], left: { move: [.054, .056, -.05], curl: -.5 }, ease: 'out' },
+      { t: .76, move: [-.044, -.027, -.079], hand: [-.042, 0, .033], left: { move: [.013, -.014, 0] }, ease: 'inOut' },
+      { t: 1, ease: 'out' },
     ],
   }),
   // Minecraft's arm swing (`renderPlayerArm`), with the blade chopping forward in the fist.

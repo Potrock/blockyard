@@ -79,6 +79,7 @@ export class Rubble {
     geo.setAttribute('iColor', new THREE.InstancedBufferAttribute(this.iColor, 3).setUsage(THREE.DynamicDrawUsage));
     geo.instanceCount = 0;
     this.material = new THREE.RawShaderMaterial({
+      name: 'rubble',
       vertexShader: vert,
       fragmentShader: frag,
       glslVersion: THREE.GLSL3,

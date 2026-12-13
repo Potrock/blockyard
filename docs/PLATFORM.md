@@ -13,7 +13,7 @@ Every game is played on a game server: its rules run there, and each player's br
 
 Other files in the folder are helpers any part may import (maps, weapon tables, painters), except that `meta.ts` imports none, shared code and client code never reach `server.ts`, neither `server.ts` nor shared code reaches client code, and only server code uses `@platform/kits` (the kits are server rules). A `client/` folder holds client code. `npm run check:boundaries` enforces all of it, following imports through helpers; after a production build, `npm run build` also checks that no server-only module ended up in the browser's output (`scripts/check-bundle.mjs`). A folder holding several small games (previews) prefixes their parts: `previews/shipyard.meta.ts`, `previews/shipyard.server.ts`.
 
-Two registries list the games: `src/games/browser.ts` (each game's meta, and its client code loaded when someone picks it, as a chunk of its own: nothing else of a game reaches the page) and `src/games/server.ts` (each game's `server.ts`, which brings its shared code). Development games (previews, the model gallery, High Noon) are in both registries' `devGames`: they open by id (`?game=gallery`, not listed), only in a development build, on a development server.
+Two registries list the games: `src/games/browser.ts` (each game's meta, and its client code loaded when someone picks it, as a chunk of its own: nothing else of a game reaches the page) and `src/games/rooms.ts` (the server loader for each game). Each room worker loads only the selected game. The main server uses `src/games/server.ts` to load the complete catalog. Development games (previews, the model gallery, High Noon) are in the `devGames` lists in `browser.ts` and `server.ts`: they open by id (`?game=gallery`, not listed), only in a development build, on a development server.
 
 `defineGame({...})` still makes a whole game in one object (shared definition and rules together), for tests and scratch games a server runs directly (`launch(myGame)` in a headless test); a game in `src/games` is split.
 
@@ -110,10 +110,6 @@ src/games/
     server.ts           rules: checkpoints, falls, pads, blinking and crumbling blocks, cannons, times
     course.ts           the ten stages, laid out as Blueprints with every jump checked against the physics
     client/sounds.ts    checkpoint chime, pad boing, crumbling sand, cannons (client.audio.define)
-    client/scenery.ts   floating islands, trees, windmills and balloons built in a worker
-  sunwake/              Sunwake Isles, a co-op voyage to six islands
-    shared.ts           the sea chart, island layout and collision shapes
-    client/scenery.ts   the harbour and island meshes, including skins for moving props
   moves/                dev-only movement lab (`?game=moves`): a course for three movement abilities
     abilities.ts        a dash, a double jump, a wall-run with wall-jumps: pure steps to copy
 ```
@@ -205,7 +201,7 @@ export default defineClient(shared, {
 });
 ```
 
-Register it in both registries: `src/games/browser.ts` (its meta, and `() => import('./heart-hunt/client')`) and `src/games/server.ts` (its `server.ts`). Then `npm run dev` and open `http://localhost:5173/?game=heart-hunt`. The launcher lists every game in `browser.ts`.
+Register it in both registries: `src/games/browser.ts` (its meta, and `() => import('./heart-hunt/client')`) and `src/games/rooms.ts` (its ID and `() => import('./heart-hunt/server')`). Then `npm run dev` and open `http://localhost:5173/?game=heart-hunt`. The launcher lists every game in `browser.ts`.
 
 ## Lifecycle
 
@@ -249,7 +245,7 @@ At runtime, `game.world` exposes `getBlock`, `setBlock` (lighting and meshing up
 
 ### A map world
 
-`terrain: 'map'` builds the world from a `TerrainMap` the game gives: a coarse grid of ground heights, zones (kinds of land) and water levels, which the generator runs a smooth surface through, roughens with fine noise and dresses zone by zone, then finishes as it does any generated world: the sea at sea level (y 62), caves, ores, your `structures` and `terraform`. It's made in the terrain workers like natural terrain, the same on the server and every screen, and costs about what a natural chunk costs. Blocktaceous's island is one (`src/games/blocktaceous/island/`: 832 x 832 samples of 8 blocks, shaped by code).
+`terrain: 'map'` builds the world from a `TerrainMap` the game gives: a coarse grid of ground heights, zones (kinds of land) and water levels, which the generator runs a smooth surface through, roughens with fine noise and dresses zone by zone, then finishes as it does any generated world: the sea at sea level (y 62), caves, ores, your `structures` and `terraform`. It's made in the terrain workers like natural terrain, the same on the server and every screen, and costs about what a natural chunk costs.
 
 ```ts
 world: {
@@ -360,7 +356,7 @@ Give one texture for every face, or face by face: `{ top, bottom, side }`, or on
 | `facing` | | it faces a way: `true` (four sides), `'all'` (up and down too) or `'axis'` (x, y or z, like a log); a cube, a `post` or `boxes` |
 | `climbable` | `false` | bodies climb it: a ladder, a vine |
 | `full` | none | a slab's full block, made by placing one slab on another |
-| `transparency` | `'opaque'` | `'cutout'`: light and sight go through the clear pixels (grates, leaves); `'transparent'`: like glass (faces between two of it aren't drawn). A pixel is there or not: half-clear colours show solid |
+| `transparency` | `'opaque'` | `'cutout'` lets light through clear pixels. `'transparent'` also hides shared faces between matching blocks. `'invisible'` skips the terrain mesh entirely and preserves collision. Use it for arena boundaries or footing under custom scenery. It needs no texture and defaults to `picker: false`. |
 | `solid` | `true` (a `cross`, false) | bodies collide with it |
 | `light` | 0 | light it gives off, 0..15 (a torch is 14, glowstone 15) |
 | `glow` | `light / 15` | how much its textures glow, 0..1: lit by themselves at night, and blooming |
@@ -507,7 +503,8 @@ if (s.left > 0) {
 - Blocks stop the camera, but solid props don't, so it sees a ship from outside.
 - Their figure shows while they're out of their eyes, and their first-person hand doesn't.
 - While it's on, the wheel zooms rather than changing hotbar slots; the number keys still select slots.
-- `orbit(null)` puts them back in first person. Skyship turns it on at the helm: `p.camera.orbit(ship, { offset: { x: 0.5, y: 8, z: -2 }, max: 70 })`.
+- `firstStep` sets the first zoom distance when `min` is zero. Set it large enough to see the whole vehicle. `client.camera.toggleOrbit()` switches between first person and that distance on a button press. Fixed orbits ignore it.
+- `orbit(null)` puts the player back in first person. Skyship uses `p.camera.orbit(ship, { offset: { x: 0.5, y: 9, z: -2 }, firstStep: 41, max: 70 })`.
 
 **A third-person shooter.** Circling a player straight behind their eyes, their own head sits in the middle of the screen. `shoulder: { right, up }` moves the camera that far across and up the view from there, so their figure stands to one side and the middle of the screen is clear. How it behaves:
 - **Where they look** is the camera's: the mouse turns it, and that's what their controls send (where they walk and face, their figure's head, `player.look`), so walking is always straight ahead of the camera.
@@ -776,11 +773,24 @@ defineMeta({
 
 On a touch screen the home page and the pause menu show the touch controls' hints, the settings have a Touch tab (look sensitivity, field of view, invert look, aim assist), and the HUD is drawn to fit the screen: its panels at `--hud-zoom` (about half on a phone, from the screen's size), the feed and the top corners' widgets clear of the pause and ⋯ buttons, the hotbar between the stick and the buttons, a radar of the HUD's own under the ⋯ button, and the rounds and throwables by the buttons. Upright on a phone, a game asks to be turned sideways (it can be waved off). A game's own HUD panels (a client kit's layers, a widget's CSS) can do the same with the page's classes: `body.touch-mode` on a touch screen, `body.touch-playing` while the touch controls have the game, and `var(--hud-zoom)`; a zoomed element's own lengths are drawn zoomed, so place it with `calc(62px / var(--hud-zoom))`. Client code reads `client.input.device` (`'mouse' | 'pad' | 'touch'`): golf, for one, takes a thumb's flick as a full swing.
 
+Use `client.input.touchLabels` when an activity changes. Each call replaces the previous set of overrides. A string changes a button's caption, `null` hides it, and omitted actions keep the game's default label and icon. Use the bound action, such as `KeyE`, `LMB`, or `jump`, as the key. A held button keeps tracking its finger through a label change. The game still decides which actions are valid.
+
+```ts
+// Entering a cart
+client.input.touchLabels({ KeyE: 'Exit', jump: 'Brake', LMB: null });
+// Leaving the cart
+client.input.touchLabels({});
+```
+
 A phone or tablet starts with lighter graphics. The browser uses the same performance controls as the desktop.
 
 ## Graphics and performance
 
-The map, scene and model viewers in Studio support an optional WebGPU renderer. In a running game, the **WebGPU detail** setting uses an optional WGSL sharpening pass over the WebGL2 scene. The browser keeps its WebGL2 renderer if the extra pass is unsupported or the GPU device is lost. Performance mode bypasses this pass.
+Studio playtests inherit the same graphics preferences as published games. The preview keeps changes local to the playtest. See [performance checks](PERFORMANCE.md) to reproduce hub switches, measure frames in Chrome or test a room with simultaneous players.
+
+The map, scene and model viewers in Studio support an optional WebGPU renderer. Running games have a separate **WebGPU renderer** switch in Graphics settings. It loads the native renderer on demand and draws the same scene graph, terrain, skinned characters, first-person hands, sky, water, shadows and effects using WGSL. Keep providing normal Blockyard materials and meshes. The platform owns both shader paths.
+
+WebGL2 is required for startup, portraits and fallback. While the adapter starts or workers restore terrain, WebGL keeps drawing. The game switches back if a material is unsupported, the adapter is denied or the device is lost. Performance mode uses WebGL2. Check **F3** or the Playtest inspector for the current renderer. See [native WebGPU checks](PERFORMANCE.md#native-webgpu).
 
 Open **Esc → Settings → Graphics**. The browser saves your choices across games. **Performance mode** and **Auto quality** work independently. Turn off Performance mode to restore the previous effect settings.
 
@@ -1135,7 +1145,7 @@ update(game, dt) {
 - **Queries.** `props.raycast(origin, dir, reach)` finds the first solid prop along a ray (a cannonball hitting a hull). `world.lineOfSight` stops at solid props. `world.raycast` still sees only blocks.
 - **Not yet:** creatures don't path-find across decks (they walk straight at you there), and vehicles (`player.drive`) don't collide with solid props.
 
-`src/games/skyship/` is the reference: an airship crewed together, built only on the calls above. Whoever takes the helm (E at the wheel on the cabin roof) steers it while frozen at the wheel, and can scroll out to steer from outside (`camera.orbit`, under *Player*). The rest walk the deck, go into the cabin, and jump off onto islands to light beacons, while the ship banks, climbs and bobs under them.
+In [Skyship](../src/games/skyship/server.ts), press E on deck to take or release the helm. V or the wheel changes the view. Crew can walk the deck and jump ashore or take the wind lift with F. The ship stops when its pilot takes the lift. A passenger can land while the pilot keeps steering.
 
 ## Entities
 
@@ -1163,6 +1173,21 @@ const z = game.entities.spawn('zombie', { x: 10, y: 71, z: 0 });
 - Mobs can fight each other and build: `other.damage(n, { source: self })` hurts another entity with the right knockback and kill credit, and the building kit's `placeBlock(x, y, z, 'red_wool', self)` / `breakBlock` let them bridge and dig under the game's block rules. The Bed Wars bots (`src/games/bedwars/bots.ts`) are built that way: they fortify their bed, gather and shop, find routes across the void (bridging as they go) and through defences (digging), and fight.
 
 People and humanoid monsters are best made characters (`Models.character`, under Avatars and cosmetics): the platform's style, on the rig, holding what they're given (`held`). Box models (`Models.humanoid`, `Models.spider`) use the Minecraft skin UV layout, so any 64×64 humanoid skin works, from your own atlas; `extras` adds parts of your own to a box humanoid (`parent: 'head'` for a hat).
+
+## Hub previews
+
+Set `world.showcase.eye` and `target` in your shared definition to frame a scene near spawn. Use `portrait: { eye, target }` to compose a second view for tall screens. To put animated models in the scene, export a `showcase` array from a client file and pass it to `defineClient(shared, { showcase })`.
+
+```ts
+// client/preview.ts
+import animal from '../models/animal.glb?url';
+
+export const showcase = [
+  { url: animal, at: { x: 5, y: 65, z: 4 }, yaw: -0.8, scale: 1, clip: 'idle' },
+];
+```
+
+`at` positions the model's origin in world coordinates. Yaw is in radians. The hub adds these models once Play is available and removes them on entry. They have no collision or server state.
 
 ## Decorative scenery
 
@@ -1292,24 +1317,6 @@ The platform ships only generic basics. A game brings its own look and sound, an
 - `game.items.atlas('mine', { width, height, pixels, emissive })` takes raw sRGB RGBA pixels and an optional glow map (one byte per texel). Glow is how eyes, fire and crystals shine in the dark.
 - Use `{ atlas: 'mine', x, y }` as a sprite, or `Models.humanoid({ skin: [x, y], atlas: 'mine' })` for a skin.
 
-**Microvoxel scenery.** [Sky Obby](../src/games/obby/client/scenery.ts) keeps jumps on a metre grid and builds the nearby scenery at 32 cells per metre. [Sunwake Isles](../src/games/sunwake/client/scenery.ts) uses the same tools for palms, roofs, boats and lanterns. Both games build the meshes in a worker.
-
-```ts
-import { Micro } from '@platform/art';
-import type { Client } from '@platform/client';
-
-function addLamp(client: Client) {
-  const lamp = client.scene.mesh(Micro.lantern().mesh());
-  lamp.node.position.set(4.5, 81, 4.5);
-  client.scene.add(lamp.node);
-  return lamp;
-}
-```
-
-Create a custom shape with `new MicroModel()` from `@platform/art`. Call `box(x, y, z, width, height, depth, rgb, glow)` in metres. Each box rises from its base at `y`, centred on `(x, z)`. Use `line` for stepped branches and spars. For repeated props, `lamp.instance()` shares the mesh buffers. Give each copy its own position and call `dispose()` on each when done.
-
-Keep collision in the game's blocks. A block with `transparency: 'invisible'` keeps its shape for movement and targeting and needs no texture. For moving props, set `skin` on the server's model options and call `mesh.asProp(name)` with the same name on the client. The server blueprint stays visible until the detailed mesh is ready.
-
 **Painting in code.** `@platform/art` is a small pixel-art toolkit: a 256×256 `Canvas` with `paintBox` (a Minecraft box-UV region with per-face shading), `px` / `part`, noise helpers and an emissive channel, finished into the raw pixels `items.atlas` takes:
 
 ```ts
@@ -1433,13 +1440,14 @@ Use `player.avatarLook` for the player's own appearance in server-side artwork. 
 
 For an open selection of outfits, import `outfitPicker` from `@platform/kits`. Store `let picker: ReturnType<typeof outfitPicker>` at module scope, call `picker = outfitPicker(game, shared)` in `setup` and `picker.update()` in `update`. It equips the first entry on join, shows a picker when the player is ready and opens it again on **O**. `picker.show(player)` also opens it. All listed entries are available to everyone in this kit. Keep unlocks and restricted roles in your own server logic.
 
-In a HUD widget, `<img data-outfit="{{$i}}" alt="">` inside a `data-each` list displays the local player's avatar in the corresponding entry of `wardrobe`. The attribute accepts an index from 0 to 31. A game with only a base uniform can use `data-outfit="0"`. The platform renders the portrait locally, with the same framing as in the Locker. See High Noon's `hud.ts` for a complete picker.
+In a HUD widget, `<img data-outfit="{{$i}}" alt="">` inside a `data-each` list displays the local player's avatar in the corresponding entry of `wardrobe`. The attribute accepts an index from 0 to 31. A game with only a base uniform can use `data-outfit="0"`. The platform renders the portrait locally, with the same framing as in the Locker. See High Noon's `hud.ts` for a complete picker. For team rosters, numbered uniforms and poses, follow the [team outfit guide](TEAMS.md).
 
 | Outfit piece | Choices |
 | --- | --- |
 | `gloves`, `gloveColor` | `bare`, `leather`, `wraps`, `padded`, `fingerless` |
-| `hat`, `hatColor` | `none`, `cap`, `beanie`, `brim`, `pilot`, `fedora`, `crown` |
-| `outerwear` | `none`, `poncho`, `vest`, `plated`, `varsity` |
+| `hat`, `hatColor` | `none`, `cap`, `beanie`, `brim`, `pilot`, `fedora`, `crown`, `hockey` |
+| `outerwear` | `none`, `poncho`, `vest`, `plated`, `varsity`, `jersey` |
+| `jerseyNumber` | Up to two digits as a string, including a leading zero |
 | `neckwear` | `none`, `bandana`, `scarf`, `bowtie` |
 | `trim`, `accent` | Hex colours for details and panels |
 
@@ -1497,6 +1505,8 @@ export default defineMeta({
 ## Commands
 
 Press `/` or `T` in any game to open the command bar. Tab completes command names, item ids and entity types, Up and Down walk the history, and the game pauses while it's open.
+
+Other players see your **Gestures** from the pause menu. Select one to resume, or type `/emote wave`, `/emote nod`, `/emote point`, `/emote tip` or `/emote cheer` in the command bar. These work without cheats while playing on foot as a Blockyard avatar. Set `player.emotes` to `false` in the shared game definition to use your own controls.
 
 The built-in cheats are available in development builds, or in production if the game sets `cheats: true`:
 
@@ -1558,7 +1568,7 @@ game.commands.run('/give pike'); // run one from code
 hud: {
   health: 'bar',          // or Minecraft's 'hearts' (default), or 'none'
   healthBars: true,       // bars over other players' (and creatures') heads
-  nameTags: 'sight',      // names only while nothing blocks the view ('always' by default, or 'never')
+  nameTags: 'sight',      // visible players only. Also 'always' (default), 'never' or 'compact' for teams
   theme: {
     display: "'Bangers', Impact, sans-serif",   // titles, banners, big numbers
     text: "'Archivo', system-ui, sans-serif",
@@ -1598,7 +1608,7 @@ update(game) {
 
 Its CSS is kept to it: `.row` means its own `.row`, `:scope` the widget itself (nudge it from its place with `:scope { margin-top: 20px }`), and its `@keyframes` are its own. It can't restyle anything outside (that's what `theme.css` is for), but the platform's classes and the game's theme do reach in, so pick class names of your own (`.stat` would come out as a stat chip). The theme's colours and fonts are there: `var(--hud-accent)`, `var(--pixel)` and the rest.
 
-`hud.widget(name, data)` returns a handle: `set(data)` (merged in, records field by field; `null` clears a field), `remove()`, `shown` and `data`. Calling `widget` again (or `set`) on a widget that's up sends only what changed; on one that's down (never put up, taken down, closed by the player, or after a restart) it goes up whole. A restart takes widgets down; they stay defined.
+`hud.widgetHandle(name)` gives you a handle without showing anything. Use it to check `.shown` or dismiss a modal on another player's screen. `hud.widget(name, data)` shows the widget and returns the same handle with `set(data)` (merged in, records field by field; `null` clears a field), `remove()`, `shown` and `data`. Calling `widget` again (or `set`) on a widget that's up sends only what changed; on one that's down (never put up, taken down, closed by the player, or after a restart) it goes up whole. A restart takes widgets down; they stay defined.
 
 **Everyone's widget and a player's own.** A widget can be up for everyone (`game.hud.widget`) and differ on some players' screens (`player.hud.widget`):
 - A player's own call on everyone's widget (`player.hud.widget('duel', { count: 2 })`) gives them a copy of their own, starting from everyone's, with their change on top. Only their screen sees their changes.
@@ -1617,13 +1627,48 @@ Its CSS is kept to it: `.row` means its own `.row`, `:scope` the widget itself (
 
 They work wherever a name does, beside the widget's own data: `{{$gun.mag}}`, `data-if="$gun.reloading"`, `data-if="$i < $gun.mag"` in a list, `style="--mag: {{$gun.mag}}"`. The game still sends what only it knows (a list to lay the rounds out by), and can put the widget up once and leave it: High Noon's cylinder (`src/games/highnoon/hud.ts`) turns a chamber the frame a shot goes off. A widget that binds none of them costs nothing extra.
 
-**Modal widgets online.** A modal widget works like any other on a server, put up whenever you like (`playerJoin` included). As a person's screen comes into play (they pressed Play) the modals up on it are sent again whole, in case it wasn't there to take them; `playerReady` is the natural moment to put one up.
+**Dialogue layout.** Use `modal: true, layout: 'dialogue'` for a conversation. Players keep the character in focus and choose a reply near the bottom right on wide screens or along the bottom on narrow screens. Standard modal menus stay centred. The [visual rules editor](LOGIC.md) uses the same dialogue layout.
+
+**Modal widgets online.** A modal can appear any time, including during `playerJoin`. When a player presses Play, the server resends active modals so the screen can catch up. `playerReady` is a convenient time to open one.
 
 **Buttons, and modal widgets.** With `modal: true` a widget works like a menu: it frees the mouse while it's up, a controller's D-pad moves between its buttons (and anything with `data-action`) and A presses, and Esc, B or a click outside closes it (`onClose(player)` hears). A press reaches the game as the player who pressed it, only while the widget is on their screen and only for actions its markup names; the value comes from their screen, so check it like any input. A widget that isn't modal has working buttons only while the mouse is free (a menu is open).
 
 **Safe to show.** A widget's markup and CSS come from the game's code, which may run on a server someone else runs, so each player's screen checks them again and builds them element by element (never as HTML). Left out: `<script>`, `<style>`, frames, forms and fields, SVG, links; `on…` attributes, `id`, `name` and `href`; pictures and `url()` except `data:` images and files on this site; CSS other than style rules, `@media`, `@supports`, `@container` and `@keyframes`, and values that load from elsewhere or could run code. `hud.define` says in the console what it left out. Data is only ever text.
 
 Call of Blocky's corner of the screen (kills, place, the leader, the streak toward the UAV, the Adrenaline Shot, the Hellstorm and the Attack Chopper, their timers, and a streak ready to call in) is a widget: `src/games/callofblocky/hud.ts`.
+
+## Generated scenery
+
+Use `client.scene.itemsReady('basket', 'net')` to start fetching a group of registered item models together. Check again each frame until it returns true. Then create each node once with `client.scene.item(id)`, attach it and keep the reference. Checking readiness allocates no scene nodes. Unknown IDs and block-only items return false.
+
+Use `client.scene.mesh(data)` for terrain, signs, or other scenery made from code. The renderer uses the typed arrays directly. It applies the same sunlight, shadows and fog as other models. Collision still comes from the shared world.
+
+Use [hand props](HANDS.md) to carry an installed model. For a wide load, add `firstPerson.attachment(model, { hand: 'right', mount: 'both', span: 0.32 })` after `firstPerson.standard()`. Place the bottom centre at the model origin or use `offset` and `pivot`. Both hands support the same mesh. The `span` sets the distance between palm contacts in metres.
+
+For `MicroModel` designs, `await client.scene.sculpt(model, { castShadow: true })` compiles geometry in a shared worker. It returns a mesh or `null` if the game closed. Use `mesh.asProp('ferry/hull')` with the same `skin` string on the server prop model to replace its visible surface. Keep its collision and pivot aligned. See [scenery and reusable designs](ART.md#add-microvoxel-scenery) for the `sculptures` kit and [contact poses](HANDS.md#connect-the-hand-to-the-world) to follow a moving prop with the player's hands.
+
+```ts
+const tile = client.scene.mesh({
+  positions: new Float32Array([0,0,0, 1,0,0, 1,0,1, 0,0,1]),
+  normals: new Float32Array([0,1,0, 0,1,0, 0,1,0, 0,1,0]),
+  uvs: new Float32Array([0,0, 1,0, 1,1, 0,1]),
+  indices: new Uint16Array([0,2,1, 0,3,2]),
+  pixels: new Uint8Array([74, 163, 118, 255]),
+  width: 1, height: 1,
+});
+tile.node.position.set(3, 4, 5);
+client.scene.add(tile.node);
+// When this tile leaves the streaming area
+tile.dispose();
+```
+
+`MeshData` uses one position, unit normal and UV per vertex. Triangles are counterclockwise, with `Uint16Array` or `Uint32Array` indices. Texture pixels are sRGB RGBA bytes starting at the top left. Add `smooth: true` for a painted surface. The default keeps pixels sharp. Treat buffers as immutable while the mesh is live.
+
+Use `client.camera.fogEnd` in world blocks to stop drawing hidden tiles. Keep a small ring of tiles beyond it to avoid rebuilding them when the player turns back. Setting `tile.node.visible = false` keeps a mesh ready for reuse. Calling `tile.dispose()` detaches the node and releases its GPU resources. The runtime cleans up remaining meshes on a game switch. See `src/games/golf/client/terrain.ts` for a working example.
+
+For decorative models, multiply the usual transition distance by `client.camera.detailScale`. It accounts for field of view, render resolution and performance mode. For example, switch a near tree to its distant mesh beyond `48 * detailScale` and restore the near tree inside `42 * detailScale`. That gap keeps the tree steady when you pause on the boundary. Keep collision, moving platforms and interaction distances independent of this value.
+
+Make copies with `tile.instance()`, move and rotate them separately, then call `client.scene.add(copy.node)`. Copies reuse vertex buffers and materials. On WebGL and WebGPU, three or more matching visible copies can share a draw call. The engine checks each copy against the camera before grouping them. Keep copies directly in the scene, with positive scales, no child nodes and default render order for automatic grouping.
 
 ## Client code: HUD, effects, sounds and messages
 
@@ -1902,7 +1947,7 @@ The server serves screens `/g/<id>` (what to load), the client code by version (
 └──── PlayerInput in ▲   ▼ content · calls · edits · frame ───┘
 ┌──────────── client (TypeScript + three.js) ────────────────┐
 │ camera · entity / pickup / prop views · presenter           │
-│ HUD · audio · FX · renderer (WebGL2) · chunk streaming      │
+│ HUD · audio · FX · WebGL2 or WebGPU · chunk streaming      │
 └─────────────── flat buffers / wasm-bindgen ────────────────┘
 ┌──────────── engine (Rust → WebAssembly) ───────────────────┐
 │ worldgen + blueprints · lighting · meshing · culling        │

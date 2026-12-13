@@ -19,3 +19,5 @@ export function standard(opts: FirstPersonOptions = {}): ClientKit[] {
 
 export { FirstPersonKit, KIND_STYLES, type FirstPersonOptions } from './kit';
 export { attachment, HandAttachment, type AttachmentOptions } from './attachment';
+export { questProps, type QuestProp } from './quest-props';
+export { contact, type ContactTarget, type HandContact } from './contact';
