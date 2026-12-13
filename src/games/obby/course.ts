@@ -55,7 +55,16 @@ export interface Waypoint extends Vec3 {
   stage: number;
 }
 
+/** The exact top of a permanent landing, for trim on the client. */
+export interface Landing extends Vec3 {
+  stage: number;
+  width: number;
+  depth: number;
+  block: string;
+}
+
 export interface Course {
+  landings: Landing[];
   stages: Stage[];
   blueprints: Blueprint[];
   /** Blocks that do something, by `key(x, y, z)`. */
@@ -115,6 +124,7 @@ interface HopOptions {
 }
 
 class Builder {
+  readonly landings: Landing[] = [];
   readonly cells = new Map<string, Cell & { stage: number }>();
   readonly special = new Map<string, Special>();
   readonly crumble: Cell[][] = [];
@@ -191,6 +201,14 @@ class Builder {
     if (gap > max) throw new Error(`obby: stage ${this.stage + 1} ${what}: a ${gap.toFixed(1)}-block gap rising ${dy} can't be jumped`);
   }
 
+  landing(r: Rect, block: string) {
+    const a = this.at(r.f0, r.l0), b = this.at(r.f1, r.l1);
+    this.landings.push({
+      stage: this.stage, block, x: (a.x + b.x + 1) / 2, z: (a.z + b.z + 1) / 2, y: r.y + 1,
+      width: Math.abs(a.x - b.x) + 1, depth: Math.abs(a.z - b.z) + 1,
+    });
+  }
+
   /** A platform ahead of the last one. */
   hop(o: HopOptions): Rect {
     const len = o.len ?? 1;
@@ -200,14 +218,16 @@ class Builder {
     const half = (width - 1) / 2;
     const r: Rect = { f0, f1: f0 + len - 1, l0: lc - Math.floor(half), l1: lc + Math.ceil(half), y: this.last.y + (o.dy ?? 0) };
     this.check(r, `hop to f${f0}`);
+    if (!o.crumble && (!o.special || o.special.kind === 'pad')) this.landing(r, o.block);
     let group: Cell[] | undefined;
     if (o.crumble) this.crumble.push((group = []));
     for (let f = r.f0; f <= r.f1; f++)
       for (let l = r.l0; l <= r.l1; l++) {
         const special = o.crumble ? { kind: 'crumble' as const, group: this.crumble.length - 1 } : o.special;
-        this.set(f, r.y, l, o.block, special);
+        const block = o.block;
+        this.set(f, r.y, l, block, special);
         const { x, z } = this.at(f, l);
-        const cell = { x, y: r.y, z, block: o.block };
+        const cell = { x, y: r.y, z, block };
         group?.push(cell);
         if (special?.kind === 'blinkA') this.blinkA.push(cell);
         if (special?.kind === 'blinkB') this.blinkB.push(cell);
@@ -231,6 +251,7 @@ class Builder {
     const b = this.exitL + o.side * (o.length - 1);
     const r: Rect = { f0: f, f1: f, l0: Math.min(a, b), l1: Math.max(a, b), y: this.last.y + (o.dy ?? 0) };
     this.check(r, `beam at f${f}`);
+    this.landing(r, o.block);
     for (let l = r.l0; l <= r.l1; l++) this.set(f, r.y, l, o.block);
     this.waypoint(f, a, r.y);
     this.waypoint(f, b, r.y);
@@ -244,7 +265,7 @@ class Builder {
     return this.hop({
       g: o.g,
       width: o.width,
-      block: o.block ?? 'sea_lantern',
+      block: o.block ?? 'flight_spring',
       special: { kind: 'pad', launch: { x: fw.x * o.forward, y: o.up, z: fw.z * o.forward } },
     });
   }
@@ -265,10 +286,10 @@ class Builder {
     for (let f = r.f0; f <= r.f1; f++)
       for (let l = r.l0; l <= r.l1; l++) {
         const inner = Math.abs(f - fc) <= 1 && Math.abs(l - lc) <= 1;
-        this.set(f, y, l, inner ? 'glowstone' : 'flight_deck', special);
-        if (Math.abs(f - fc) <= 1 && Math.abs(l - lc) <= 1) this.set(f, y - 1, l, 'stone');
+        this.set(f, y, l, inner ? 'flight_checkpoint' : 'flight_rim', special);
+        if (Math.abs(f - fc) <= 1 && Math.abs(l - lc) <= 1) this.set(f, y - 1, l, 'sky_shale');
       }
-    this.set(fc, y - 2, lc, 'stone');
+    this.set(fc, y - 2, lc, 'sky_shale');
     this.waypoint(fc, lc, y);
     this.beginStage(fc, lc, y, o.heading, o.name, o.hint);
   }
@@ -330,30 +351,23 @@ function build(): Course {
     const half = 4 - r;
     for (let f = -half; f <= half; f++)
       for (let l = -half; l <= half; l++) {
-        const block = r === 0 ? 'grass_block' : r === 1 ? 'dirt' : 'stone';
+        const block = r === 0 ? 'sky_grass' : r === 1 ? 'sky_strata' : 'sky_shale';
         b.set(f, y, l, block, r === 0 ? { kind: 'checkpoint', stage: 0 } : undefined);
       }
   }
-  for (const [f, l, flower] of [
-    [-3, -3, 'poppy'],
-    [-3, 3, 'dandelion'],
-    [-4, 0, 'cornflower'],
-    [2, -4, 'poppy'],
-    [1, 4, 'dandelion'],
-  ] as const)
-    b.set(f, START_Y + 1, l, flower);
-  // Deck markings point across the first gap. Keep the start's original checkpoint footprint.
+  for (const [f, l] of [[-3, -3], [-3, 3], [-4, 0], [2, -4], [1, 4]])
+    b.set(f, START_Y + 1, l, 'sprigs');
   for (let f = -4; f <= 4; f++) for (let l = -2; l <= 2; l++) {
-    const arrow = (f + Math.abs(l) + 1) % 3 === 0 && f >= 0;
-    const surface = Math.abs(l) === 2 ? 'flight_deck' : arrow ? 'white_concrete' : 'cyan_concrete';
+    const surface = Math.abs(l) === 2 ? 'flight_timber' : 'flight_paint';
     b.set(f, START_Y, l, surface, { kind: 'checkpoint', stage: 0 });
   }
+  // Same collision and lamp positions as before. The client fits the lanterns and cloth to them.
   for (const s of [-1, 1]) {
     for (let y = 1; y <= 5; y++)
-      b.set(4, START_Y + y, s * 4, y === 5 ? 'glowstone' : y % 2 ? 'cyan_concrete' : 'spruce_planks');
+      b.set(4, START_Y + y, s * 4, y === 5 ? 'mooring_light' : 'mooring');
     for (let i = 1; i <= 4; i++) {
-      b.set(4, START_Y + 4, s * (4 + i), i === 1 ? 'white_wool' : 'red_concrete');
-      if (i < 4) b.set(4, START_Y + 3, s * (4 + i), i === 1 ? 'white_wool' : 'orange_concrete');
+      b.set(4, START_Y + 4, s * (4 + i), 'mooring');
+      if (i < 4) b.set(4, START_Y + 3, s * (4 + i), 'mooring');
     }
   }
   b.waypoint(0, 0, START_Y);
@@ -373,7 +387,7 @@ function build(): Course {
   b.checkpoint({ g: 2, heading: 'north', name: 'The Climb', hint: 'Single blocks, one step higher each time' });
 
   // 2. The Climb: single blocks, up one each.
-  const bricks = 'stone_bricks';
+  const bricks = 'flight_step';
   b.hop({ g: 1, dy: 1, block: bricks });
   b.hop({ g: 1, dy: 1, lat: 1, block: bricks });
   b.hop({ g: 2, dy: 1, block: bricks });
@@ -387,7 +401,7 @@ function build(): Course {
   b.checkpoint({ g: 2, lat: -1, heading: 'east', name: 'Balance Beams', hint: 'Hold Shift to sneak: you won’t walk off an edge' });
 
   // 3. Balance Beams: one block wide, some running sideways.
-  const beam = 'birch_planks';
+  const beam = 'flight_beam';
   b.hop({ g: 1, len: 5, block: beam });
   b.hop({ g: 2, len: 4, lat: 2, block: beam });
   b.sideBeam({ g: 1, length: 5, side: 1, block: beam });
@@ -402,7 +416,7 @@ function build(): Course {
   const lavaY = b.last.y;
   const lavaFrom = b.last.f1 + 1;
   const posts: Rect[] = [];
-  const post = (o: Omit<HopOptions, 'block'>) => posts.push(b.hop({ ...o, block: 'stone_bricks' }));
+  const post = (o: Omit<HopOptions, 'block'>) => posts.push(b.hop({ ...o, block: 'flight_post' }));
   post({ g: 2 });
   post({ g: 1, lat: 1 });
   post({ g: 2, lat: 1 });
@@ -417,16 +431,16 @@ function build(): Course {
   const lavaTo = b.last.f1 + 2;
   const lavaL0 = Math.min(...posts.map((p) => p.l0)) - 2;
   const lavaL1 = Math.max(...posts.map((p) => p.l1)) + 2;
-  for (const p of posts) for (let y = lavaY - 1; y < p.y; y++) b.set(p.f0, y, p.l0, 'stone_bricks');
+  for (const p of posts) for (let y = lavaY - 1; y < p.y; y++) b.set(p.f0, y, p.l0, 'flight_pier');
   for (let f = lavaFrom; f <= lavaTo; f++)
     for (let l = lavaL0; l <= lavaL1; l++) {
       if (!b.has(f, lavaY - 1, l)) b.set(f, lavaY - 1, l, 'lava');
-      b.set(f, lavaY - 2, l, 'obsidian');
+      b.set(f, lavaY - 2, l, 'flight_basalt');
     }
   b.checkpoint({ g: 1, heading: 'east', name: 'Crumble', hint: 'Keep moving: the sand gives way under you' });
 
   // 5. Crumble: sand that falls a moment after you land on it, and comes back later.
-  const sand = { block: 'sand', crumble: true };
+  const sand = { block: 'flight_sand', crumble: true };
   b.hop({ g: 1, len: 2, ...sand });
   b.hop({ g: 2, lat: 1, ...sand });
   b.hop({ g: 2, len: 2, ...sand });
@@ -440,7 +454,7 @@ function build(): Course {
   b.checkpoint({ g: 2, heading: 'north', name: 'Bounce', hint: 'Step on the glowing pads to launch up to the next ledge' });
 
   // 6. Bounce: launch pads up a staircase of ledges, four blocks at a time.
-  const ledge = 'white_concrete';
+  const ledge = 'flight_ledge';
   b.hop({ g: 1, len: 3, width: 3, block: ledge });
   for (let i = 0; i < 3; i++) {
     b.pad({ g: 0, width: 3, up: PAD_UP, forward: PAD_FORWARD });
@@ -450,8 +464,8 @@ function build(): Course {
   b.checkpoint({ g: 2, heading: 'east', name: 'Blink', hint: 'Red and blue take turns. Glass means it’s about to vanish.' });
 
   // 7. Blink: red and blue platforms take turns to exist.
-  const red = { block: 'red_wool', special: { kind: 'blinkA' as const } };
-  const blue = { block: 'blue_wool', special: { kind: 'blinkB' as const } };
+  const red = { block: 'flight_red', special: { kind: 'blinkA' as const } };
+  const blue = { block: 'flight_blue', special: { kind: 'blinkB' as const } };
   b.hop({ g: 2, len: 2, width: 3, ...red });
   b.hop({ g: 2, len: 2, width: 3, lat: 1, ...blue });
   b.hop({ g: 2, len: 2, width: 3, ...red });
@@ -478,7 +492,8 @@ function build(): Course {
     // Round the tower "ahead" changes with every step, so each is placed where it is, not hopped.
     const r: Rect = { f0: f, f1: f, l0: l, l1: l, y: base + 1 + i++ };
     b.check(r, `spiral step ${i}`);
-    b.set(f, r.y, l, 'yellow_wool');
+    b.set(f, r.y, l, 'flight_spiral');
+    b.landing(r, 'flight_spiral');
     b.waypoint(f, l, r.y);
     b.last = r;
     b.exitL = l;
@@ -486,11 +501,11 @@ function build(): Course {
   }
   const top = b.last.y + 2;
   for (let y = base - 3; y <= top; y++)
-    for (let f = fc - 1; f <= fc + 1; f++) for (let l = lc - 1; l <= lc + 1; l++) b.set(f, y, l, (y - base) % 4 === 0 ? 'glowstone' : 'sandstone');
+    for (let f = fc - 1; f <= fc + 1; f++) for (let l = lc - 1; l <= lc + 1; l++) b.set(f, y, l, (y - base) % 4 === 0 ? 'flight_band' : 'flight_tower');
   b.checkpoint({ g: 2, lat: 0, heading: 'east', name: 'Crossfire', hint: 'Cannons fire across the walkway. Time your run.' });
 
   // 9. Crossfire: a walkway with cannons either side firing bolts across it.
-  const walk = 'gray_concrete';
+  const walk = 'flight_walk';
   const segs = [b.hop({ g: 1, len: 6, width: 3, block: walk }), b.hop({ g: 1, len: 6, width: 3, block: walk }), b.hop({ g: 1, len: 6, width: 3, block: walk })];
   const walkY = segs[0].y;
   const cannonAt = [
@@ -501,7 +516,7 @@ function build(): Course {
   ];
   for (const c of cannonAt) {
     const l = b.exitL + c.side * 6;
-    for (let y = walkY - 2; y <= walkY + 3; y++) b.set(c.f, y, l, y === walkY + 2 ? 'glowstone' : 'obsidian');
+    for (let y = walkY - 2; y <= walkY + 3; y++) b.set(c.f, y, l, y === walkY + 2 ? 'flight_signal' : 'flight_pier');
     const m = b.at(c.f, l - c.side);
     const lv = b.left;
     b.cannons.push({
@@ -515,7 +530,7 @@ function build(): Course {
   b.checkpoint({ g: 2, heading: 'north', name: 'Leap of Faith', hint: 'Run at the pad. Trust it.' });
 
   // 10. Leap of Faith: a runway, a launch pad, and a long flight down to the finish island.
-  b.hop({ g: 2, len: 3, width: 3, block: 'white_concrete' });
+  b.hop({ g: 2, len: 3, width: 3, block: 'flight_ledge' });
   const leap = b.pad({ g: 0, width: 3, up: LEAP_UP, forward: LEAP_FORWARD });
   const islandY = leap.y - 3;
   const f0 = leap.f1 + 5;
@@ -525,7 +540,7 @@ function build(): Course {
     const y = islandY - r;
     for (let f = f0 + r; f <= f1 - r; f++)
       for (let l = ic - 5 + r; l <= ic + 5 - r; l++)
-        b.set(f, y, l, r === 0 ? 'grass_block' : r === 1 ? 'dirt' : 'stone', r === 0 ? { kind: 'finish' } : undefined);
+        b.set(f, y, l, r === 0 ? 'sky_grass' : r === 1 ? 'sky_strata' : 'sky_shale', r === 0 ? { kind: 'finish' } : undefined);
   }
   // A glowing post at each corner: the finish gate.
   for (const [f, l] of [
@@ -534,7 +549,7 @@ function build(): Course {
     [f1, ic - 5],
     [f1, ic + 5],
   ])
-    for (let y = islandY + 1; y <= islandY + 3; y++) b.set(f, y, l, y === islandY + 3 ? 'glowstone' : 'stone_bricks');
+    for (let y = islandY + 1; y <= islandY + 3; y++) b.set(f, y, l, y === islandY + 3 ? 'mooring_light' : 'mooring');
   const mid = Math.floor((f0 + f1) / 2);
   b.waypoint(mid, ic, islandY);
   const fin = b.at(mid, ic);
@@ -542,6 +557,7 @@ function build(): Course {
   const blueprints = b.finish();
   return {
     stages: b.stages,
+    landings: b.landings,
     blueprints,
     special: b.special,
     crumble: b.crumble,

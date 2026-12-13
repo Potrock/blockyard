@@ -1,7 +1,7 @@
 import type { Blueprint } from '../blueprint';
 import type * as THREE from 'three';
 import type { ItemMove, ItemMoveControls, Penetration } from '../items';
-import type { Acoustics, ClientLoop, ItemDefinition, ItemLook, LoopVoice, SharedDefinition, SoundName, SynthVoice, Vec3 as PlainVec3 } from '../types';
+import type { Acoustics, BurstOptions, ClientLoop, ItemDefinition, ItemLook, LoopVoice, SharedDefinition, SoundName, SynthVoice, Vec3 as PlainVec3 } from '../types';
 import type { ViewLayer } from './view';
 import type { ClientFigures } from './figures';
 import type { ClientHud } from './hud';
@@ -264,6 +264,8 @@ export interface ClientReplay {
 
 /** The world's camera, as client code may change it. */
 export interface ClientCamera {
+  /** Distance in blocks at which the scene is fully fogged. Updates with the player's settings. */
+  readonly fogEnd: number;
   /** How much the view is zoomed (1 none; 1.5 narrows the field of view 1.5 times): aiming down the sights. */
   zoom: number;
   /** The field of view as drawn (degrees, vertical). */
@@ -276,10 +278,11 @@ export interface ClientCamera {
    * Take the world camera (a fly-over, a cutscene): from this frame on it's drawn from `position`,
    * looking at `target` (and with `fov`, degrees, if given) instead of from the player's own
    * camera, which goes on underneath (they still look round, and walk if they're free to). Call it
-   * every frame to move it. What's in first person is hidden while it's taken, and the world
-   * loads round the camera. Only this screen's view: the game's server knows nothing of it.
+   * every frame to move it. The world loads around the camera. Pass `hands: true` for
+   * a first-person shot, even from a vehicle. Hands stay visible through a first-person return.
+   * The game's server knows nothing of it.
    */
-  take(pose: { position: PlainVec3; target: PlainVec3; fov?: number }): void;
+  take(pose: { position: PlainVec3; target: PlainVec3; fov?: number; hands?: boolean }): void;
   /** Give the view back: it eases from the last pose taken into the player's own camera over `ease` seconds (default 1; 0: at once). */
   release(ease?: number): void;
   /** Client code has the camera (`take`), or it's still easing back. */
@@ -289,7 +292,7 @@ export interface ClientCamera {
 /** Effects in the world, on this screen only. */
 export interface ClientFx {
   explosion(at: PlainVec3, opts?: { size?: number; color?: string }): void;
-  burst(at: PlainVec3, opts?: { color?: string; count?: number; speed?: number; size?: number; gravity?: number; glow?: number; life?: number; drag?: number }): void;
+  burst(at: PlainVec3, opts?: BurstOptions): void;
   shake(strength: number, duration?: number): void;
   flash(color: string, strength?: number, duration?: number): void;
   shockwave(at: PlainVec3, radius: number, color?: string): void;
@@ -482,12 +485,19 @@ export interface MeshData {
 
 export interface SceneMesh {
   readonly node: Node;
+  /** Another pose sharing the same GPU buffers. Dispose copies independently. */
+  instance(): SceneMesh;
+  /** Draw replicated props with this skin at their actual interpolated or predicted
+   * pose. Coordinates are metres relative to the prop pivot. Lasts until disposal. */
+  asProp(skin: string): void;
   /** Remove it from its parent and free the buffers, material and texture. Safe to call twice. */
   dispose(): void;
 }
 
 /** Things this screen puts in the world itself (never on the server, never on anyone else's screen). */
 export interface ClientScene {
+  /** An offset on a replicated prop at the pose actually drawn. Null while hidden or missing. */
+  propPoint(id: number, offset?: PlainVec3, out?: THREE.Vector3): THREE.Vector3 | null;
   /** A group to put things in (`add` it to the world). */
   node(): Node;
   /** Into the world, lit and shadowed as figures are. */

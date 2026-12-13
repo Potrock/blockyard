@@ -18,3 +18,4 @@ export function standard(opts: FirstPersonOptions = {}): ClientKit[] {
 }
 
 export { FirstPersonKit, KIND_STYLES, type FirstPersonOptions } from './kit';
+export { attachment, HandAttachment, type AttachmentOptions } from './attachment';

@@ -150,6 +150,14 @@ export default function gameblocks() {
   check(winter[TOP] !== snowy[TOP] && winter.every((l, f) => f === TOP || l === snowy[f]) && seasonal.looks.get('hedge')!.winter[TOP] === winter[TOP], `a look's own layers, the same look's shared: ${winter}`);
   check(seasonal.looks.get('hedge')!.autumn.every((l) => l === seasonal.looks.get('hedge')!.autumn[0] && !hedge.includes(l)) && !seasonal.looks.has('lawn'), 'a look for every face; none for a block without');
 
+  const footing = gameBlocks({ id: 'course', blocks: {
+    wall: { transparency: 'invisible', breakable: false },
+    step: { transparency: 'invisible', boxes: [[0, 0, 0, 16, 2, 16]] },
+  } });
+  const [wall, step] = JSON.parse(footing.json);
+  check(wall.invisible && !wall.placeable && wall.solid && !wall.breakable && !footing.textures.length, 'hidden collision needs no texture or picker slot');
+  check(step.invisible && step.solid && step.boxes[0][4] === 2, 'hidden collision keeps its shaped box');
+
   // Mistakes are named.
   const wrong = (blocks: Record<string, BlockDefinition>) => {
     try {

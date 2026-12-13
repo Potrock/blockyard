@@ -541,3 +541,7 @@ export function line(s: SpriteCanvas, a: [number, number], b: [number, number], 
     }
   }
 }
+export { artDirection, type ArtFinish, type ArtPalette, type Surface, type Motif } from './direction';
+export * from './coast';
+export { MicroModel } from './micro/model';
+export * as Micro from './micro';

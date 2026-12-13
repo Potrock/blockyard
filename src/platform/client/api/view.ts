@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import type { ClientEvent, Node } from '../../api/client/core';
-import type { HeldItem, HumanoidViewArms, ViewArm, ViewArms, ViewCamera, ViewLayer, ViewSpriteOptions } from '../../api/client/view';
+import type { HeldItem, HumanoidViewArms, ViewArms, ViewCamera, ViewLayer, ViewLine, ViewModel, ViewSpriteOptions } from '../../api/client/view';
 import type { FirstPersonArms, HeldModelSpec, ItemDefinition, ViewAnimation } from '../../api/types';
 import type { BlockDef } from '../../world/registry';
 import { boxGeometry, type EntityGraphics } from '../../render/entities';
-import { flashTexture, ViewScene } from '../../render/viewmodel';
+import { cosmeticLook } from '../../render/cosmetics';
+import { flashTexture, viewLine, ViewScene } from '../../render/viewmodel';
 import { finishEdges } from '../item-edges';
-import { setSurface, type HumanoidArm, type HumanoidArms, type ItemMesh, type ItemPoint } from '../gltf';
+import { setSurface, type HumanoidArms, type ItemMesh, type ItemPoint } from '../gltf';
 import { heldPoint } from '../held';
+import { viewArm, viewMesh } from '../view-arm';
 import { HELD_SCALE } from '../humanoid';
 import { bladeOn, type Blade } from '../../render/blade';
 
@@ -19,6 +21,7 @@ const PX = 1 / 16;
 interface Owned {
   geometry: boolean;
   material: boolean;
+  textures?: THREE.Texture[];
 }
 
 /** What's in hand, loaded: its mesh draws with one of the layer's shared materials, binding its own textures as it's drawn. */
@@ -117,35 +120,8 @@ class LayerArms implements ViewArms {
       this.humanoid = null;
     }
     if (arms) {
-      const group = (parts: ItemMesh[]) => {
-        const g = new THREE.Group();
-        for (const part of parts) {
-          const mat = this.scene.litMaterial(THREE.FrontSide, part.geometry.hasAttribute('fold'));
-          mat.uniforms.uAtlas.value = part.albedo;
-          mat.uniforms.uEmissive.value = part.emissive;
-          setSurface(mat.uniforms, part.surface);
-          const m = new THREE.Mesh(part.geometry, mat);
-          m.frustumCulled = false;
-          g.add(m);
-        }
-        return g;
-      };
-      const side = (a: HumanoidArm): ViewArm => {
-        const fist = group(a.fist);
-        return {
-          upper: group(a.upper), forearm: group(a.forearm), fist, elbow: a.elbow, wrist: a.wrist, grip: a.grip, gripQ: a.gripQ,
-          freeHand: a.palm ? (active) => {
-            (fist.children[0] as THREE.Mesh).geometry = active ? a.palm! : a.fist[0].geometry;
-          } : undefined,
-          relax(amount) {
-            for (const mesh of fist.children) {
-              const u = (mesh as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>).material.uniforms;
-              if (u.uRelax) u.uRelax.value = THREE.MathUtils.clamp(amount, 0, 1);
-            }
-          },
-        };
-      };
-      this.humanoid = { R: side(arms.R), L: side(arms.L), fit: fit ?? null, heldScale: HELD_SCALE };
+      const mat = (fingers: boolean) => this.scene.litMaterial(THREE.FrontSide, fingers);
+      this.humanoid = { R: viewArm(arms.R, false, mat), L: viewArm(arms.L, true, mat), fit: fit ?? null, heldScale: HELD_SCALE };
     }
     this.version++;
   }
@@ -263,24 +239,46 @@ export class FirstPersonLayer implements ViewLayer {
     );
     m.visible = false;
     m.frustumCulled = false;
-    this.owned.set(m, { geometry: true, material: true });
+    this.owned.set(m, { geometry: true, material: true, textures: image === 'flash' ? undefined : [map] });
     return m;
   }
 
   item(id: string): Node | null {
     const def = this.items.get(id);
     const look = def && this.graphics.itemLook(def);
-    if (!look) return null;
+    return look ? this.prop(look) : null;
+  }
+
+  model(model: ViewModel): Node | null {
+    if ('boxes' in model) {
+      const look = cosmeticLook(model);
+      return this.prop(look, [look.albedo, look.emissive]);
+    }
+    const look = this.graphics.itemLook({ kind: 'misc', name: '', hold: { model } });
+    return look ? this.prop(look) : null;
+  }
+
+  line(color = '#fff8d1', thickness = .0025): ViewLine {
+    const line = viewLine(color, thickness);
+    this.owned.set(line.node, { geometry: true, material: true });
+    return line;
+  }
+
+  project(world: { x: number; y: number; z: number }, depth: number, out = new THREE.Vector3()) {
+    out.copy(world).applyMatrix4(this.worldCamera.matrixWorldInverse);
+    if (out.z >= -.001 || !(depth > 0)) return null;
+    out.applyMatrix4(this.worldCamera.projectionMatrix);
+    const m = this.view.camera.projectionMatrix.elements;
+    return out.set(out.x * depth / m[0], out.y * depth / m[5], -depth);
+  }
+
+  private prop(look: ItemMesh, textures?: THREE.Texture[]) {
     // A material of its own (what's in hand binds the shared one as it's drawn, and two drawn
     // one after the other would share its textures too), lit as the layer's items are.
     const material = this.view.litMaterial(THREE.DoubleSide);
-    material.uniforms.uAtlas.value = look.albedo;
-    material.uniforms.uEmissive.value = look.emissive;
-    setSurface(material.uniforms, look.surface);
-    const m = new THREE.Mesh(look.geometry, material);
-    m.frustumCulled = false;
-    // (Its geometry is the look's, shared: freeing it frees only the material.)
-    this.owned.set(m, { geometry: false, material: true });
+    const m = viewMesh(look, material);
+    // Voxel recipes were baked here. Shared model geometry and textures belong to the library.
+    this.owned.set(m, { geometry: !!textures, material: true, textures });
     return m;
   }
 
@@ -292,6 +290,7 @@ export class FirstPersonLayer implements ViewLayer {
     this.owned.delete(o);
     const m = o as THREE.Mesh;
     if (what.geometry) m.geometry?.dispose();
+    if (what.textures) for (const texture of what.textures) texture.dispose();
     if (what.material) (m.material as THREE.Material).dispose();
   }
 
@@ -314,8 +313,10 @@ export class FirstPersonLayer implements ViewLayer {
 
   /** Each frame: the world camera's shape, and whether the layer's drawn. */
   frame(aspect: number, shown: boolean) {
-    this.view.camera.aspect = aspect;
-    this.view.camera.updateProjectionMatrix();
+    if (this.view.camera.aspect !== aspect) {
+      this.view.camera.aspect = aspect;
+      this.view.camera.updateProjectionMatrix();
+    }
     this.view.scene.visible = shown;
   }
 
@@ -333,7 +334,10 @@ export class FirstPersonLayer implements ViewLayer {
         point.set(0,0,10);
         continue;
       }
-      node.localToWorld(point.copy(arm.grip));
+      const hand = node.children[0] as THREE.Mesh | undefined;
+      const pad = hand?.geometry?.userData.pad;
+      if (pad && hand) hand.localToWorld(point.copy(pad));
+      else node.localToWorld(point.copy(arm.grip));
     }
   }
 
@@ -372,7 +376,8 @@ export class FirstPersonLayer implements ViewLayer {
     if (!block) return;
     if (this.held?.block === block) return;
     const v = this.view;
-    const cross = !!block.small;
+    // Keep a shaped prop's depth. Only flat foliage needs the crossed sprite.
+    const cross = !!block.small && !block.parts;
     const geometry = cross ? v.crossGeometry : block.parts ? v.blockGeometry(block, partner) : v.cubeGeometry;
     this.take(new LoadedItem(this, item, def, cross ? 'cross' : 'block', null, geometry, cross ? v.crossMaterial : v.blockMaterial, () => v.bindBlock(block), block));
   }

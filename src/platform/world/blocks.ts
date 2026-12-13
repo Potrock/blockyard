@@ -118,6 +118,7 @@ interface Variant {
   tilt?: number;
   turn?: number;
   climbable?: boolean;
+  invisible?: boolean;
   layer: number;
   tex: number[];
   uvt: number[];
@@ -255,7 +256,8 @@ function expand(name: string, d: BlockDefinition, b: Builtin, layer: (s: BlockTe
   if (b.byName.has(name)) throw new Error(`${where}: that's a built-in block's name`);
   const like = d.like === undefined ? undefined : b.byName.get(d.like);
   if (d.like !== undefined && (!like || (like.shape !== 'cube' && like.shape !== 'cross'))) throw new Error(`${where}: like "${d.like}" isn't a built-in full block or plant`);
-  if (d.texture === undefined && !like) throw new Error(`${where}: give it a texture (or a built-in block it's like)`);
+  const invisible = d.transparency === 'invisible';
+  if (d.texture === undefined && !like && !invisible) throw new Error(`${where}: give it a texture (or a built-in block it's like)`);
   if (d.boxes !== undefined && d.shape !== undefined) throw new Error(`${where}: give a shape or boxes, not both`);
   const shape = d.boxes !== undefined ? 'boxes' : (d.shape ?? (like?.shape === 'cross' ? 'cross' : 'cube'));
   if (!['cube', 'cross', 'slab', 'stairs', 'fence', 'pane', 'post', 'boxes'].includes(shape)) throw new Error(`${where}: unknown shape "${shape}"`);
@@ -267,7 +269,7 @@ function expand(name: string, d: BlockDefinition, b: Builtin, layer: (s: BlockTe
 
   // How light and sight go through it.
   const transparency = d.transparency ?? (like ? (like.layer === 0 ? 'opaque' : like.cull_self ? 'transparent' : 'cutout') : 'opaque');
-  if (!['opaque', 'cutout', 'transparent'].includes(transparency)) throw new Error(`${where}: unknown transparency "${transparency}"`);
+  if (!['opaque', 'cutout', 'transparent', 'invisible'].includes(transparency)) throw new Error(`${where}: unknown transparency "${transparency}"`);
   const clear = cross || transparency !== 'opaque';
   const emit = Math.max(0, Math.min(15, Math.round(d.light ?? like?.emit ?? 0)));
   const grass = d.tint === 'grass' || (d.tint === undefined && !!like?.tint);
@@ -294,7 +296,7 @@ function expand(name: string, d: BlockDefinition, b: Builtin, layer: (s: BlockTe
   // A block that takes other looks has its own layers, as the screen shows a look by swapping them:
   // a face's apart from another's (the same texture) where a look gives the two different ones.
   const own = (f: number) => d.looks && `${name}|${Object.values(d.looks).map((tx) => given(tx, FACES[f])?.field ?? '').join(',')}`;
-  const tex = FACES.map((_, f) => faceTexture(f, d.texture, undefined, own(f)));
+  const tex = invisible && !d.texture && !like ? [0, 0, 0, 0, 0, 0] : FACES.map((_, f) => faceTexture(f, d.texture, undefined, own(f)));
   // Its other looks, painted as its own are (faces a look doesn't give keep its own).
   let looks: Record<string, number[]> | undefined;
   for (const [look, tx] of Object.entries(d.looks ?? {})) (looks ??= {})[look] = FACES.map((_, f) => faceTexture(f, tx, tex[f]));
@@ -315,11 +317,12 @@ function expand(name: string, d: BlockDefinition, b: Builtin, layer: (s: BlockTe
     tint: grass,
     cull_self: transparency === 'transparent',
     replaceable: d.replaceable ?? (like && d.shape === undefined ? like.replaceable : cross),
-    placeable: d.picker ?? true,
+    placeable: d.picker ?? !invisible,
     breakable: d.breakable ?? true,
     double: 0,
   };
   if (boxes) base.boxes = boxes;
+  if (invisible) base.invisible = true;
   if (d.climbable) base.climbable = true;
   // A cube or plant it's like keeps that one's light and sway.
   if (like && d.shape === undefined && d.boxes === undefined) {

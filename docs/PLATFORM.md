@@ -110,6 +110,10 @@ src/games/
     server.ts           rules: checkpoints, falls, pads, blinking and crumbling blocks, cannons, times
     course.ts           the ten stages, laid out as Blueprints with every jump checked against the physics
     client/sounds.ts    checkpoint chime, pad boing, crumbling sand, cannons (client.audio.define)
+    client/scenery.ts   floating islands, trees, windmills and balloons built in a worker
+  sunwake/              Sunwake Isles, a co-op voyage to six islands
+    shared.ts           the sea chart, island layout and collision shapes
+    client/scenery.ts   the harbour and island meshes, including skins for moving props
   moves/                dev-only movement lab (`?game=moves`): a course for three movement abilities
     abilities.ts        a dash, a double jump, a wall-run with wall-jumps: pure steps to copy
 ```
@@ -1287,6 +1291,24 @@ The platform ships only generic basics. A game brings its own look and sound, an
 - `game.items.atlas('mine', canvas)` takes any canvas (draw with Canvas 2D, or load an image into it).
 - `game.items.atlas('mine', { width, height, pixels, emissive })` takes raw sRGB RGBA pixels and an optional glow map (one byte per texel). Glow is how eyes, fire and crystals shine in the dark.
 - Use `{ atlas: 'mine', x, y }` as a sprite, or `Models.humanoid({ skin: [x, y], atlas: 'mine' })` for a skin.
+
+**Microvoxel scenery.** [Sky Obby](../src/games/obby/client/scenery.ts) keeps jumps on a metre grid and builds the nearby scenery at 32 cells per metre. [Sunwake Isles](../src/games/sunwake/client/scenery.ts) uses the same tools for palms, roofs, boats and lanterns. Both games build the meshes in a worker.
+
+```ts
+import { Micro } from '@platform/art';
+import type { Client } from '@platform/client';
+
+function addLamp(client: Client) {
+  const lamp = client.scene.mesh(Micro.lantern().mesh());
+  lamp.node.position.set(4.5, 81, 4.5);
+  client.scene.add(lamp.node);
+  return lamp;
+}
+```
+
+Create a custom shape with `new MicroModel()` from `@platform/art`. Call `box(x, y, z, width, height, depth, rgb, glow)` in metres. Each box rises from its base at `y`, centred on `(x, z)`. Use `line` for stepped branches and spars. For repeated props, `lamp.instance()` shares the mesh buffers. Give each copy its own position and call `dispose()` on each when done.
+
+Keep collision in the game's blocks. A block with `transparency: 'invisible'` keeps its shape for movement and targeting and needs no texture. For moving props, set `skin` on the server's model options and call `mesh.asProp(name)` with the same name on the client. The server blueprint stays visible until the detailed mesh is ready.
 
 **Painting in code.** `@platform/art` is a small pixel-art toolkit: a 256×256 `Canvas` with `paintBox` (a Minecraft box-UV region with per-face shading), `px` / `part`, noise helpers and an emissive channel, finished into the raw pixels `items.atlas` takes:
 

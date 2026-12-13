@@ -13,6 +13,8 @@ export interface Motion {
   rot: Quat;
   offset: Vec3;
   wrist: Quat;
+  curl: number;
+  left: { offset: Vec3; rot: Quat; curl: number };
 }
 
 export interface SampleContext {
@@ -57,41 +59,55 @@ export function ease(k: ViewKey['ease'], x: number): number {
   }
 }
 
-type Channels = Pick<ViewKey, 'move' | 'hand' | 'wrist'>;
+type Channels = Omit<ViewKey, 't' | 'ease'>;
 
-/** Keyframes or a `sample` function (both authored for the right hand), turning about the fist. */
+/** Interpolate into existing vectors. Busy hands keep their authored grip. */
+function mix(out: Vec3, a: V3 | undefined, b: V3 | undefined, t: number, p: number) {
+  const u = p * (1 - t);
+  const v = p * t;
+  return out.set(
+    (a?.[0] ?? 0) * u + (b?.[0] ?? 0) * v,
+    (a?.[1] ?? 0) * u + (b?.[1] ?? 0) * v,
+    (a?.[2] ?? 0) * u + (b?.[2] ?? 0) * v,
+  );
+}
+
+function sample(a: Channels, b: Channels, t: number, m: Motion, c: SampleContext) {
+  const { power, side } = c;
+  m.pivot.copy(c.grip);
+  mix(m.offset, a.move, b.move, t, power).x *= side;
+  mix(_s, a.hand, b.hand, t, power);
+  pyr(_s.x, _s.y * side, _s.z * side, m.rot);
+  mix(_s, a.wrist, b.wrist, t, power);
+  pyr(_s.x, _s.y * side, _s.z * side, m.wrist);
+  m.curl = power * ((1 - t) * (a.curl ?? 0) + t * (b.curl ?? 0));
+  if (a.left || b.left) {
+    mix(m.left.offset, a.left?.move, b.left?.move, t, power);
+    mix(_s, a.left?.hand, b.left?.hand, t, power);
+    pyr(_s.x, _s.y, _s.z, m.left.rot);
+    m.left.curl = power * ((1 - t) * (a.left?.curl ?? 0) + t * (b.left?.curl ?? 0));
+  }
+}
+
+/** Keyframes or a sample function. No temporary arrays while sampling keys. */
 export function compile(anim: ViewAnimation): Anim {
-  const out: Channels = {};
-  const lerpKeys = (keys: ViewKey[], t: number) => {
-    let i = 1;
-    while (i < keys.length - 1 && keys[i].t < t) i++;
-    const a = keys[i - 1] ?? keys[0];
-    const b = keys[i] ?? a;
-    const span = b.t - a.t;
-    const x = ease(b.ease, span > 0 ? Math.min(1, Math.max(0, (t - a.t) / span)) : 1);
-    const mix = (u?: V3, v?: V3): V3 => {
-      const p = u ?? [0, 0, 0];
-      const q = v ?? [0, 0, 0];
-      return [p[0] + (q[0] - p[0]) * x, p[1] + (q[1] - p[1]) * x, p[2] + (q[2] - p[2]) * x];
-    };
-    out.move = mix(a.move, b.move);
-    out.hand = mix(a.hand, b.hand);
-    out.wrist = mix(a.wrist, b.wrist);
-    return out;
-  };
   return {
     duration: anim.duration,
-    sample: (t, m, c) => {
-      const k = 'keys' in anim ? lerpKeys(anim.keys, t) : anim.sample(t);
-      const [mx, my, mz] = k.move ?? [0, 0, 0];
-      const [hp, hy, hr] = k.hand ?? [0, 0, 0];
-      const [wp, wy, wr] = k.wrist ?? [0, 0, 0];
-      const p = c.power;
-      const l = c.side;
-      m.pivot.copy(c.grip);
-      m.offset.set(l * mx * p, my * p, mz * p);
-      pyr(hp * p, l * hy * p, l * hr * p, m.rot);
-      pyr(wp * p, l * wy * p, l * wr * p, m.wrist);
+    sample(t, m, c) {
+      if ('sample' in anim) {
+        const pose = anim.sample(t);
+        sample(pose, pose, 0, m, c);
+        return;
+      }
+      const keys = anim.keys;
+      if (!keys.length) return;
+      let i = 1;
+      while (i < keys.length - 1 && keys[i].t < t) i++;
+      const a = keys[i - 1];
+      const b = keys[i] ?? a;
+      const span = b.t - a.t;
+      const x = ease(b.ease, span > 0 ? Math.min(1, Math.max(0, (t - a.t) / span)) : 1);
+      sample(a, b, x, m, c);
     },
   };
 }
@@ -123,6 +139,27 @@ export function eatPose(time: number, m: Motion, c: SampleContext) {
 }
 
 export const BUILTIN: Record<string, Anim> = {
+  // The left hand leads when gathering small objects, the right catches up.
+  gather: compile({
+    duration: .46,
+    keys: [
+      { t: 0 },
+      { t: .38, left: { move: [.31, .17, -.23], hand: [.09, -.32, .08], curl: -.6 }, move: [-.065, -.041, 0], ease: 'out' },
+      { t: .58, left: { move: [.36, .14, -.19], hand: [.03, -.34, -.1], curl: .88 }, move: [-.16, .024, -.065], curl: -.3, ease: 'inOut' },
+      { t: .8, left: { move: [.11, .04, .028], hand: [.034, .1, -.15], curl: .63 }, move: [-.11, .028, .018], curl: .42, ease: 'inOut' },
+      { t: 1, ease: 'inOut' },
+    ],
+  }),
+  cast: compile({
+    duration: .55,
+    keys: [
+      { t: 0 },
+      { t: .22, move: [.024, .142, .11], hand: [.5, .17, -.15], curl: .65, left: { move: [.134, .11, -.067], curl: .51 }, ease: 'inOut' },
+      { t: .5, move: [-.356, .216, -.27], hand: [.13, .16, .1], wrist: [-.36, .05, 0], curl: -.83, left: { move: [-.025, -.043, .02], curl: .7 }, ease: 'out' },
+      { t: .73, move: [-.218, .024, -.162], hand: [-.05, .12, .06], curl: -.43, ease: 'inOut' },
+      { t: 1, ease: 'inOut' },
+    ],
+  }),
   // Minecraft's arm swing (`renderPlayerArm`), with the blade chopping forward in the fist.
   swing: {
     duration: 0.3,

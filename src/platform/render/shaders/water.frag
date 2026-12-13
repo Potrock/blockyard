@@ -5,6 +5,8 @@ uniform vec2 uResolution;
 uniform float uTime;
 uniform float uFar;
 uniform float uSSR;
+uniform vec4 uDeepWater;
+uniform vec4 uShallows;
 
 in vec3 vViewPos;
 in vec3 vRelPos;
@@ -78,10 +80,10 @@ void main() {
   vec3 r = reflect(-view, normal);
   vec3 sky = skyRadiance(normalize(vec3(r.x, max(r.y, 0.015), r.z)));
   vec3 light = uAmbientSky + uLightColor * (0.16 * saturate(uLightDir.y));
-  vec3 deep = vec3(0.05, 0.21, 0.26) * light * (0.25 + 0.75 * vLight.x * vLight.x);
+  vec3 deep = mix(vec3(0.05, 0.21, 0.26), uDeepWater.rgb, uDeepWater.a) * light * (0.25 + 0.75 * vLight.x * vLight.x);
   vec3 color = gl_FrontFacing ? mix(deep, sky, fresnel) : deep;
   float fade = smoothstep(uFog.y, uFog.z, length(vRelPos));
-  fragColor = vec4(applyFog(color, vRelPos, vWorldPos.y, vLight.x), mix(0.48, 1.0, max(fade, fresnel)));
+  fragColor = vec4(applyFog(color, vRelPos, vWorldPos.y, vLight.x), mix(0.48 + 0.16 * uDeepWater.a, 1.0, max(fade, fresnel)));
 }
 #else
 void main() {
@@ -109,8 +111,18 @@ void main() {
   vec3 trans = exp(-vec3(0.34, 0.068, 0.05) * th);
   float sky = vLight.x;
   vec3 scatterLight = uAmbientSky * 0.9 + uLightColor * 0.16 * saturate(uLightDir.y);
-  vec3 scatter = vec3(0.05, 0.2, 0.235) * scatterLight * (0.25 + 0.75 * sky * sky);
+  vec3 scatter = uDeepWater.rgb * scatterLight * (0.25 + 0.75 * sky * sky);
   vec3 refr = rs.rgb * trans + scatter * (1.0 - exp(-th * 0.09));
+
+  // Shallow water takes its colour from the vertical depth, keeping the reef in
+  // place at grazing angles. Use the original depth so ripples don't move the shore.
+  if (uShallows.a > 0.0 && top && !below) {
+    float depth = thick * abs(Vw.y);
+    float reef = 1.0 - smoothstep(1.0, 8.0, depth);
+    vec3 lagoon = mix(uDeepWater.rgb, uShallows.rgb, reef);
+    float clarity = smoothstep(0.0, 3.0, depth);
+    refr = mix(refr, lagoon * scatterLight * (0.24 + 0.76 * sky * sky), 0.34 + 0.38 * clarity);
+  }
 
   // Reflection: sky + screen-space reflections of the terrain.
   vec3 Rv = reflect(-Vv, Nv);
@@ -157,7 +169,7 @@ void main() {
   if (below) {
     // Looking up from underwater: Snell's window, total internal reflection outside it.
     float window = smoothstep(0.6, 0.72, NoV);
-    vec3 deep = vec3(0.02, 0.09, 0.11) * scatterLight;
+    vec3 deep = mix(vec3(0.02, 0.09, 0.11), 0.46 * uDeepWater.rgb, uDeepWater.a) * scatterLight;
     color = mix(deep, rs.rgb * 0.85 + spec * 0.2, window);
   } else {
     color = applyFog(color, vRelPos, vWorldPos.y, sky);

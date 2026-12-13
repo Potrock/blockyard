@@ -440,6 +440,9 @@ impl Mesher {
                     }
                     let shape = reg.shape[b as usize];
                     let def = &reg.blocks[b as usize];
+                    if def.invisible {
+                        continue;
+                    }
                     if shape == SHAPE_CUBE && def.layer == Layer::Opaque && self.hurt_at(i).is_some() {
                         // Shot at: what's left of it (the culler looks through it).
                         if self.mesh_damaged(i, lx, y, lz, def) {
@@ -1184,6 +1187,24 @@ mod tests {
         let out = m.mesh(&floor_with(GAME_FIRST as u8 + 1, false));
         let layers: std::collections::HashSet<u32> = out[MESH_HEADER..].chunks(2).map(|v| v[1] & 1023).collect();
         assert!(layers.contains(&113) && layers.contains(&114), "crate textures: {layers:?}");
+        crate::blocks::set_game_blocks("[]").unwrap();
+    }
+
+    #[test]
+    fn invisible_footing_keeps_its_shape_but_meshes_as_air() {
+        crate::blocks::set_game_blocks(r#"[
+          {"name":"wall","invisible":true,"tex":[0,0,0,0,0,0]},
+          {"name":"step","shape":"boxes","boxes":[[0,0,0,16,6,16]],"invisible":true,"tex":[0,0,0,0,0,0]}
+        ]"#).unwrap();
+        let mut m = Mesher::new();
+        let empty = m.mesh(&floor_with(AIR, true));
+        for id in GAME_FIRST..GAME_FIRST + 2 {
+            assert_eq!(m.reg.solid[id], 1);
+            assert_eq!(m.reg.opaque[id], 0);
+            assert_eq!(m.reg.opacity[id], 0);
+            assert!(m.mesh(&floor_with(id as u8, true)) == empty, "hidden shape changed adjacent faces, shading or mesh");
+        }
+        assert!(m.reg.shapes.model_at((GAME_FIRST + 1) as u8, || [AIR; 4]).is_some());
         crate::blocks::set_game_blocks("[]").unwrap();
     }
 

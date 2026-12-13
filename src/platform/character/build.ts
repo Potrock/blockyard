@@ -1,3 +1,4 @@
+import type { PalmPose } from '../api/client/view';
 import { palm } from './palm';
 import { detailsFor, type DetailJoint } from './tailoring';
 import { PLAIN_LOOK, type CharacterLook, type TopStyle } from './look';
@@ -1036,7 +1037,7 @@ const GRIPS: { gripL: P3; gripR: P3 } = { gripR: [1.2, 0, 0], gripL: [0, 0, 2.5]
 export interface CharacterMesh extends CharacterGeometry {
   grips: typeof GRIPS;
   /** Only local first-person arms need a relaxed palm. Retain just its colour coordinates. */
-  palm: () => CharacterGeometry;
+  palm: (pose?: PalmPose) => CharacterGeometry;
   /** Where each joint is (metres, the model's space: +x its left, +z ahead, y up from the soles). */
   joints: Record<CharacterJoint, P3>;
   /** Optional compact geometry for far-away players, sharing material and skeleton. */
@@ -1105,7 +1106,7 @@ export function buildCharacter(look: CharacterLook, includeDistance = false): Ch
 }
 
 function palmBuilder(gloves: Required<CharacterLook>['gloves'], swatch: Atlas['swatch']) {
-  return () => pack([], { swatch, uvs: [] }, null, palm(gloves), false);
+  return (pose?: PalmPose) => pack([], { swatch, uvs: [] }, null, palm(gloves, pose), false);
 }
 
 const boneOf = new Map<string, number>(BONES.map((j, i) => [j, i]));

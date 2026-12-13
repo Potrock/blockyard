@@ -408,6 +408,7 @@ export class Presentation {
         return m;
       },
       define: (name: string, widget: WidgetDefinition) => this.defineWidget(name, widget),
+      widgetHandle: (name: string) => this.widgetHandle(to, name),
       widget: (name: string, data?: WidgetData) => {
         const w = this.widgetHandle(to, name);
         w.set(data ?? {});

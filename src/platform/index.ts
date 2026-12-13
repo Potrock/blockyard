@@ -11,6 +11,8 @@
 export * from './api/types';
 export type * from './api/physics';
 export * from './api/scene';
+export { sailingControls } from './api/sailing';
+export { materials, type Finish, type MaterialRole } from './api/materials';
 export * from './api/items';
 export { Blueprint } from './api/blueprint';
 export { Landmarks, type Canopy, type BalloonColor } from './api/landmarks';

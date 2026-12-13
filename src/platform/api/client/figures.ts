@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { HumanoidJoint, ItemDefinition, ModelSpec } from '../types';
+import type { HumanoidJoint, ItemDefinition, ModelSpec, VehicleRider } from '../types';
 import type { Node } from './core';
 
 /**
@@ -111,6 +111,8 @@ export interface FigureState {
   posture: number;
   /** How far it leans out sideways to peek (blocks, positive to its right; blended). */
   lean?: number;
+  /** Where to place the hands when the player is riding a vehicle. */
+  rider?: VehicleRider;
   /** Where its head looks, from its body (radians). */
   headYaw: number;
   headPitch: number;

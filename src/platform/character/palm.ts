@@ -1,12 +1,13 @@
+import type { PalmPose } from '../api/client/view';
 import type { GloveStyle } from './look';
-import { Tailor } from './tailoring';
+import { gloveBack, Tailor } from './tailoring';
 
 /**
- * The right hand seen from the player's eyes. The wrist is the origin, fingers extend
+ * The first-person hand (reflected over X for the left). The wrist is the origin, fingers extend
  * down -Y and curl into +Z. The thumb opposes the index on the -X side. Distances
  * share the body rig's design units so the cuff overlaps the base through a wrist bend.
  */
-export function palm(gloves: GloveStyle) {
+export function palm(gloves: GloveStyle, pose?: PalmPose) {
   const t = new Tailor(false);
   t.part = 'handR';
   const wrapped = gloves === 'wraps';
@@ -32,18 +33,97 @@ export function palm(gloves: GloveStyle) {
       [0.85, 3.24, 3.09, 0.48],
     ],
   );
-  if (leather) {
-    // Reinforced back, bound edges and a coloured pull tab on the wrist.
-    t.box('gloveDark', 0, -1.98, -1.31, 3.94, 2.5, 0.42, 0.2, 0.035, -0.1);
-    t.box(main, 0, -1.98, -1.47, 3.62, 2.22, 0.35, 0.15, 0.035, -0.1);
-    for (const x of [-1, 0, 1]) {
-      t.box('gloveDark', x, -2.1, -1.64, 0.54, 1.36, 0.18, 0.08, x * 0.1, -0.1);
-      t.box(gloves === 'padded' ? 'plate' : edge, x, -2.1, -1.73, 0.36, 1.15, 0.16, 0.07, x * 0.1, -0.1);
+  gloveBack(t, gloves);
+  if (!covered) {
+    // Low ridges on the back of the bare hand break up the silhouette
+    // when the fingers roll out of sight, especially during a sprint.
+    for (let i = 0; i < 4; i++) {
+      const x = [-1.66, -.54, .56, 1.61][i];
+      const y = [-3.13, -3.27, -3.12, -2.86][i];
+      const z = [-.99, -1.1, -1.05, -.97][i];
+      t.box('skin', x, y, z, .93, 1.13, .66, .31, .055 * x, -.14);
+      t.box('skinLight', x, y - .12, z - .32, .5, .33, .08, .036, .055 * x, -.14);
     }
-    t.box('trim', 0.1, -1.28, -1.79, 0.86, 0.18, 0.09);
-    for (const x of [-1.55, 1.55]) for (let i = 0; i < 4; i++) t.box('trim', x, -1.36 - 0.43 * i, -1.68 + 0.042 * i, 0.09, 0.21, 0.07);
-  } else if (wrapped) {
-    for (let i = 0; i < 3; i++) t.box(i === 1 ? edge : main, 0, -0.95 - 0.85 * i, -1.23, 4.05, 0.77, 0.62, 0.28, 0.1 - 0.1 * i, -0.1);
+  }
+
+  if (pose === 'support') {
+    // Cup the pads above the heel with a low, open thumb so the base of
+    // a small object can sit flat on the palm.
+    t.shape([tip, tip, finger, main, main, shade], [
+      [-4.65, 1.1, 1.06, .32, -3.04, 1.93],
+      [-4.37, 1.39, 1.45, .4, -3.16, 1.77],
+      [-3.31, 1.55, 1.53, .42, -3.07, 1.31],
+      [-2.29, 1.86, 1.77, .47, -2.54, .82],
+      [-1.28, 2.24, 2.14, .5, -1.88, .43],
+      [-.28, 1.78, 1.92, .47, -1.19, .22],
+    ]);
+    for (let i = 0; i < 4; i++) {
+      const x = [-1.76, -.56, .62, 1.72][i], w = [1.19, 1.18, 1.14, 1][i];
+      const reach = [6.92, 7.22, 6.78, 5.98][i];
+      const lift = [2.32, 2.04, 1.97, 2.1][i];
+      t.shape([tip, tip, finger, main, main], [
+        [-reach, w * .71, .91, .24, x * 1.17, lift],
+        [.35 - reach, w * .96, 1.31, .28, x * 1.17, lift - .23],
+        [-reach * .78, w, 1.31, .33, x * 1.1, 1.04],
+        [-3.72, w, 1.76, .4, x, .33],
+        [-2.97, w, 1.6, .39, x * .95, .08],
+      ]);
+    }
+    return t;
+  }
+
+  if (pose) {
+    // Side-on, local -X is up and -Y points away from the player. The heel
+    // and the four fingers take the weight on the outside of the object.
+    // Only the thumb crosses the near face. Its outline is one continuous
+    // sweep from the web to the pad, including on bare hands.
+    const block = pose === 'block';
+    const end = block ? -2.88 : -1.21;
+    t.shape(
+      [main, main, finger, tip, tip],
+      [
+        [-.51, 1.93, 2.11, .54, -1.34, 1.21],
+        [.62, 2.31, 2.42, .52, -1.82, 1.28],
+        [1.48, 2.04, 2.17, .48, -2.09, 1.39],
+        [2.24, 1.8, 1.87, .46, block ? -2.46 : -1.88, 1.5],
+        [block ? 3.09 : 3.62, 1.62, 1.69, .43, end, 1.58],
+        [block ? 3.39 : 3.96, 1.23, 1.29, .34, end - (block ? .06 : -.04), 1.76],
+      ],
+      ([x, y, z]) => [x, -z, y],
+    );
+    if (tips) t.box('skinLight', end + (block ? .12 : -.18), -.681, block ? 2.72 : 3.22, .88, .15, .77, .14, 0, .077);
+    if (leather) t.box(edge, -2.15, -.47, 1.67, 1.19, .33, .47, .13, .07, .08);
+    for (let i = 0; i < 4; i++) {
+      const x = [-1.73, -.56, .59, 1.68][i];
+      const w = [1.17, 1.16, 1.11, 1][i];
+      if (block) {
+        // Flat against the sides, with the pads turned slightly inward.
+        const reach = [6.9, 7.27, 6.78, 5.93][i];
+        t.shape([tip, tip, finger, main], [
+          [-reach, w * .74, .77, .23, x, 1.06],
+          [ .24 - reach, w * .93, 1.16, .29, x, .9],
+          [-4.94, w, 1.44, .32, x, .47],
+          [-3.64, w, 1.82, .4, x, .05],
+          [-2.82, w, 1.57, .33, x * .9, .08],
+        ]);
+      } else {
+        // Close round a narrow vertical stem. The knuckles and tips stay
+        // on the far side of the shaft, opposite the thumb.
+        const roll = (i - 1.5) * .085;
+        const size = [1.05, 1.09, 1, .85][i];
+        t.box(finger, x, -3.84, .56, w, 2.52, 1.76, .4, .012 * x, -.55);
+        t.box(finger, x, -4.59, 2.13, w * .98, 2.62, 1.55, .35, 0, -1.52);
+        t.shape([finger, finger, tip, tip, tip], [
+          [-4.86, w * .86, 1.3, .32, x, 3.09],
+          [-3.86, w, 1.69, .37, x, 3.67 - roll],
+          [-2.94, w, 1.5, .32, x, 3.9 - roll],
+          [-2.31, w * .98, 1.67, .34, x, 3.52 - roll],
+          [-2.38 + .91 * size, w * .98, 1.67, .36, x * .98, 2.73],
+          [-2.42 + 1.22 * size, w * .74, 1.12, .29, x * .97, 2.59],
+        ]);
+      }
+    }
+    return t;
   }
 
   for (let i = 0; i < 4; i++) {
@@ -52,32 +132,34 @@ export function palm(gloves: GloveStyle) {
     const z = [-0.08, -0.15, -0.04, 0.19][i];
     const w = [1.18, 1.2, 1.1, 1][i];
     const length = [1, 1.04, 0.94, 0.79][i];
-    const spread = [-0.16, -0.035, 0.088, 0.21][i];
-    // Three bevelled links. Each fingertip follows a tighter arc than its base.
-    t.moving('digit', [x, y, z], 1.25 + 0.056 * i, () => {
-      let a = x,
-        b = y,
-        c = z;
-      for (let j = 0; j < 3; j++) {
-        const l = [1.55, 1.14, 0.91][j] * length;
-        const curl = [0.1, 0.62, 1.08][j] + i * 0.138;
-        const dx = Math.sin(spread) * l;
-        const dy = -Math.cos(spread) * Math.cos(curl) * l;
-        const dz = Math.cos(spread) * Math.sin(curl) * l;
-        const size = w * (1 - j * 0.083);
-        const colour = j === 0 ? finger : tip;
-        const thickness = size * (j === 0 ? 1.27 : 1.06);
-        const band = j === 0 ? joint : tips ? 'skinShade' : shade;
-        t.box(band, a, b, c, size * 0.94, 0.62, thickness * 0.97, 0.25, spread, -curl);
-        t.box(colour, a + dx * 0.5, b + dy * 0.5, c + dz * 0.5, size, l + 0.21, thickness, 0.26, spread, -curl);
-        if (!j && leather) {
-          t.box(gloves === 'padded' ? 'plate' : edge, a, b - 0.27, c - 0.71, size * 0.79, 0.73, 0.26, 0.11, spread, -curl);
-        }
-        a += dx;
-        b += dy;
-        c += dz;
+    const spread = [-0.123, -0.028, 0.066, 0.169][i];
+    // Each successive link folds around its own local hinge, then follows
+    // all the previous ones. Keep the seams overlapped even in a loose fist.
+    function link(j: 0 | 1 | 2, a: number, b: number, c: number) {
+      const l = [1.65, 1.13, 0.95][j] * length;
+      const curl = [0.07, 0.43, 0.82][j] + i * 0.104;
+      const dx = Math.sin(spread) * l;
+      const dy = -Math.cos(spread) * Math.cos(curl) * l;
+      const dz = Math.cos(spread) * Math.sin(curl) * l;
+      const size = w * (1 - j * 0.069);
+      const colour = j === 0 ? finger : tip;
+      const thickness = size * (j === 0 ? 1.23 : 1.08);
+      const band = j === 0 ? joint : tips ? 'skinShade' : shade;
+      t.box(band, a, b, c, size * 0.96, 0.65, thickness, 0.26, spread, -curl);
+      t.box(colour, a + dx * .5, b + dy * .5, c + dz * .5, size, l + .22, thickness, .27, spread, -curl);
+      if (!j && leather) {
+        t.box(gloves === 'padded' ? 'plate' : edge, a, b - 0.39, c - 0.71, size * .8, .81, .26, .12, spread, -curl);
       }
-    });
+      if (j < 2) {
+        const next = (j + 1) as 1 | 2;
+        t.moving('digit', [a + dx, b + dy, c + dz], 0, () => link(next, a + dx, b + dy, c + dz), next);
+      } else if (tips) {
+        const nail = thickness * .5;
+        t.box('skinLight', a + dx * .55, b + dy * .55 - Math.sin(curl) * nail,
+          c + dz * .55 - Math.cos(curl) * nail, size * .62, l * .64, .1, .045, spread, -curl);
+      }
+    }
+    t.moving('digit', [x, y, z], 1.04 + 0.045 * i, () => link(0, x, y, z));
   }
   // Offset the thumb base from the finger row, leaving a visible web and tip.
   t.moving('digit', [-1.46, -0.93, 0.16], 0.54, () => {

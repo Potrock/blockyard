@@ -43,7 +43,10 @@ const CORNERS = [
 ];
 const AO_LEVELS = [0.45, 0.64, 0.82, 1];
 
+type PropSkin = () => THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
+
 interface Shown {
+  skin?: PropSkin;
   object: THREE.Object3D;
   /** Block builds light and flash; bolts glow on their own. */
   material: THREE.RawShaderMaterial | null;
@@ -84,6 +87,7 @@ const tmpColor = new THREE.Color();
  * glowing blocks glow) and bolts. Also makes local block cubes (items lying on the ground).
  */
 export class PropView {
+  private skins = new Map<string, PropSkin>();
   private shown = new Map<number, Shown>();
   private local = new Set<Shown>();
   private decor: { shown: Shown; center: THREE.Vector3; limit: number }[] = [];
@@ -264,6 +268,18 @@ export class PropView {
     return { object: holder, material: null, probeTimer: 0, flicker: opts.flicker ?? 0, far: opts.far ?? 0 };
   }
 
+  /** The template owns its buffers. Each placement needs its own light probe and tint. */
+  skin(name: string, make: PropSkin) {
+    this.skins.set(name, make);
+    return () => {
+      if (this.skins.get(name) === make) this.skins.delete(name);
+      for (const [id, v] of this.shown) if (v.skin === make) {
+        this.drop(v);
+        this.shown.delete(id);
+      }
+    };
+  }
+
   private drop(v: Shown) {
     if (v.figure) return v.figure.dispose();
     v.object.removeFromParent();
@@ -310,10 +326,21 @@ export class PropView {
     for (const f of frames) {
       seen.add(f.id);
       let v = this.shown.get(f.id);
+      const def = f.model !== undefined && (!v || this.skins.size) ? this.s.content.models.get(f.model) : undefined;
+      const name = def && 'blueprint' in def ? def.opts.skin : undefined;
+      const skin = name ? this.skins.get(name) : undefined;
+      if (v && v.skin !== skin) {
+        this.drop(v);
+        this.shown.delete(f.id);
+        v = undefined;
+      }
       if (!v) {
-        const def = f.model !== undefined ? this.s.content.models.get(f.model) : undefined;
         if (f.bolt) v = this.boltMesh(f.bolt);
-        else if (def && 'url' in def) {
+        else if (skin) {
+          const object = skin();
+          this.s.scene.add(object);
+          v = { skin, object, material: object.material, probeTimer: 0, flicker: 0, far: 0 };
+        } else if (def && 'url' in def) {
           // A glTF model: drawn once its file is here.
           const figure = this.s.gltf.prop(def.url, def.opts);
           if (!figure) continue;

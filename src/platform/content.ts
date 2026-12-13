@@ -1,4 +1,4 @@
-import type { AtlasPixels, EntityDefinition, ItemDefinition, ItemLook, Vec3, ViewAnimation } from './api/types';
+import type { AtlasPixels, EntityDefinition, ItemDefinition, ItemLook, PropModelOptions, ViewAnimation } from './api/types';
 import { Blueprint } from './api/blueprint';
 import { lookOver } from './looks';
 import type { ContentDef } from './net/protocol';
@@ -31,7 +31,7 @@ export class Content {
   /** HUD widgets of the game's own (`hud.define`): markup and styles, for each screen to check and build. */
   readonly widgets = new Map<string, WidgetWire>();
   /** Prop models: a blueprint to mesh (`props.model`), or a glTF file (`props.gltf`). */
-  readonly models = new Map<number, { blueprint: Blueprint; opts: { scale?: number; pivot?: Vec3 } } | { url: string; opts: { scale?: number; animation?: string } }>();
+  readonly models = new Map<number, { blueprint: Blueprint; opts: PropModelOptions } | { url: string; opts: { scale?: number; animation?: string } }>();
   /** Set by a host: each definition, as data for its clients. */
   forward: ((def: ContentDef) => void) | null = null;
   private atlasListeners: Listener<AtlasSource>[] = [];
@@ -46,7 +46,7 @@ export class Content {
     this.forward?.({ kind: 'atlas', name, source: pixelsOf(source) });
   }
 
-  defineModel(id: number, blueprint: Blueprint, opts: { scale?: number; pivot?: Vec3 }) {
+  defineModel(id: number, blueprint: Blueprint, opts: PropModelOptions) {
     this.models.set(id, { blueprint, opts });
     this.forward?.({ kind: 'model', id, blueprint: blueprint.toData(), opts: wire(opts) });
   }

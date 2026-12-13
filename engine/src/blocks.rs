@@ -262,6 +262,8 @@ pub struct Block {
     pub double: u8,
     /// Bodies climb it (a game's ladders and vines).
     pub climbable: bool,
+    /// Collision and targeting still use the shape, but the terrain mesher skips it.
+    pub invisible: bool,
 }
 
 const fn base(name: &'static str, label: &'static str, t: [u16; 6]) -> Block {
@@ -287,6 +289,7 @@ const fn base(name: &'static str, label: &'static str, t: [u16; 6]) -> Block {
         breakable: true,
         double: 0,
         climbable: false,
+        invisible: false,
     }
 }
 
@@ -985,11 +988,13 @@ fn game_block(v: &Json) -> Result<Block, String> {
     };
     // A cube turned: its faces' textures go round with it.
     let (tex, uvt) = if shape == Shape::Cube && orient != Orient::default() { crate::shapes::turn_cube(tex, uvt, orient) } else { (tex, uvt) };
+    let invisible = flag("invisible", false);
+    let layer = if invisible { Layer::Cutout } else { layer };
     let cross = shape == Shape::Cross;
     let opaque = shape == Shape::Cube && layer == Layer::Opaque;
     // Slabs and stairs keep light out (they make roofs) and are lit inside, like the built-in
     // ones; thin things (fences, panes, posts, a game's boxes) let it through.
-    let blocks_light = opaque || matches!(model, ModelKind::Slab(_) | ModelKind::Stairs(..));
+    let blocks_light = opaque || (!invisible && matches!(model, ModelKind::Slab(_) | ModelKind::Stairs(..)));
     let opacity = num("opacity", if blocks_light { 15.0 } else { 0.0 }).clamp(0.0, 15.0) as u8;
     Ok(Block {
         name: leak(name),
@@ -1013,6 +1018,7 @@ fn game_block(v: &Json) -> Result<Block, String> {
         breakable: flag("breakable", true),
         double: num("double", 0.0).clamp(0.0, 254.0) as u8,
         climbable: flag("climbable", false),
+        invisible,
     })
 }
 

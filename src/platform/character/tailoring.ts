@@ -1,5 +1,5 @@
 import type { CharacterJoint } from './build';
-import type { CharacterLook } from './look';
+import type { CharacterLook, GloveStyle } from './look';
 
 type P = [number, number, number];
 type Course = [y: number, width: number, depth: number, bevel?: number, x?: number, z?: number];
@@ -11,6 +11,8 @@ export interface DetailJoint {
   parent: Joint;
   offset: P;
   turn: number;
+  /** Additional bends on the close-up palm, ending at the middle or tip segment. */
+  bend?: 1 | 2;
   first: number;
   end: number;
 }
@@ -32,11 +34,11 @@ export class Tailor {
 
   constructor(readonly far: boolean) {}
 
-  moving(kind: DetailJoint['kind'], offset: P, turn: number, make: () => void) {
+  moving(kind: DetailJoint['kind'], offset: P, turn: number, make: () => void, bend?: 1 | 2) {
     const first = this.patches.length;
     make();
     if (this.far) return; // Both meshes share the near skeleton. Bind distant cloth to its parent.
-    this.joints.push({ kind, parent: this.part, offset, turn, first, end: this.patches.length });
+    this.joints.push({ kind, parent: this.part, offset, turn, bend, first, end: this.patches.length });
   }
 
   /** Courses run from the bottom to the top. The outline is clockwise looking down. */
@@ -109,10 +111,48 @@ export class Tailor {
     ];
     this.patches.push({ part: this.part, colour, points: back ? points.reverse() : points });
   }
+
+  /** A painted stitch needs just its outward face, even on close-up cuffs. */
+  stitch(x: number, y: number, z: number, width: number, height: number, lateral = false) {
+    const a = width / 2, b = height / 2;
+    const at = (u: number, v: number): P => lateral ? [x, y + v, z - u] : [x + u, y + v, z];
+    const points = [at(-a, -b), at(a, -b), at(a, b), at(-a, b)];
+    if ((lateral ? x : z) < 0) points.reverse();
+    this.patches.push({ part: this.part, colour: 'trim', points });
+  }
 }
 
 const sides = [-1, 1] as const;
 type Look = Required<CharacterLook>;
+
+/**
+ * The same stitched panel on the open and curled hand. On the open palm the back
+ * faces -Z. In a fist the four knuckles line up vertically along the outer edge.
+ */
+export function gloveBack(t: Tailor, gloves: GloveStyle, side = 0) {
+  if (gloves === 'bare') return;
+  const start = t.patches.length;
+  const main = 'glove';
+  const edge = 'gloveEdge';
+  if (gloves !== 'wraps') {
+    // Reinforced back, bound edges and a coloured pull tab on the wrist.
+    t.box('gloveDark', 0, -1.98, -1.31, 3.94, 2.5, 0.42, 0.2, 0.035, -0.1);
+    t.box(main, 0, -1.98, -1.47, 3.62, 2.22, 0.35, 0.15, 0.035, -0.1);
+    for (const x of [-1, 0, 1]) {
+      t.box('gloveDark', x, -2.1, -1.64, 0.54, 1.36, 0.18, 0.08, x * 0.1, -0.1);
+      t.box(gloves === 'padded' ? 'plate' : edge, x, -2.1, -1.73, 0.36, 1.15, 0.16, 0.07, x * 0.1, -0.1);
+    }
+    t.box('trim', 0.1, -1.28, -1.79, 0.86, 0.18, 0.09);
+    for (const x of [-1.55, 1.55]) for (let i = 0; i < 4; i++) t.stitch(x, -1.36 - 0.43 * i, -1.715 + 0.042 * i, 0.09, 0.21);
+  } else {
+    for (let i = 0; i < 3; i++) t.box(i === 1 ? edge : main, 0, -0.95 - 0.85 * i, -1.23, 4.05, 0.77, 0.62, 0.28, 0.1 - 0.1 * i, -0.1);
+  }
+  if (!side) return;
+  for (let i = start; i < t.patches.length; i++) {
+    const panel = t.patches[i];
+    panel.points = panel.points.map(([x, y, z]) => [side * (0.62 - z), -2.4 + side * 0.94 * x, -2.25 - 0.95 * y]);
+  }
+}
 
 /** A tapered palm, four independently curled fingers, opposed thumb and cuff. */
 function hand(t: Tailor, look: Look, sign: number, longSleeve: boolean) {

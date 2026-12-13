@@ -93,7 +93,11 @@ out vec3 vLocal;
 #endif
 #ifdef FINGERS
 in vec4 fold;
+in vec4 hinges;
 uniform float uRelax;
+mat2 hinge(float a) {
+  return mat2(cos(a), -sin(a), sin(a), cos(a));
+}
 #endif
 void main() {
   vUv = uv;
@@ -104,12 +108,23 @@ void main() {
   vLocal = position;
   #endif
   #ifdef FINGERS
-  float angle = fold.z * (fold.w < .5 ? 1. - uRelax : uRelax);
-  mat2 rot = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
   if (fold.w < .5) {
+    float curl = 1. - uRelax;
+    if (fold.w < -1.5) {
+      mat2 tip = hinge(.69 * curl);
+      p.yz = tip * (p.yz - hinges.zw) + hinges.zw;
+      local.yz = tip * local.yz;
+    }
+    if (fold.w < -.5) {
+      mat2 middle = hinge(1.04 * curl);
+      p.yz = middle * (p.yz - hinges.xy) + hinges.xy;
+      local.yz = middle * local.yz;
+    }
+    mat2 rot = hinge(fold.z * curl);
     p.yz = rot * (p.yz - fold.xy) + fold.xy;
     local.yz = rot * local.yz;
   } else {
+    mat2 rot = hinge(fold.z * uRelax);
     p.xz = rot * (p.xz - fold.xy) + fold.xy;
     local.xz = rot * local.xz;
   }
@@ -280,6 +295,7 @@ export class ViewScene {
         ...(contact ? { uFinish: { value: new THREE.Vector4(0,0,0,0) }, uRight: { value: this.contact.R }, uLeft: { value: this.contact.L } } : {})
       },
     });
+    if (fingers) Object.assign(material.defaultAttributeValues, { hinges: [0, 0, 0, 0] });
     if (contact) Object.assign(material.defaultAttributeValues, { crease: [1, 1, 1] });
     return material;
   }
@@ -360,4 +376,56 @@ export function flashTexture(): THREE.Texture {
   t.needsUpdate = true;
   flashTex = t;
   return t;
+}
+
+/** One short strip with a camera-facing normal. Only its endpoints change on the CPU. */
+export function viewLine(color: string, thickness: number) {
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  const material = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: {
+      uStart: { value: a }, uEnd: { value: b }, uSag: { value: 0 },
+      uColor: { value: new THREE.Color(color) }, uWidth: { value: thickness },
+    },
+    vertexShader: /* glsl */ `
+      precision highp float;
+      in vec3 position;
+      uniform mat4 projectionMatrix;
+      uniform mat4 modelViewMatrix;
+      uniform vec3 uStart, uEnd;
+      uniform float uSag, uWidth;
+      out float edge;
+      void main() {
+        float t = position.x + .5;
+        edge = position.y;
+        vec3 p = mix(uStart, uEnd, t);
+        vec3 d = uEnd - uStart;
+        p.y -= 4. * uSag * t * (1. - t);
+        d.y -= 4. * uSag * (1. - 2. * t);
+        vec4 v = modelViewMatrix * vec4(p, 1.);
+        vec3 dv = mat3(modelViewMatrix) * d;
+        vec2 tangent = dv.xy * v.z - v.xy * dv.z;
+        vec2 perp = vec2(-tangent.y, tangent.x) / max(length(tangent), 1e-6);
+        v.xy -= perp * (edge * uWidth * v.z / projectionMatrix[1][1]);
+        gl_Position = projectionMatrix * v;
+        ${DEPTH}
+      }`,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform vec3 uColor;
+      in float edge;
+      layout(location = 0) out vec4 fragColor;
+      void main() {
+        fragColor = vec4(uColor, .94 * (1. - smoothstep(.36, 1., abs(edge))));
+      }`,
+  });
+  material.forceSinglePass = true;
+  const node = new THREE.Mesh(new THREE.PlaneGeometry(1, 2, 12, 1), material);
+  node.visible = node.frustumCulled = false;
+  return { node, between(from: THREE.Vector3, to: THREE.Vector3, sag = 0) {
+    a.copy(from);
+    b.copy(to);
+    material.uniforms.uSag.value = sag;
+    node.visible = true;
+  } };
 }

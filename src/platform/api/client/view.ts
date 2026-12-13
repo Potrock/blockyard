@@ -1,10 +1,22 @@
 import type * as THREE from 'three';
-import type { FirstPersonArms, HeldModelSpec, ItemDefinition, ViewAnimation } from '../types';
+import type { CosmeticModel, FirstPersonArms, HeldModelSpec, ItemDefinition, ViewAnimation } from '../types';
 import type { Node } from './core';
 
 type Vec3 = THREE.Vector3;
 type Quat = THREE.Quaternion;
 type Box3 = THREE.Box3;
+
+/** Fixed contact poses for a shared hand. Omit to articulate the fingers freely. */
+export type PalmPose = 'block' | 'stem' | 'support';
+/** A self-contained prop. Use a painted box recipe or an existing held model (including GLB). */
+export type ViewModel = CosmeticModel | HeldModelSpec;
+
+/** A single curved line in view coordinates. Free its node like any other prop. */
+export interface ViewLine {
+  readonly node: Node;
+  /** Positive sag lowers the midpoint by this many blocks in eye space. */
+  between(a: Vec3, b: Vec3, sag?: number): void;
+}
 
 /**
  * The first-person layer: drawn over the world with its own lens, lit by the light where the
@@ -51,6 +63,18 @@ export interface ViewLayer {
    * it; `free` takes it out again.
    */
   item(id: string): Node | null;
+  /**
+   * A prop without an inventory entry. Coordinates are in sixteenths of a block.
+   * Add to the layer or an attachment, then `free` when done. Null while the model loads.
+   */
+  model(model: ViewModel): Node | null;
+  /** A string or cable. Thickness is a fraction of viewport height. */
+  line(color?: string, thickness?: number): ViewLine;
+  /**
+   * Put a world point on the same sightline in the hand layer, `depth` blocks ahead of
+   * the eye. Null behind the camera. Call in `late`, after camera movement.
+   */
+  project(world: { x: number; y: number; z: number }, depth: number, out?: Vec3): Vec3 | null;
   /** Take a node out of the layer and free what the engine made for it (a sprite, an arm, a box). */
   free(node: Node): void;
   /**
@@ -86,7 +110,7 @@ export interface ViewSpriteOptions {
  * - `sprite`: its icon extruded (a pixel thick): one block square, centred on the origin (see `pixel`).
  * - `model`: its box or glTF model (`model`), as the spec builds it.
  * - `block`: a little cube of a block (a slab, stairs, a whole bed shrunk to one), one block, centred.
- * - `cross`: a plant, a torch: a flat square, one block, centred (see `pixel`).
+ * - `cross`: a flat sprite such as a flower, one block, centred (see `pixel`).
  */
 export interface HeldItem {
   /** The item (null: a building game's block, chosen from the block picker). */
@@ -161,10 +185,12 @@ export interface HumanoidViewArms {
 
 /** One side of a humanoid's arms. */
 export interface ViewArm {
+  /** True while this arm holds or lowers an inventory item, even if the next slot is empty. */
+  occupied?: boolean;
   /** Relax the fingers, from closed (0) to open (1). Rigid models keep their authored pose. */
   relax?(amount: number): void;
-  /** Switch between a free palm and the model's grip. Both use the same wrist pivot. */
-  freeHand?(active: boolean): void;
+  /** A relaxed or posed palm on the same wrist pivot. Pass false for the rig's own grip. */
+  freeHand?(active: boolean, pose?: PalmPose): void;
   upper: Node;
   forearm: Node;
   fist: Node;

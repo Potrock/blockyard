@@ -69,7 +69,7 @@ void main() {
   // Cloud layer.
 #ifndef PERFORMANCE_MODE
   float t = (uCloud.w - uCameraPos.y) / dir.y;
-  if (uCloud.x >= 0.0 && t > 0.0 && abs(dir.y) > 0.001) {
+  if (uCloud.x >= 0.0 && uVoid < 1.5 && t > 0.0 && abs(dir.y) > 0.001) {
     vec2 cp = uCameraPos.xz + dir.xz * t;
     float cov = cloudCoverage(cp);
     if (cov > 0.002) {
@@ -86,10 +86,13 @@ void main() {
 #endif
   // The distant bank rotates slowly in azimuth. It remains level when
   // the camera pitches or rolls. Only floating worlds see the lower deck.
-  if (uCloud.x >= 0.0 && abs(dir.y) < 0.66) {
-    vec2 uv = vec2(atan(dir.z, dir.x) / TAU + uTime * 0.00023, dir.y * 0.76 + 0.5);
+  float bankY = uVoid > 1.5 ? (dir.y + 0.41) * 1.66 : dir.y;
+  if (uCloud.x >= 0.0 && abs(bankY) < 0.66) {
+    vec2 uv = vec2(atan(dir.z, dir.x) / TAU + uTime * 0.00023, bankY * 0.76 + 0.5);
+    if (uVoid > 1.5) uv.x *= 2.0;
     vec2 bank = texture(uCloudBank, uv).rg;
-    float veil = 1.0 - smoothstep(0.52, 0.65, abs(dir.y));
+    float veil = 1.0 - smoothstep(0.52, 0.65, abs(bankY));
+    if (uVoid > 1.5) veil *= 0.86 - 0.50 * smoothstep(-0.2, 0.48, bankY);
     if (uVoid < 0.5) veil *= smoothstep(-0.025, 0.06, dir.y);
     vec3 shade = uAmbientSky * vec3(1.06, 1.23, 1.68);
     vec3 cream = uAmbientSky * 1.27 + uLightColor * vec3(1.34, 1.30, 1.16);

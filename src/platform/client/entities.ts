@@ -16,6 +16,7 @@ import { bladeOn, type Blade } from '../render/blade';
  */
 export type FigureFrame = EntityFrame & {
   player?: string;
+  mount?: { orientation: THREE.Quaternion; rider: NonNullable<AnimState['rider']> };
   /** Crouching (1) or sliding (2). */
   posture?: number;
   /** Leaning out sideways (blocks, positive to its right). */
@@ -247,10 +248,12 @@ export class EntityView {
     else if (hs > 0.4) target = Math.atan2(f.vx, f.vz);
     let d = target - v.yaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    v.yaw += still ? d : d * Math.min(1, dt * 9);
-    root.rotation.y = v.yaw;
+    v.yaw += still || f.mount ? d : d * Math.min(1, dt * 9);
+    if (f.mount) root.quaternion.copy(f.mount.orientation);
+    else root.rotation.set(0, v.yaw, 0);
 
     const a = v.anim;
+    a.rider = f.mount?.rider;
     if (f.attacks !== v.attacks) {
       v.attacks = f.attacks;
       a.attackT = 0;

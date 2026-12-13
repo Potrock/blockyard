@@ -150,14 +150,14 @@ class Poser {
     this.offGround=!!s.air;
     this.probe=undefined;
     if(first)this.nextProbe=0;
-    if(client?.world?.raycast&&client.camera&&s.time>=this.nextProbe&&!s.air&&s.dying===0&&s.posture<1.2){
+    if(client?.world?.raycast&&client.camera&&s.time>=this.nextProbe&&!s.air&&!s.rider&&s.dying===0&&s.posture<1.2){
       const p=this.fig.root.position,c=client.camera.position;
       if((p.x-c.x)**2+(p.y-c.y)**2+(p.z-c.z)**2<14*14){
         this.probe=client;
         this.nextProbe=s.time+(s.walkAmount>.05?1/18:.18);
       }
     }
-    if(!this.probe && (s.air || s.time>this.nextProbe+.15))this.ground.L=this.ground.R=0;
+    if(!this.probe && (s.rider || s.air || s.time>this.nextProbe+.15))this.ground.L=this.ground.R=0;
     this.last = s.time;
     if (this.fig.held !== this.heldFrom) this.hold(this.fig.held);
     this.pose(s, dt);
@@ -286,7 +286,18 @@ class Poser {
     const aimQ = rot(this.aimQ, -look, s.headYaw * 0.5, 0).premultiply(bodyQ);
 
     if (twoHanded) this.poseHeld(s, aimQ, bodyQ, scale);
-    else this.swingArms(s, ph, moving, run, air);
+    else {
+      this.swingArms(s, ph, moving, run, air);
+      if (s.rider) {
+        for (const side of ['L', 'R'] as const) {
+          const grip = side === 'L' ? s.rider.left : s.rider.right;
+          if (!grip) continue;
+          const at = this.fig.root.localToWorld(v2.copy(grip));
+          const elbow = v1.set(side === 'L' ? 0.62 : -0.62, -0.8, -0.25).applyQuaternion(bodyQ);
+          this.limb(side, at, bodyQ, elbow, false);
+        }
+      }
+    }
 
     this.legs(s, ph, moving, run, crouch, slide, air, bodyQ);
 
@@ -514,7 +525,8 @@ class Poser {
         y += 0.2 * air;
         z += (side === 'L' ? 0.12 : -0.1) * air;
       }
-      const target = this.body.localToWorld(v1.set(x, y, z));
+      const pedal = side === 'L' ? s.rider?.leftFoot : s.rider?.rightFoot;
+      const target = pedal ? this.fig.root.localToWorld(v1.copy(pedal)) : this.body.localToWorld(v1.set(x, y, z));
       if(this.probe){
         const floor=this.fig.root.position.y;
         const hit=this.probe.world.raycast({x:target.x,y:floor+.52,z:target.z},{x:0,y:-1,z:0},.84);

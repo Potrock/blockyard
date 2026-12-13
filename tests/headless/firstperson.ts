@@ -6,6 +6,7 @@ import type { ItemDefinition, ViewAnimation } from '../../src/platform/api/types
 import type { GunAction } from '../../src/platform/items';
 import { firstPerson } from '../../src/platform/client-kits';
 import { elbowFor, fitArms, upperFor } from '../../src/platform/client-kits/firstperson/arms';
+import { CameraTake } from '../../src/platform/client/camera';
 import { FirstPersonLayer } from '../../src/platform/client/api/view';
 import { GltfLibrary } from '../../src/platform/client/gltf';
 import type { EntityGraphics } from '../../src/platform/render/entities';
@@ -95,9 +96,10 @@ class FakeView implements ViewLayer {
     m.visible = false;
     return m;
   }
-  item() {
-    return null;
-  }
+  item() { return null; }
+  model() { return this.node(); }
+  project() { return null; }
+  line() { return { node: this.node(), between() {} }; }
   free(n: Node) {
     this.freed++;
     (n as THREE.Object3D).removeFromParent();
@@ -143,7 +145,7 @@ interface Rig {
 const gunState = (o: Record<string, unknown> = {}) => ({ aim: 0, sprint: 0, slide: 0, reload: -1, shells: 0, sight: 'iron', zoom: 1.5, ...o });
 
 /** A kit on a fake layer, standing still. */
-function rig(): Rig {
+function rig(hands: 'both' | 'single' = 'single'): Rig {
   const view = new FakeView();
   const me: Me = {
     id: 'p',
@@ -169,7 +171,7 @@ function rig(): Rig {
     items: { melee: { strength: 1 }, bow: { drawing: false, charge: 0 } },
   };
   const client = { view, me, events: [] as ClientEvent[], camera: { zoom: 1, fov: 75 }, time: 0 } as unknown as Rig['client'];
-  const [kit] = firstPerson.standard();
+  const [kit] = firstPerson.standard({ hands });
   kit.setup?.(client);
   return { kit, inside: kit as unknown as Inside, view, client };
 }
@@ -201,6 +203,31 @@ const gunDef = (hold: Record<string, unknown> = {}, action?: GunAction) => ({ ki
  * the world's zoom from the gun's state; the gun's points marked for tracers.
  */
 export default async function firstperson() {
+  const camera = new THREE.PerspectiveCamera(72, 1.6, .01, 400);
+  const take = new CameraTake();
+  const point = new THREE.Vector3(1, 1, 1);
+  const gaze = new THREE.Vector3(1, 1, -2);
+  take.take(point, gaze, 47);
+  take.apply(camera, 0);
+  check(take.active && take.hidesHands && camera.position.equals(point) && camera.fov === 47, 'a cutaway normally hides both hands');
+  take.take(point, gaze, 51, true);
+  take.apply(camera, .1);
+  check(!take.hidesHands && camera.getWorldDirection(new THREE.Vector3()).z < -.9999, 'a first-person camera keeps the hand layer');
+  check(take.showHands(false), 'a first-person activity can start from a vehicle');
+  take.release(.4);
+  check(!take.showHands(false) && take.showHands(true), 'a chase-camera return hides the arms while a first-person return keeps them');
+  camera.fov = 73;
+  camera.position.set(5, 3, 1);
+  camera.rotation.y = Math.PI / 2;
+  take.apply(camera, .2);
+  check(take.active && !take.hidesHands && near(camera.position.x, 3) && near(camera.fov, 62) && near(camera.rotation.y, Math.PI / 4),
+    'returning from a cast blends both transforms and the lens, without losing the hands');
+  take.take(point, point);
+  take.apply(camera, .1);
+  check(take.hidesHands && camera.quaternion.toArray().every(Number.isFinite), 'a new shot interrupts the blend, even for a coincident target');
+  take.release(0);
+  check(!take.active && !take.hidesHands, 'an immediate return clears the override');
+
   // Two items sharing a model, held their own ways.
   const { geometry, points } = gunGeometry();
   const r = rig();
@@ -285,6 +312,38 @@ export default async function firstperson() {
   lib.adopt('/m.glb', await load('src/games/gallery/models/mannequin.glb'));
   const arms = lib.humanoidArms('/m.glb')!;
   const side = (a: typeof arms.R): ViewArm => ({ upper: mk(new THREE.Group()), forearm: mk(new THREE.Group()), fist: mk(new THREE.Group()), elbow: a.elbow, wrist: a.wrist, grip: a.grip, gripQ: a.gripQ });
+  // A fishing cast needs a visible line anchor and independently moving hands.
+  const fishing = rig('both');
+  const right = side(arms.R), left = side(arms.L);
+  let handle = false;
+  right.freeHand = (active, pose) => { handle = active && pose === 'stem'; };
+  left.freeHand = () => {};
+  fishing.view.arms.humanoid = { R: right, L: left, fit: null, heldScale: .52 };
+  fishing.view.arms.version++;
+  const atWrist = (arm: ViewArm) => (arm.fist as THREE.Group).getWorldPosition(new THREE.Vector3());
+  for (const aspect of [390 / 844, 16 / 9, 21 / 9]) {
+    fishing.view.camera.aspect = aspect;
+    run(fishing, .5);
+    const camera = new THREE.PerspectiveCamera(fishing.view.camera.fov, aspect, .01, 10);
+    const a = atWrist(left).project(camera), b = atWrist(right).project(camera);
+    check(left.fist.visible && a.x > -.9 && a.x < -.3 && b.x > .3 && b.x < .9 && a.y > -1 && b.y > -1, 'both wrists in frame at ' + aspect);
+  }
+  const rod = firstPerson.attachment({ boxes: [{ color: '#158279', from: [-.5, -2, -.5], to: [.5, 3, .5] }] }, { mount: 'handle' });
+  rod.setup(fishing.client);
+  rod.frame(fishing.client);
+  const base = rod.point(0, 0, 0)!;
+  check(handle && base && near(rod.point(0, 16, 0)!.distanceTo(base), right.fist.scale.x), 'rod uses the shaped grip and a line anchor in model texels');
+  const wrist = atWrist(right);
+  run(fishing, .28, null, [{ t: 'view.play', anim: 'cast', power: 1, speed: 1 }]);
+  rod.frame(fishing.client);
+  check(fishing.inside.playing && atWrist(right).z < wrist.z - .15, 'cast reaches out over the water');
+  rod.dispose();
+  check(!rod.point(0, 16, 0), 'returning the rod clears its line anchor');
+  run(fishing, .5);
+  const otherWrist = atWrist(left);
+  run(fishing, .25, null, [{ t: 'view.play', anim: 'gather', power: 1, speed: 1 }]);
+  check(fishing.inside.playing && atWrist(left).x > otherWrist.x + .2, 'off hand leads when gathering');
+
   // Generated characters can swap the grip for a close-up hand. Keep the wrist
   // visible across resizes, and keep the authored pose when an item comes up.
   const idle = rig();

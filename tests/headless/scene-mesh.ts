@@ -10,7 +10,7 @@ export default function sceneMesh() {
   const life = new AbortController();
   const scene = new THREE.Scene();
   const graphics = new EntityGraphics({} as SharedUniforms);
-  const api = new SceneService(scene, graphics, new Map(), life.signal);
+  const api = new SceneService(scene, graphics, new Map(), { locate: () => false }, life.signal);
   const data: MeshData = {
     positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),

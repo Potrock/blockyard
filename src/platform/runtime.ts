@@ -156,7 +156,7 @@ export class Runtime {
   private quality = new AutoQuality();
   private look: Look | null = null;
   private renderer!: Renderer;
-  private env = new Environment();
+  private readonly env: Environment;
   private camera: THREE.PerspectiveCamera;
   /** The camera as the game's client code takes it for a while (`client.camera.take`), over the player's own. */
   private taken = new CameraTake();
@@ -298,6 +298,7 @@ export class Runtime {
   ) {
     this.playerId = link.welcome.player;
     this.seed = link.welcome.seed;
+    this.env = new Environment(def.world?.lighting);
     this.settings = loadSettings();
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, 1, 0.1, 400);
     this.camera.layers.enable(LAYER_CHUNKS);
@@ -585,7 +586,8 @@ export class Runtime {
     // (Each block in its own look: a game before may have shown others.)
     this.renderer.setLooks(null);
     // Over the void the sky goes on below the horizon, an abyss; a void world with ground has a horizon like any other.
-    this.renderer.uniforms.uVoid.value = def.world?.terrain === 'void' && !def.world.ground ? 1 : 0;
+    const floating = def.world?.terrain === 'void' && !def.world.ground;
+    this.renderer.uniforms.uVoid.value = floating ? (def.world?.lighting?.aboveClouds ? 2 : 1) : 0;
     this.graphics = new EntityGraphics(this.renderer.uniforms);
     this.graphics.gltf.renderer = this.renderer.gl;
     // Model files the game names (glTF props and figures): fetched at once, so they're here by play.
@@ -888,6 +890,7 @@ export class Runtime {
     const view = this.view;
     const input = this.input;
     const worldCamera = this.camera;
+    const renderer = this.renderer;
     const taken = this.taken;
     const settings = () => this.settings;
     const walker = this.walker;
@@ -900,7 +903,7 @@ export class Runtime {
         figures: this.entityView.figures,
         // HUD and effects.
         hud: this.clientHud,
-        scene: new SceneService(this.renderer.entityScene, this.graphics, this.content.items, this.life.signal),
+        scene: new SceneService(renderer.entityScene, this.graphics, this.content.items, this.propView, this.life.signal),
         // Replays.
         replay: this.replays.service(),
         // The game's rooms.
@@ -916,6 +919,9 @@ export class Runtime {
         },
         // Shared services.
         camera: {
+          get fogEnd() {
+            return renderer.fogEnd;
+          },
           get zoom() {
             return view.aimZoom;
           },
@@ -933,7 +939,7 @@ export class Runtime {
             const p = worldCamera.localToWorld(new THREE.Vector3(local.x, local.y, local.z));
             return { x: p.x, y: p.y, z: p.z };
           },
-          take: (pose) => taken.take(pose.position, pose.target, pose.fov),
+          take: (pose) => taken.take(pose.position, pose.target, pose.fov, pose.hands),
           release: (ease) => taken.release(ease),
           get taken() {
             return taken.active;
@@ -1744,7 +1750,9 @@ export class Runtime {
     if (!was || this.hostRadius(was) !== this.hostRadius(s)) this.link.send({ t: 'radius', columns: this.hostRadius(s) });
     this.camera.far = Math.max(256, (rd + 1.5) * 16 * 1.08);
     this.camera.updateProjectionMatrix();
-    this.renderer.fogEnd = (rd - 0.35) * 16;
+    const visibility = this.def.world?.lighting?.visibility;
+    const limit = visibility && Number.isFinite(visibility) && visibility > 0 ? visibility : Infinity;
+    this.renderer.fogEnd = Math.min((rd - 0.35) * 16, limit);
     this.resize();
     if (persist) saveSettings(s);
   }
@@ -1947,8 +1955,8 @@ export class Runtime {
     // The game runs on while this client is paused: its figures keep walking.
     // (A replay's player is drawn while client code has the camera away from their eyes. While its
     // first frame stands still, so do the figures, exactly as it has them.)
-    const avatars = () => (rp ? this.avatars.frames(shown, eyes ?? me, rp.follow, false, this.taken.active) : this.avatars.frames(f, me, this.playerId));
-    this.entityView.sync(shown.players.length > 1 || (!rp && (this.view.thirdPerson || typeof me.vehicle?.seat === 'number')) || (rp && this.taken.active) ? [...shown.entities, ...avatars()] : shown.entities, shown.projectiles, dt, started, shown.t, !!rp?.holding);
+    const avatars = () => (rp ? this.avatars.frames(shown, eyes ?? me, rp.follow, false, this.taken.hidesHands) : this.avatars.frames(f, me, this.playerId));
+    this.entityView.sync(shown.players.length > 1 || (!rp && (this.view.thirdPerson || typeof me.vehicle?.seat === 'number')) || (rp && this.taken.hidesHands) ? [...shown.entities, ...avatars()] : shown.entities, shown.projectiles, dt, started, shown.t, !!rp?.holding);
     // A controller rumbles when we're hurt.
     if (me.health < this.lastHealth && this.lastHealth > 0 && this.input.device === 'pad' && this.settings.vibration) rumble(0.55, 0.3, 170);
     // (A phone buzzes, where it can: Android.)
@@ -1986,15 +1994,21 @@ export class Runtime {
     this.held.setLight(this.probe);
     // The first-person layer: drawn only in first person (nothing in hand while dead, someone out
     // of the game watching sees only the game, or in third person).
-    this.held.frame(this.camera.aspect, !this.taken.active && (rp ? !!eyes && !eyes.dead && !eyes.vehicle : this.walker && this.mode !== 'title' && !me.dead && !me.spectating && !me.vehicle && !this.view.thirdPerson));
+    const alive = rp ? !!eyes && !eyes.dead : this.walker && this.mode !== 'title' && !me.dead && !me.spectating;
+    const firstPerson = rp ? !eyes?.vehicle : !me.vehicle && !this.view.thirdPerson;
+    const shownBefore = alive && this.taken.showHands(firstPerson);
+    this.held.frame(this.camera.aspect, shownBefore);
     // The game's client code: its kits (the first-person view places the hand, the figures are
     // posed, ...), then its own frame. In a replay, `client.me` is the player it follows.
     if (!this.clientStarted) this.startClient(me);
     const mine = rp && eyes ? this.replays.me(eyes) : this.meOf(me, dt);
     this.client.frame(dt, mine);
-    this.held.illuminate(this.env.sunDir);
-    // The camera as the client code has taken it (or easing back to ours), over the one placed above.
+    // A kit can take or release the camera this frame. Refresh visibility on
+    // the transition, then light the arms from the final camera direction.
     this.taken.apply(this.camera, dt);
+    const shownAfter = alive && this.taken.showHands(firstPerson);
+    if (shownBefore !== shownAfter) this.held.visible = shownAfter;
+    this.held.illuminate(this.env.sunDir);
     // (A wrapped world's copies round it now, where the world loads round the camera.)
     if (!(this.walker && !ride && !rp && !this.taken.active)) this.chunks.follow(this.camera.position.x, this.camera.position.z);
     // The figures as client code posed them (the figures kit), animated.

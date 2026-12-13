@@ -117,19 +117,33 @@ export class Avatars {
   private readonly seatAt = new THREE.Vector3();
   private readonly seatTurn = new THREE.Quaternion();
   private readonly seatAhead = new THREE.Vector3();
+  private readonly seatUp = new THREE.Vector3();
+  private readonly vertical = new THREE.Vector3(0, 1, 0);
+  private readonly seatYaw = new THREE.Quaternion();
 
   /**
    * A rider as their figure is drawn: on their vehicle where its `pose` has it (their own where
    * prediction does), `seat` blocks up, facing the way it faces, still and crouched to it.
    */
-  private seated(p: PlayerFrame, seat: number): PlayerFrame {
+  private seated(p: PlayerFrame, seat: number): PlayerFrame & { mount?: FigureFrame['mount'] } {
     const v = p.vehicle!;
     const at = this.seatAt.set(p.x, p.y, p.z);
     const turn = this.seatTurn.identity();
-    this.p.def.vehicles?.[v.name]?.pose(v.state as never, at, turn);
+    const vehicle = this.p.def.vehicles?.[v.name];
+    vehicle?.pose(v.state as never, at, turn);
+    const rider = vehicle?.rider?.(v.state as never);
+    const offset = this.seatUp.set(0, seat, 0);
+    if (rider) {
+      if (rider.offset) offset.add(rider.offset);
+      offset.applyQuaternion(turn);
+      if (rider.yaw) turn.multiply(this.seatYaw.setFromAxisAngle(this.vertical, rider.yaw));
+    }
+    const mount = rider ? { orientation: turn.clone(), rider } : undefined;
+    at.add(offset);
     const ahead = this.seatAhead.set(0, 0, 1).applyQuaternion(turn);
     const yaw = Math.atan2(-ahead.x, -ahead.z);
-    return { ...p, x: at.x, y: at.y + seat, z: at.z, vx: 0, vz: 0, onGround: true, sneaking: true, sliding: false, sprinting: false, view: { ...p.view, yaw, pitch: 0 } };
+    return { ...p, x: at.x, y: at.y, z: at.z, vx: 0, vz: 0, onGround: true, sneaking: !mount, mount,
+      sliding: false, sprinting: false, view: { ...p.view, yaw, pitch: 0 } };
   }
 
   /**
@@ -154,7 +168,7 @@ export class Avatars {
       if ((mine && !(live ? view.thirdPerson || remote || seat !== null : showSelf)) || !this.p.walker || (other.vehicle && !remote && seat === null)) continue;
       const q = mine && live && !remote ? { ...me, view: { ...me.view, yaw: view.yaw, pitch: view.pitch } } : other;
       // In a seat: up on the vehicle, still (the vehicle does the moving) and crouched to it.
-      const p = seat !== null ? this.seated(q, seat) : q;
+      const p: PlayerFrame & { mount?: FigureFrame['mount'] } = seat !== null ? this.seated(q, seat) : q;
       const type = this.type(p);
       let id = this.ids.get(p.id);
       if (id === undefined) this.ids.set(p.id, (id = -1 - this.ids.size));
@@ -168,7 +182,7 @@ export class Avatars {
       h.health = p.health;
       h.flash = Math.max(0, h.flash - 0.05);
       this.hurt.set(p.id, h);
-      const held = p.hotbar?.slots[p.hotbar.selected]?.item ?? null;
+      const held = p.mount ? null : p.hotbar?.slots[p.hotbar.selected]?.item ?? null;
       // What their held item's kind makes their figure do (its kit's `figure`, from the item's
       // state as the host shows it: a gun's aim and reload): the dead aim nothing.
       const heldDef = held ? this.p.content.items.get(held) : undefined;
@@ -194,8 +208,9 @@ export class Avatars {
         dying: p.dead ? p.deathTime : -1,
         held,
         aim: mech?.aim ?? 0,
-        posture: p.sliding ? 2 : p.sneaking ? 1 : 0,
-        lean: p.lean ?? 0,
+        mount: p.mount,
+        posture: p.mount ? Math.min(1, Math.max(0, p.mount.rider.crouch ?? 0)) : p.sliding ? 2 : p.sneaking ? 1 : 0,
+        lean: p.mount ? p.mount.rider.lean ?? 0 : p.lean ?? 0,
         air: !p.onGround && !p.flying && !p.inWater,
         sprint: p.sprinting,
         reloading: mech?.reloading ?? false,

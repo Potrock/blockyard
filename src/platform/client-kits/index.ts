@@ -8,3 +8,4 @@ export * as hud from './hud';
 export * as effects from './effects';
 export * as sounds from './sounds';
 export * as items from './items';
+export { voyageHud } from './voyage';

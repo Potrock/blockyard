@@ -13,6 +13,7 @@ import sandbox from './sandbox/meta';
 import heartHunt from './heart-hunt/meta';
 import golf from './golf/meta';
 import blocktaceous from './blocktaceous/meta';
+import sunwake from './sunwake/meta';
 
 /** A game in the catalog: its meta now, its client code (and shared code) when picked, a chunk of its own. */
 const entry = (meta: GameMeta, load: () => Promise<{ default: ClientGame }>): GameEntry => ({ meta, load: () => load().then((m) => m.default) });
@@ -32,6 +33,7 @@ export const games: GameEntry[] = [
   entry(obby, () => import('./obby/client')),
   entry(sandbox, () => import('./sandbox/client')),
   entry(blocktaceous, () => import('./blocktaceous/client')),
+  entry(sunwake, () => import('./sunwake/client')),
 ];
 
 /** Development-only games (open by id, `?game=gallery`; not listed, not in production builds). */

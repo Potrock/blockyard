@@ -11,7 +11,7 @@
  */
 
 import type { PlatformModule } from '../package/link';
-import type { AtlasPixels, EntityDefinition, ItemDefinition, Vec3, ViewAnimation } from '../api/types';
+import type { AtlasPixels, EntityDefinition, ItemDefinition, PropModelOptions, ViewAnimation } from '../api/types';
 import type { BlueprintData } from '../api/blueprint';
 import type { SimFrame } from '../sim/sim';
 import type { WidgetWire } from '../ui/markup';
@@ -159,7 +159,7 @@ export type ContentDef =
   | { kind: 'animation'; name: string; anim: ViewAnimation }
   | { kind: 'entity'; name: string; def: EntityDefinition }
   | { kind: 'item'; name: string; def: ItemDefinition }
-  | { kind: 'model'; id: number; blueprint: BlueprintData; opts: { scale?: number; pivot?: Vec3 } }
+  | { kind: 'model'; id: number; blueprint: BlueprintData; opts: PropModelOptions }
   /** A glTF prop model (`props.gltf`): each client fetches the file. */
   | { kind: 'gltf'; id: number; url: string; opts: { scale?: number; animation?: string } }
   /** A HUD widget of the game's own (`hud.define`): its markup and styles; each screen checks them. */

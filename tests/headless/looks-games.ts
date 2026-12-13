@@ -77,7 +77,7 @@ const CASES: Record<string, Case> = {
   obby: {
     server: obby,
     client: obbyClient,
-    kits: ON_SCREEN,
+    kits: [...ON_SCREEN, 'obby.scenery'],
     voices: ['checkpoint', 'boing', 'crumble', 'respawn', 'cannon', 'blink'],
     items: [],
     seconds: 8,

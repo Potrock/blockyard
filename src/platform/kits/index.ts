@@ -24,3 +24,5 @@ export { navGrid, type NavCell, type NavEdge, type NavGrid, type NavGridOptions 
 export { skipVote, type SkipVote, type SkipVoteOptions } from './skipvote';
 export { shooterBots, type BotAim, type BotMind, type BotMoves, type BotSenses, type BotWeapon, type BySkill, type ShooterBotOptions, type ShooterBots } from './shooterbot';
 export { bows, consumables, FIST, guns, melee, throwables, type FireInfo, type Guns, type MeleeOptions, type Strike, type Throwables } from './items';
+export { villagers, type Villager } from './villagers';
+export { voyage, type VoyageOptions } from './voyage';

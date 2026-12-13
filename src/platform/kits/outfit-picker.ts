@@ -5,7 +5,7 @@ import type { GameContext, GameMeta, Player } from '@platform';
  * A game with role restrictions or unlocks should apply its own rules before calling setUniform.
  * Use once in setup, then call update() during play. The game can show it from another menu too.
  */
-export function outfitPicker(game: GameContext, meta: Pick<GameMeta, 'wardrobe'>) {
+export function outfitPicker(game: GameContext, meta: Pick<GameMeta, 'wardrobe'>, options: { showOnJoin?: boolean } = {}) {
   const outfits = meta.wardrobe?.slice(0, 32) ?? [];
   const choices = new Map<string, number>();
   const key = 'gameOutfits';
@@ -45,7 +45,7 @@ export function outfitPicker(game: GameContext, meta: Pick<GameMeta, 'wardrobe'>
     actions: {
       choose(player, value) {
         if (!/^\d{1,2}$/.test(value) || !choose(player, Number(value))) return;
-        player.hud.widget(key).remove();
+        player.hud.widgetHandle(key).remove();
       },
     },
   });
@@ -53,7 +53,7 @@ export function outfitPicker(game: GameContext, meta: Pick<GameMeta, 'wardrobe'>
   game.events.on('playerReady', ({ player }) => {
     // Offline games start with a local player already present, without a playerJoin.
     if (!choices.has(player.id)) choose(player, 0);
-    show(player);
+    if (options.showOnJoin !== false) show(player);
   });
   game.events.on('playerLeave', ({ player }) => choices.delete(player.id));
   return {

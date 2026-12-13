@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { GltfSpec, HeldModelSpec, ModelSpec } from '../api/types';
+import type { PalmPose } from '../api/client/view';
 import type { SharedUniforms } from '../render/pipeline';
 import { Shaders } from '../render/shaders';
 import type { AnimState, Figure } from '../render/entities';
@@ -82,6 +83,10 @@ export interface HumanoidArm {
   forearm: ItemMesh[];
   fist: ItemMesh[];
   palm?: THREE.BufferGeometry;
+  poses?: {
+    get(pose: PalmPose): THREE.BufferGeometry;
+    dispose(): void;
+  };
   /** Where the elbow is below the shoulder and the wrist below the elbow; where (and how) the fist holds, in the wrist's space. */
   elbow: THREE.Vector3;
   wrist: THREE.Vector3;
@@ -347,11 +352,34 @@ export class GltfLibrary {
       out = { R: side('R'), L: side('L') };
       const body = g.scene.getObjectByName('body');
       if (body instanceof THREE.Mesh && out.R.fist.length === 1 && out.R.fist[0].geometry.hasAttribute('fold')) {
+        // Share one wrist-local mesh. The view mirrors its X axis on the left,
+        // keeping the finger joints (and their YZ fold pivots) in the same buffer.
         out.R.palm = openPalm(body.geometry, k);
+        if (out.R.palm) {
+          // Most games never carry building blocks. Only pay for the poses used by this player.
+          const cache: Partial<Record<PalmPose, THREE.BufferGeometry>> = {};
+          out.R.poses = {
+            get: pose => cache[pose] ??= openPalm(body.geometry, k, pose)!,
+            dispose: () => { for (const mesh of Object.values(cache)) mesh.dispose(); },
+          };
+          if (out.L.fist.length === 1 && out.L.fist[0].geometry.hasAttribute('fold')) {
+            out.L.palm = out.R.palm;
+            out.L.poses = out.R.poses;
+          }
+        }
       }
     }
     this.arms.set(key, out);
     return out;
+  }
+
+  static disposeArms(a: HumanoidArms) {
+    a.R.poses?.dispose();
+    a.R.palm?.dispose();
+    if (a.L.palm !== a.R.palm) a.L.palm?.dispose();
+    for (const side of [a.R, a.L]) {
+      for (const m of [...side.upper, ...side.forearm, ...side.fist]) m.geometry.dispose();
+    }
   }
 
   /**
@@ -619,12 +647,8 @@ export class GltfLibrary {
     for (const t of this.packed) t.dispose();
     this.packed.clear();
     for (const i of this.items.values()) i.geometry.dispose();
-    for (const a of this.arms.values()) for (const side of a ? [a.R, a.L] : []) {
-      side.palm?.dispose();
-      for (const m of [...side.upper, ...side.forearm, ...side.fist]) m.geometry.dispose();
-    }
+    for (const a of this.arms.values()) if (a) GltfLibrary.disposeArms(a);
     this.arms.clear();
-    this.toBuild.length = 0;
     this.items.clear();
     this.icons.clear();
     this.files.clear();

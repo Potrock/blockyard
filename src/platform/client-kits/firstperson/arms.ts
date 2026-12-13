@@ -84,8 +84,9 @@ export function placeStraight(h: ViewArm, grip: Vec3, gripQ: Quat, elbowDir: Vec
 }
 
 /** A free hand rotates directly at the wrist, without an item's attachment transform. */
-export function placePalm(h: ViewArm, wristTurn: Quat, elbowDir: Vec3, scale: number, reach: number) {
-  h.fist.position.set(0, 0, 0);
+export function placePalm(h: ViewArm, wristTurn: Quat, elbowDir: Vec3, scale: number, reach: number, wrist?: Vec3) {
+  if (wrist) h.fist.position.copy(wrist);
+  else h.fist.position.set(0, 0, 0);
   h.fist.quaternion.copy(wristTurn);
   h.fist.scale.setScalar(scale);
   extendArm(h, elbowDir, scale, reach);

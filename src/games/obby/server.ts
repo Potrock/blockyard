@@ -1,10 +1,10 @@
 import { defineServer, math, type GameContext, type Player, type Prop, type Vec3 } from '@platform';
 import { melee } from '@platform/kits';
 import { course, key, type Cell, type Special } from './course';
-import { shared } from './shared';
+import { art, shared } from './shared';
 
 const STAGES = course.stages.length;
-const GOLD = '#ffd36b';
+const GOLD = art.colors.accent;
 /** Sand holds for this long after you land on it, then comes back this long after it fell. */
 const CRUMBLE_HOLD = 0.45;
 const CRUMBLE_BACK = 3;
@@ -142,7 +142,7 @@ function reach(game: GameContext, p: Player, run: Run, stage: number) {
   const s = course.stages[stage];
   p.hud.banner(`Stage ${stage + 1} · ${s.name}`, s.hint, { duration: 3, color: GOLD });
   p.audio.play('checkpoint');
-  game.fx.burst({ x: s.spawn.x, y: s.spawn.y + 0.3, z: s.spawn.z }, { color: GOLD, count: 36, speed: 3.5, gravity: -2, glow: 1 });
+  game.fx.burst({ x: s.spawn.x, y: s.spawn.y + 0.3, z: s.spawn.z }, art.bursts.checkpoint);
   if (game.players.length > 1) game.hud.feed(`${p.name} reached stage ${stage + 1}`, { color: GOLD });
 }
 
@@ -152,7 +152,7 @@ function launch(game: GameContext, p: Player, run: Run, v: Vec3) {
   p.impulse(v.x - now.x, v.y - now.y, v.z - now.z);
   run.padCooldown = 0.4;
   game.audio.play('boing', { at: p.position });
-  game.fx.burst(p.position, { color: '#8ff4ff', count: 18, speed: 2.5, glow: 1 });
+  game.fx.burst(p.position, art.bursts.launch);
 }
 
 function finish(game: GameContext, p: Player, run: Run, now: number) {

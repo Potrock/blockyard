@@ -250,6 +250,26 @@ export interface HudTheme {
   css?: string;
 }
 
+/** Fine adjustments to the existing day/night cycle. A white tint leaves a light unchanged. */
+export interface WorldLighting {
+  /** Warm or cool the main light and its rays with a #rrggbb colour. */
+  sunlight?: string;
+  /** Colour cast of indirect daylight in shadows, #rrggbb. */
+  skylight?: string;
+  /** Atmospheric density relative to normal, 0..3. Distant terrain still fades out. */
+  haze?: number;
+  /** Fixed amount of cloud cover, 0..1. Omit for changing weather. Players can still turn clouds off. */
+  cloudCover?: number;
+  /** For floating worlds, place the cloud bank below the islands and keep a bright sky underneath. */
+  aboveClouds?: boolean;
+  /** Distance in metres where the view fades completely into the sky. Capped by the player's draw distance. */
+  visibility?: number;
+  /** Water colour in deep areas, as #rrggbb. Affects surface reflections and underwater fog. */
+  water?: string;
+  /** Colour mixed into the sunlit shallows. The single-pass performance renderer uses water alone. */
+  shallows?: string;
+}
+
 export interface WorldOptions {
   /** Fixed seed. Default: `?seed=` from the URL, else random. */
   seed?: number;
@@ -293,6 +313,8 @@ export interface WorldOptions {
   /** Time of day at start: 0 = midnight, 0.25 = sunrise, 0.5 = noon, 0.75 = sunset. */
   time?: number;
   freezeTime?: boolean;
+  /** Optional colour and weather adjustments for this world. */
+  lighting?: WorldLighting;
   /** Minimum view distance in chunks (flight games see further); the player's setting wins if higher. Max 24. */
   viewDistance?: number;
   /**
@@ -785,6 +807,14 @@ export interface InputApi {
   readonly wheel: number;
 }
 
+export interface PropModelOptions {
+  scale?: number;
+  pivot?: Vec3;
+  /** Optional name for a local SceneMesh.asProp replacement. The blueprint
+   * still supplies collision, dimensions and the appearance until ready. */
+  skin?: string;
+}
+
 /** A meshed block build, ready to spawn (see `PropApi.model`). */
 export interface PropModel {
   /** Bounding radius in world units (from the pivot). */
@@ -809,6 +839,8 @@ export interface PropPose {
 
 /** A movable object. Mutate `position` / `quaternion` directly each frame. */
 export interface Prop {
+  /** Stable during its lifetime. Send to a client for `client.scene.propPoint`. */
+  readonly id: number;
   /** Where it is and how it's turned: in the world, or on its parent (`attach`). */
   readonly position: MathVector3;
   readonly quaternion: MathQuaternion;
@@ -867,7 +899,7 @@ export interface PropApi {
    * of one block in world units (e.g. 0.25 for a detailed "micro-block" build). Do this once and
    * spawn as many copies as you like.
    */
-  model(blueprint: Blueprint, opts?: { scale?: number; pivot?: Vec3 }): PropModel;
+  model(blueprint: Blueprint, opts?: PropModelOptions): PropModel;
   /** A copy of a model; `solid` makes it something to stand on (see `Prop.solid`). */
   spawn(model: PropModel, opts?: { position?: Vec3; scale?: number; solid?: boolean }): Prop;
   /**
@@ -916,6 +948,25 @@ export interface VehicleCamera {
   readonly snap: boolean;
 }
 
+/** Pose for a visible rider on a humanoid rig. Grip positions are measured
+ * in metres from the centre of the seat at the rider’s feet, +Z forward,
+ * +X to their left. A grip can move as the pilot steers. */
+export interface VehicleRider {
+  /** Seat offset in vehicle axes, applied before turning the rider. */
+  offset?: Vec3;
+  /** Rotation about the vehicle's vertical axis in radians. Use Math.PI for a -Z bow. */
+  yaw?: number;
+  left?: Vec3;
+  right?: Vec3;
+  /** Ankle positions relative to the feet origin. */
+  leftFoot?: Vec3;
+  rightFoot?: Vec3;
+  /** Standing (0) to crouching (1). Defaults to standing. */
+  crouch?: number;
+  /** Lateral displacement of the head in metres, positive to the right. */
+  lean?: number;
+}
+
 /**
  * Something players drive with the game's own physics: a ship, a car, a board. `step` runs on the
  * host for everyone and, ahead of it, on each pilot's own screen (client-side prediction, as
@@ -930,6 +981,8 @@ export interface VehicleDefinition<S extends object = any> {
   step(state: S, controls: VehicleControls, dt: number, world: VehicleWorld): void;
   /** Where it is and how it's turned: its model (`drive`'s `prop`) goes there. */
   pose(state: S, position: MathVector3, quaternion: MathQuaternion): void;
+  /** Opt a visible rider into following pitch and roll, with optional hand targets. */
+  rider?(state: S): VehicleRider;
   /** The pilot's camera, every frame on their screen (a chase camera, a cockpit). */
   camera?(state: S, camera: VehicleCamera, dt: number, world: VehicleWorld): void;
 }
@@ -1204,9 +1257,10 @@ export interface BlockDefinition {
    * How light and sight get through: `opaque` (default); `cutout`: through the clear pixels of
    * its texture (grates, leaves, fences); `transparent`: like glass (clear pixels show through,
    * and faces between two of it aren't drawn). A pixel is there or not: half-clear colours show
-   * solid.
+   * solid. `invisible` skips geometry altogether. Use it for collision under custom
+   * scenery or at map edges. Texture is optional and the picker defaults to off.
    */
-  transparency?: 'opaque' | 'cutout' | 'transparent';
+  transparency?: 'opaque' | 'cutout' | 'transparent' | 'invisible';
   /** Bodies collide with it. Default: true (a `cross` plant is walked through). */
   solid?: boolean;
   /** Light it gives off, 0..15 (a torch is 14, glowstone 15). Default 0. */
@@ -1738,8 +1792,16 @@ export interface ViewKey {
   move?: [number, number, number];
   /** Turn the hand (item and forearm together) about the grip: [pitch, yaw, roll] in radians. */
   hand?: [number, number, number];
-  /** Turn only the item about the grip, same axes. */
+  /** Turn only the item about the grip, or a free palm, same axes. */
   wrist?: [number, number, number];
+  /** Curl the free fingers from rest (1 closes them, -1 opens them). */
+  curl?: number;
+  /** Animate the free left hand in camera axes. A held item's second grip takes priority. */
+  left?: {
+    move?: [number, number, number];
+    hand?: [number, number, number];
+    curl?: number;
+  };
   ease?: 'linear' | 'in' | 'out' | 'inOut';
 }
 
@@ -2435,6 +2497,8 @@ export interface HudApi {
    * fine) changes what it shows: only what changed goes to the screens.
    */
   widget(name: string, data?: WidgetData): WidgetHandle;
+  /** Read, update or dismiss a widget without first putting it on screen. */
+  widgetHandle(name: string): WidgetHandle;
 }
 
 /**
@@ -2525,6 +2589,8 @@ export interface MarkerOptions {
   sub?: string;
   /** Arrow on the screen edge when off-screen. */
   edge?: boolean;
+  /** Reserve screen space in pixels for overlaid controls. The marker becomes an arrow at this boundary. */
+  inset?: { sides?: number; top?: number; bottom?: number };
   /** Pulse (locks, warnings). */
   pulse?: boolean;
   /** A bar under the label, 0..1 (a health bar over someone's head). */
@@ -2552,9 +2618,27 @@ export interface RadarData {
 
 export type RadarBlip = ({ x: number; z: number; y?: number } | { at: Anchor }) & { color: string; size?: number };
 
+/** A short particle effect shared by game.fx and client.fx. Dimensions are in blocks. */
+export interface BurstOptions {
+  color?: string;
+  count?: number;
+  speed?: number;
+  size?: number;
+  gravity?: number;
+  glow?: number;
+  life?: number;
+  drag?: number;
+  /** Width of the cube the particles start in. Default .3. */
+  spread?: number;
+  /** Vertical push in blocks per second, on top of the random speed. Default 1.5. */
+  up?: number;
+  /** Bounce off blocks. Defaults to false for glowing particles, true for debris. */
+  collide?: boolean;
+}
+
 export interface FxApi {
   /** Particles: `glow` makes them emissive, `life` (seconds) and `drag` shape trails and smoke. */
-  burst(at: Vec3, opts?: { color?: string; count?: number; speed?: number; size?: number; gravity?: number; glow?: number; life?: number; drag?: number }): void;
+  burst(at: Vec3, opts?: BurstOptions): void;
   shake(strength: number, duration?: number): void;
   flash(color: string, strength?: number, duration?: number): void;
   shockwave(at: Vec3, radius: number, color?: string): void;

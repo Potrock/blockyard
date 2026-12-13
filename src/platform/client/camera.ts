@@ -301,7 +301,10 @@ export class PlayerCamera {
  * the last pose into the player's own camera over the seconds asked, wherever that has got to.
  */
 export class CameraTake {
-  private pose: { position: THREE.Vector3; quaternion: THREE.Quaternion; fov: number | null } | null = null;
+  private pose: { position: THREE.Vector3; quaternion: THREE.Quaternion; fov: number | null; hands: boolean } | null = null;
+  private readonly target = new THREE.Vector3();
+  private readonly vertical = new THREE.Vector3(0, 1, 0);
+  private readonly returning = new THREE.Quaternion();
   /** Taken now (not easing back). */
   private held = false;
   private easeTime = 0;
@@ -313,13 +316,25 @@ export class CameraTake {
     return this.pose !== null;
   }
 
-  take(position: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, fov?: number) {
-    const p = new THREE.Vector3(position.x, position.y, position.z);
-    const t = new THREE.Vector3(target.x, target.y, target.z);
+  /** A cinematic camera hides the hand layer unless the game stays in first person. */
+  get hidesHands(): boolean {
+    return !!this.pose && !this.pose.hands;
+  }
+
+  /** A game can cut from a chase camera to a first-person activity and back. */
+  showHands(normallyVisible: boolean) {
+    return this.pose ? this.pose.hands && (this.held || normallyVisible) : normallyVisible;
+  }
+
+  take(position: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, fov?: number, hands = false) {
+    const pose = this.pose ??= { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: null, hands };
+    const p = pose.position.copy(position);
+    const t = this.target.copy(target);
     // (Looking straight down or up: any turn about the vertical will do.)
     if (p.distanceToSquared(t) < 1e-8) t.z -= 1;
-    const q = new THREE.Quaternion().setFromRotationMatrix(this.m.lookAt(p, t, new THREE.Vector3(0, 1, 0)));
-    this.pose = { position: p, quaternion: q, fov: fov ?? null };
+    pose.quaternion.setFromRotationMatrix(this.m.lookAt(p, t, this.vertical));
+    pose.fov = fov ?? null;
+    pose.hands = hands;
     this.held = true;
   }
 
@@ -348,7 +363,8 @@ export class CameraTake {
         return;
       }
       camera.position.lerpVectors(pose.position, camera.position, k);
-      camera.quaternion.copy(pose.quaternion).slerp(camera.quaternion.clone(), k);
+      this.returning.copy(camera.quaternion);
+      camera.quaternion.copy(pose.quaternion).slerp(this.returning, k);
       if (pose.fov !== null) camera.fov = pose.fov + (fov0 - pose.fov) * k;
     }
     if (camera.fov !== fov0) camera.updateProjectionMatrix();

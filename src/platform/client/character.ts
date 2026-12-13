@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { BONES, JOINTS, JOINT_PARENT, buildCharacter, type CharacterJoint, type CharacterMesh, type CharacterGeometry } from '../character/build';
+import { BONES, JOINTS, JOINT_PARENT, VOXEL, buildCharacter, type CharacterJoint, type CharacterMesh, type CharacterGeometry } from '../character/build';
+import type { PalmPose } from '../api/client/view';
 import { gestures } from './gestures';
 import type { DetailJoint } from '../character/tailoring';
 import { characterLook, type CharacterLook } from '../character/look';
@@ -77,9 +78,14 @@ export const distantGeometry = new WeakMap<THREE.BufferGeometry,THREE.BufferGeom
 
 const palmBuilders = new WeakMap<THREE.BufferGeometry, CharacterMesh['palm']>();
 
-/** Make a single reusable, wrist-local mesh for the active player's empty hand. */
-export function openPalm(source: THREE.BufferGeometry, scale: number) {
-  const palm = palmBuilders.get(source)?.();
+/** Only our own near meshes guarantee one rigid bone per vertex and bind-space fingers. */
+export function isCharacterGeometry(source: THREE.BufferGeometry) {
+  return palmBuilders.has(source);
+}
+
+/** Make a reusable, wrist-local mesh for the active player's hand. */
+export function openPalm(source: THREE.BufferGeometry, scale: number, pose?: PalmPose) {
+  const palm = palmBuilders.get(source)?.(pose);
   if (!palm) return;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(palm.position, 3));
@@ -87,17 +93,34 @@ export function openPalm(source: THREE.BufferGeometry, scale: number) {
   g.setAttribute('normal', new THREE.BufferAttribute(palm.normal, 3));
   g.setIndex(new THREE.BufferAttribute(new Uint16Array(palm.index), 1));
   g.scale(scale, scale, scale);
-  // Rotate the relaxed fingers in YZ. A fourth component of zero selects that
-  // plane in the view shader. Grip meshes use vec3 attributes, so W defaults to one.
-  const fold = new Float32Array(palm.bone.length * 4);
-  for (const { first, end, offset, turn } of palm.motion) {
-    for (let v = first; v < end; v++) {
-      fold[4 * v] = offset[1] * scale;
-      fold[4 * v + 1] = offset[2] * scale;
-      fold[4 * v + 2] = turn;
+  // The thumb pad is the main visible point of contact, including when reflected.
+  if (pose) {
+    const pad = pose === 'support' ? new THREE.Vector3(0, -3.27, 1.46)
+      : pose === 'block' ? new THREE.Vector3(-2.3, -2.39, 2.12) : new THREE.Vector3(-.8, -3.12, 2.33);
+    g.userData.pad = pad.multiplyScalar(VOXEL * scale);
+  }
+  // Fold.w counts additional YZ hinges (0, -1, -2 from base to tip).
+  // Grip meshes use vec3 attributes, so W defaults to one and selects XZ.
+  // A contact palm has no active hinges. Zero bytes suffice for the same vertex layout.
+  const Values = palm.motion.length ? Float32Array : Uint8Array;
+  const fold = new Values(palm.bone.length * 4);
+  const hinges = new Values(fold.length);
+  for (const { first, end, offset, turn, bend } of palm.motion) {
+    for (let v = first * 4; v < end * 4; v += 4) {
+      if (bend) {
+        const j = v + (bend === 2 ? 2 : 0);
+        hinges[j] = offset[1] * scale;
+        hinges[j + 1] = offset[2] * scale;
+        fold[v + 3]--;
+      } else {
+        fold[v] = offset[1] * scale;
+        fold[v + 1] = offset[2] * scale;
+        fold[v + 2] = turn;
+      }
     }
   }
   g.setAttribute('fold', new THREE.BufferAttribute(fold, 4));
+  g.setAttribute('hinges', new THREE.BufferAttribute(hinges, 4));
   g.computeBoundingSphere();
   return g;
 }

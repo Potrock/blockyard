@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { FxApi, Vec3 } from '../api/types';
+import type { BurstOptions, FxApi, Vec3 } from '../api/types';
 import type { Particles } from '../render/particles';
 import type { GameHud } from '../ui/hudkit';
 import type { Sfx } from '../audio/sfx';
@@ -111,7 +111,7 @@ export class Effects implements FxApi {
     this.sfx?.play(k >= 2.5 ? 'explosion_big' : 'explosion', { at, volume: Math.min(1.2, 0.55 + 0.25 * k), pitch: 1.15 - Math.min(0.5, 0.08 * k) });
   }
 
-  burst(at: Vec3, opts: { color?: string; count?: number; speed?: number; size?: number; gravity?: number; glow?: number; life?: number; drag?: number } = {}) {
+  burst(at: Vec3, opts: BurstOptions = {}) {
     this.dots.burstColor(at.x, at.y, at.z, linearColor(opts.color ?? '#ffffff'), {
       count: opts.count ?? 18,
       speed: opts.speed ?? 3,
@@ -120,7 +120,9 @@ export class Effects implements FxApi {
       glow: opts.glow,
       life: opts.life,
       drag: opts.drag,
-      collide: opts.glow ? false : undefined,
+      spread: opts.spread,
+      up: opts.up,
+      collide: opts.collide ?? !opts.glow,
     });
   }
 

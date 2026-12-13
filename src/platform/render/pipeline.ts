@@ -215,6 +215,8 @@ export class Renderer {
           uResolution: { value: new THREE.Vector2(1, 1) },
           uFar: { value: 1000 },
           uSSR: { value: 1 },
+          uDeepWater: { value: new THREE.Vector4() },
+          uShallows: { value: new THREE.Vector4() },
         },
         glslVersion: THREE.GLSL3,
         defines: { TORCH_LAYER: torchLayer },
@@ -515,6 +517,9 @@ export class Renderer {
   private updateUniforms(env: Environment, camera: THREE.PerspectiveCamera) {
     const U = this.uniforms;
     U.uTime.value = env.elapsed;
+    const water = this.materials.water.uniforms;
+    water.uDeepWater.value.copy(env.deepWater);
+    water.uShallows.value.copy(env.shallows);
     U.uWind.value.copy(env.wind);
     U.uSunDir.value.copy(env.sunDir);
     U.uLightDir.value.copy(env.lightDir);

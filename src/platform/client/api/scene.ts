@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { ClientScene, MeshData, Node, SceneMesh } from '../../api/client/core';
 import { BLACK } from '../gltf';
-import type { ItemDefinition } from '../../api/types';
+import type { PropView } from '../props';
+import type { ItemDefinition, Vec3 } from '../../api/types';
 import type { EntityGraphics } from '../../render/entities';
 import { bladeOn } from '../../render/blade';
 
@@ -15,6 +16,7 @@ export class SceneService implements ClientScene {
     private scene: THREE.Scene,
     private graphics: EntityGraphics,
     private items: Map<string, ItemDefinition>,
+    private props: Pick<PropView, 'locate'> & Partial<Pick<PropView, 'skin'>>,
     signal?: AbortSignal,
   ) {
     signal?.addEventListener('abort', () => {
@@ -22,6 +24,10 @@ export class SceneService implements ClientScene {
       for (const m of this.materials.values()) m.dispose();
       this.materials.clear();
     }, { once: true });
+  }
+
+  propPoint(id: number, offset?: Vec3, out = new THREE.Vector3()) {
+    return this.props.locate(id, offset, out) ? out : null;
   }
 
   node(): Node {
@@ -69,22 +75,43 @@ export class SceneService implements ClientScene {
     }
     const material = this.graphics.materialFor(texture, glow ?? BLACK);
     const shadow = data.castShadow === false ? undefined : this.graphics.gltf.makeShadow(texture);
-    const node = new THREE.Mesh(geometry, material);
-    node.customDepthMaterial = shadow;
-    const mesh = {
-      node,
-      dispose: () => {
-        if (!this.generated.delete(mesh)) return;
-        node.removeFromParent();
-        geometry.dispose();
-        texture.dispose();
-        glow?.dispose();
-        material.dispose();
-        shadow?.dispose();
-      },
+    let copies = 0;
+    const place = (mat: THREE.RawShaderMaterial) => {
+      const node = new THREE.Mesh(geometry, mat);
+      node.customDepthMaterial = shadow;
+      return node;
     };
-    this.generated.add(mesh);
-    return mesh;
+    const instance = (): SceneMesh => {
+      const node = place(material);
+      let unregister: (() => void) | undefined;
+      const mesh: SceneMesh = {
+        node,
+        instance: () => {
+          if (!this.generated.has(mesh)) throw Error('Cannot copy a disposed mesh');
+          return instance();
+        },
+        asProp: (skin) => {
+          if (!this.generated.has(mesh)) throw Error('Cannot register a disposed mesh');
+          unregister?.();
+          unregister = this.props.skin?.(skin, () => place(this.graphics.materialFor(texture, glow ?? BLACK)));
+        },
+        dispose: () => {
+          if (!this.generated.delete(mesh)) return;
+          unregister?.();
+          node.removeFromParent();
+          if (--copies) return;
+          geometry.dispose();
+          texture.dispose();
+          glow?.dispose();
+          material.dispose();
+          shadow?.dispose();
+        },
+      };
+      this.generated.add(mesh);
+      ++copies;
+      return mesh;
+    };
+    return instance();
   }
 
   item(id: string): { node: Node; center: { x: number; y: number; z: number }; form: 'model' | 'sprite' } | null {

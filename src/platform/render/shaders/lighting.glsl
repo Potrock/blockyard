@@ -12,7 +12,7 @@ uniform vec3 uAmbientGround;
 uniform vec3 uBlockLight;   // colour of torch / lava light
 uniform vec3 uMinLight;     // floor so caves are never pitch black
 uniform vec4 uFog;          // x: haze density, y: fade start, z: fade end, w: underwater
-uniform float uVoid;        // 1 = no ground below the horizon (sky islands): the sky fades into a deep abyss
+uniform float uVoid;        // 0: ground, 1: floating above an abyss, 2: floating above clouds
 uniform vec4 uShadowParams; // x: texel size (uv), y: radius (blocks), z: normal offset, w: enabled
 uniform vec4 uCloud;        // x: coverage, yz: uv scroll, w: cloud altitude
 
@@ -36,6 +36,15 @@ float cloudShadow(vec3 worldPos) {
 }
 
 vec3 skyRadiance(vec3 dir) {
+  if (uVoid > 1.5) {
+    // High-altitude daylight. Match the far fog to the same pale blue beneath the islands.
+    vec3 sky = texture(uSkyLut, skyLutUV(normalize(vec3(dir.x, max(0.02, dir.y), dir.z)))).rgb;
+    vec3 high = vec3(0.052, 0.315, 1.05);
+    vec3 low = vec3(0.26, 0.74, 1.55);
+    vec3 air = mix(low, high, smoothstep(-0.17, 0.56, dir.y));
+    air *= 1.0 - 0.42 * smoothstep(0.18, 0.87, -dir.y);
+    return mix(sky, air, 0.9 * smoothstep(0.0, 0.42, uSunDir.y));
+  }
   if (uVoid > 0.5 && dir.y < 0.02) {
     // Below the horizon of a void world: the horizon haze deepening into a dusky abyss.
     vec3 hz = texture(uSkyLut, skyLutUV(normalize(vec3(dir.x, 0.02, dir.z)))).rgb;

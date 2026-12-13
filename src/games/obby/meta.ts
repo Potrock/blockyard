@@ -26,6 +26,7 @@ export default defineMeta({
     ['Shift', 'sneak: don’t fall off edges'],
     ['R', 'back to your checkpoint'],
   ],
+  touch: { X: ['KeyR', 'retry · back to your checkpoint'] },
   achievements: {
     lava_lake: { title: 'Lava Walker', description: 'Get across the lava lake (stage 4)' },
     crumble: { title: 'Light on Your Feet', description: 'Get across the crumbling sand (stage 5)' },

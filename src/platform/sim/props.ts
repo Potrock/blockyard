@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { VoxelWorld } from '@engine/voxel_engine.js';
-import type { BlockRef, Player, Prop, PropApi, PropHit, PropModel, PropPose, Quat, Vec3 } from '../api/types';
+import type { BlockRef, Player, Prop, PropApi, PropHit, PropModel, PropModelOptions, PropPose, Quat, Vec3 } from '../api/types';
 import type { Blueprint } from '../api/blueprint';
 import type { Content } from '../content';
 import type { Registry } from '../world/registry';
@@ -275,7 +275,7 @@ export class PropSim implements PropApi {
     return { prop, distance: t, point: { x: origin.x + (dir.x / l) * t, y: origin.y + (dir.y / l) * t, z: origin.z + (dir.z / l) * t } };
   }
 
-  model(bp: Blueprint, opts: { scale?: number; pivot?: Vec3 } = {}): PropModel {
+  model(bp: Blueprint, opts: PropModelOptions = {}): PropModel {
     const scale = opts.scale ?? 1;
     const pv = opts.pivot ?? { x: 0, y: 0, z: 0 };
     // Size from the blocks themselves: the farthest cube corner from the pivot.

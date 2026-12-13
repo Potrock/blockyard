@@ -76,7 +76,7 @@ interface AchievementPop {
 /** A trophy, for the achievement card. */
 const TROPHY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.4A5 5 0 0 1 13 14.9V17h3v2H8v-2h3v-2.1A5 5 0 0 1 8.4 12H8a4 4 0 0 1-4-4V5h3V3zm0 4H6v1a2 2 0 0 0 1 1.7V7zm10 0v2.7A2 2 0 0 0 18 8V7h-1zM6 20h12v2H6v-2z"/></svg>';
 
-export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' | 'define' | 'widget'> {
+export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' | 'define' | 'widget' | 'widgetHandle'> {
   readonly root: HTMLElement;
   private hearts: HTMLElement;
   private heartEls: HTMLElement[] = [];
@@ -609,7 +609,10 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
         x = -x;
         y = -y;
       }
-      const off = behind || Math.abs(x) > 1 || Math.abs(y) > 1;
+      const inset = m.opts.inset;
+      const limitX = inset ? 1 - Math.min(.8, Math.max(0, inset.sides ?? 0) * 2 / Math.max(1, width)) : .92;
+      const limitY = inset ? 1 - Math.min(.8, Math.max(0, (y > 0 ? inset.top : inset.bottom) ?? 0) * 2 / Math.max(1, height)) : .88;
+      const off = behind || Math.abs(x) > (inset ? limitX : 1) || Math.abs(y) > (inset ? limitY : 1);
       const size = m.opts.size ?? 26;
       let px = typeof size === 'number' ? size : Math.max(size.min ?? 18, Math.min(size.max ?? 160, (size.world / Math.max(1, dist)) * focal));
       if (off) {
@@ -618,7 +621,7 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
           continue;
         }
         // Push the direction out to an inset rectangle.
-        const s = 1 / Math.max(Math.abs(x) / 0.92, Math.abs(y) / 0.88, 1e-4);
+        const s = 1 / Math.max(Math.abs(x) / limitX, Math.abs(y) / limitY, 1e-4);
         x *= s;
         y *= s;
         px = 22;
