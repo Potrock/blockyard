@@ -928,6 +928,16 @@ export class GameHud implements Omit<HudApi, 'marker' | 'radar' | 'scoreboard' |
     this.screens = [];
   }
 
+  /** A controller may address only the widget that's on top. */
+  activeWidget(name: string) {
+    const up = this.widgetsUp.get(name);
+    return up?.screen && up.screen === this.screens.at(-1) ? up.view.data : null;
+  }
+
+  get scoreboardPinned() {
+    return !!this.board?.show;
+  }
+
   get screenOpen(): boolean {
     return this.screens.length > 0;
   }

@@ -277,6 +277,7 @@ export class Runtime {
   private tune: MoveTune;
   /** Undo the game's HUD theme (switching games). */
   private unTheme: () => void = () => {};
+  private phone?: () => import('./player/gamepad').PadState | null;
   /** A controller in the menus: the highlighted control. */
   private padNav = new PadNav(document.body);
   /** The touch controls (phones and tablets), and whether they're over the game now. */
@@ -861,6 +862,19 @@ export class Runtime {
       else this.input.lock();
     };
     this.pause.onExit = () => this.exit();
+
+    if (import.meta.env.PHONE_RELAY && window === window.top) {
+      void import('../phone').then(({ phoneControls }) => {
+        if (this.disposed) return;
+        this.phone = phoneControls({
+          game: def.id, teams: def.wardrobe?.map(t => t.name) ?? [], signal: this.life.signal,
+          input: this.input, title: this.title, hud: this.gameHud, pause: this.pause,
+          watching: () => !!this.mine(this.frameData)?.spectating,
+          mode: () => this.mode, ready: () => this.worldReady && !this.switching, restart: theirs,
+          play: () => this.play(), resume: () => this.resume(),
+        });
+      }).catch(() => console.warn('Phone controls unavailable.'));
+    }
 
     this.hooks = {
       prepareGraphics: (native) => this.chunks.prepareGraphics(native),
@@ -1922,7 +1936,7 @@ export class Runtime {
     this.last = now;
     // A controller: in the game (its buttons press keys, its sticks walk and look), else the menus.
     const drives = this.mode === 'playing' && this.input.locked && !this.gameHud.screenOpen;
-    this.input.pollPad(drives);
+    this.input.pollPad(drives, this.phone?.());
     // The touch controls: their buttons and stick, as a controller's; their look, turned here.
     const fingers = this.touch.read();
     this.input.applyTouch(fingers, drives);

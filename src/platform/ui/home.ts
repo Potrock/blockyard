@@ -62,6 +62,8 @@ export interface HomeScreen {
   readonly root: HTMLElement;
   /** The library or editor covers the game. Loading can continue without drawing. */
   readonly covered: boolean;
+  /** The built-in launch control, only after the guest status is known. */
+  readonly guestPlay?: HTMLButtonElement;
   onListed: ((entries: PackageEntry[]) => void) | null;
   show(g: HomeGame): void;
   select(id: string, title?: string, quiet?: boolean): void;
@@ -760,6 +762,10 @@ export class TitleScreen implements HomeScreen {
   /** Press Play (an uploaded game's frame took the click on the button: ui/frame-host.ts). */
   press() {
     void this.play();
+  }
+
+  get guestPlay() {
+    return this.account.loaded && !this.account.me && this.game && !this.game.uploaded ? this.button : undefined;
   }
 
   /** Where the Play button is, while it may be pressed and the page is up (null: not now). */

@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip, gzipSync } from 'node:zlib';
+import { phoneSdk } from './scripts/phone.ts';
 import { bakedMaps } from './scripts/baked-maps.ts';
 import { creatorKit } from './scripts/creator-kit.ts';
 
@@ -222,7 +223,10 @@ export default defineConfig({
     ],
   },
   // (The frame alone needs neither the site's files nor the built-in games' server-named ones.)
-  plugins: process.env.FRAME_ONLY ? [gameHints(), frameCompression()] : [gameHints(), gameCards(), creatorKit(), bakedMaps(), withServerAssets(), bundleReport(false)],
+  plugins: process.env.FRAME_ONLY ? [gameHints(), frameCompression()] : [
+    process.env.PHONE_SDK ? phoneSdk(process.env.PHONE_SDK) : null,
+    gameHints(), gameCards(), creatorKit(), bakedMaps(), withServerAssets(), bundleReport(false),
+  ],
   publicDir: process.env.FRAME_ONLY ? false : 'public',
   // (A sandboxed frame is an opaque origin: its requests for the page's modules come from `null`.)
   server: { port: 5173, strictPort: false, cors: { origin: [/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/, 'null'] } },
