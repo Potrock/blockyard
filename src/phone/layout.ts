@@ -56,7 +56,7 @@ export function layout(screen: Screen, ice: boolean, teams: string[], restart: b
       'trigger.left': ice ? 'PASS / POKE' : 'PASS / STEAL', 'trigger.right': 'TURBO',
       'menu.select': 'BOX SCORE', 'menu.start': 'PAUSE', 'face.south': ice ? 'HOLD + RELEASE' : 'JUMP / SHOOT',
     },
-    instruments: { lcd: [title, player.playerLabel, ice ? 'Hold for slap shot' : 'Release at the top'] },
+    instruments: { lcd: [title, player.playerLabel, ice ? 'Hold for slap shot' : 'Let go at peak'] },
   };
 
   const rows: object[] = [];
