@@ -1,0 +1,40 @@
+.phone-button, .phone-panel button {
+  border: 1px solid #50e4ce66;
+  background: #153439;
+  color: #50e4ce;
+  padding: 11px 16px;
+  font: 700 15px/1.25 var(--sans);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.home-join .phone-button { width: 100%; margin-top: 10px; }
+.phone-badge {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 100;
+  background: #101e29f2;
+  font-size: 13px;
+}
+.phone-panel {
+  width: min(400px, 94vw);
+  padding: 26px;
+  border: 1px solid #ffffff26;
+  border-radius: 20px;
+  color: white;
+  background: #191c20;
+  box-shadow: 0 20px 70px #0008;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.phone-panel::backdrop { background: #070c15ba; }
+.phone-panel strong { color: #50e4ce; font: 750 13px var(--sans); text-transform: uppercase; letter-spacing: .09em; }
+.phone-panel h2 { margin: 8px 0; font: 800 27px var(--sans); letter-spacing: -.04em; }
+.phone-panel p { margin: 10px 0 16px; color: #c9ced6; font: 500 15px/1.5 var(--sans); }
+.phone-panel img { width: min(250px, 100%); padding: 14px; background: white; border-radius: 12px; }
+.phone-code { margin-top: 12px; color: #c9ced6; }
+.phone-code b { margin-left: 5px; color: white; font: bold 20px monospace; letter-spacing: .12em; }
+.phone-actions { display: flex; gap: 10px; margin-top: 20px; }
+.phone-actions button { flex: 1; background: #ffffff0d; border-color: #ffffff24; color: white; }
+.phone-actions button + button { background: #50e4ce; color: #11242a; }
+.phone-button:hover, .phone-panel button:hover { filter: brightness(1.18); }

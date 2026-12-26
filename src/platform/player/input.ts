@@ -1,6 +1,6 @@
 import type { PadAction, PadButton } from '../api/types';
 import type { PlayerInput } from '../net/protocol';
-import { DEFAULT_PAD, PAD_BUTTONS, readPad } from './gamepad';
+import { DEFAULT_PAD, PAD_BUTTONS, readPad, type PadState } from './gamepad';
 import { DEFAULT_KEYS, translation, type KeyBindings, type KeyDefaults } from './keys';
 import type { TouchState } from './touch';
 
@@ -227,7 +227,7 @@ export class Input {
     return this.padHeld && !this.pointer;
   }
 
-  private use(device: InputDevice) {
+  use(device: InputDevice) {
     if (this.device === device) return;
     this.device = device;
     this.onDevice?.(device);
@@ -273,8 +273,16 @@ export class Input {
    * Read the controller for this frame. While it `drives` the game its buttons press their keys
    * and mouse buttons and its sticks walk and look; otherwise it works the menus (`onPadButton`).
    */
-  pollPad(drives: boolean) {
-    const pad = readPad();
+  pollPad(drives: boolean, extra?: PadState | null) {
+    let pad = readPad();
+    // A second source for this player only. It must never reach page navigation.
+    if (drives && extra) {
+      if (!pad) pad = extra;
+      else {
+        for (const button of extra.down) pad.down.add(button);
+        if (!pad.move[0] && !pad.move[1]) pad.move = extra.move;
+      }
+    }
     const now = performance.now();
     const all = pad?.down ?? new Set<PadButton>();
     const pressed = PAD_BUTTONS.filter((b) => all.has(b) && !this.padPrev.has(b));
